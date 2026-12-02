@@ -293,6 +293,9 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `golangci_lint_version` | string  | no       | `'v2.12.2'`                            | golangci-lint version (e.g. `v2.12.2`). Must be `v2.1.0+` to be compatible with golangci-lint-action@v9. |
 | input | `golangci_lint_timeout` | string  | no       | `'5m'`                                 | golangci-lint `--timeout` value (Go duration, e.g. `5m`, `10m`). Keep it below `timeout_minutes`, otherwise the job is killed before golangci-lint can report (since v4.33.0). |
 | input | `cgo_enabled`           | boolean | no       | `false`                                | Set `CGO_ENABLED=1` (true) or `0` (false). Mirror the value used in `test-go.yml` for cgo-dependent packages. |
+| input | `private_go_repos`   | string  | no       | `'[]'`                            | JSON array of private repositories in serverkraken whose Go modules the code imports, e.g. `["arena"]`. Non-empty → a short-lived App token (contents:read on exactly these repos) and `GOPRIVATE` for them; needs the two secrets. |
+| secret | `release_please_app_client_id`   | — | no | — | App Client ID; only needed with `private_go_repos`. |
+| secret | `release_please_app_private_key` | — | no | — | App private key; only needed with `private_go_repos`. |
 
 ---
 
@@ -529,6 +532,9 @@ Runs `flutter test --coverage` and enforces a line-coverage threshold.
 | input | `go_version`         | string  | no       | `''`                              | Go toolchain version. Empty → read from `<working_directory>/go.mod`. |
 | input | `coverage_threshold` | number  | no       | `80`                              | Minimum line coverage percentage (integer 0-100). |
 | input | `cgo_enabled`        | boolean | no       | `false`                           | Set `CGO_ENABLED=1` (true) or `0` (false). Required true for cgo-dependent packages like `go-sqlite3`. |
+| input | `private_go_repos`   | string  | no       | `'[]'`                            | JSON array of private repositories in serverkraken whose Go modules the code imports, e.g. `["arena"]`. Non-empty → a short-lived App token (contents:read on exactly these repos) and `GOPRIVATE` for them; needs the two secrets. |
+| secret | `release_please_app_client_id`   | — | no | — | App Client ID; only needed with `private_go_repos`. |
+| secret | `release_please_app_private_key` | — | no | — | App private key; only needed with `private_go_repos`. |
 
 ---
 

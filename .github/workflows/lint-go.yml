@@ -48,6 +48,18 @@ on:
         required: false
         type: boolean
         default: false
+      private_go_repos:
+        description: 'JSON array of private repositories in serverkraken whose Go modules the code imports, e.g. ["arena"]. Non-empty → a short-lived App token (contents:read on exactly these repos) and GOPRIVATE for them; needs the two secrets.'
+        required: false
+        type: string
+        default: '[]'
+    secrets:
+      release_please_app_client_id:
+        required: false
+        description: 'GitHub App Client ID; only needed with private_go_repos.'
+      release_please_app_private_key:
+        required: false
+        description: 'PEM private key for the GitHub App; only needed with private_go_repos.'
 
 permissions:
   contents: read
@@ -87,6 +99,64 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
+      # Privater Modulzugang (private_go_repos): nur wenn gesetzt. Der Katalog wird dafür nach .catalog ausgecheckt,
+      # scripts/go-private-modules.sh prüft die Liste und die Secrets; das Modul-Token liest genau diese Repos, lebt nur
+      # im Job (der Post-Schritt der Action widerruft es) und erreicht git nur über GIT_CONFIG_* in der Umgebung der
+      # Go-Schritte, nie über eine globale git-Konfiguration (self-hosted Runner).
+      - name: Mint catalog-scoped App token
+        id: catalog-token
+        if: inputs.private_go_repos != '[]'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: reusable-workflows
+
+      - name: Resolve catalog ref
+        id: catalog-ref
+        if: inputs.private_go_repos != '[]'
+        env:
+          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
+          SELF_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$IS_SELF_CI" == "true" ]]; then
+            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
+          else
+            # renovate-marker: catalog-major-ref
+            echo "ref=v4" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout catalog for scripts
+        if: inputs.private_go_repos != '[]'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ steps.catalog-ref.outputs.ref }}
+          token: ${{ steps.catalog-token.outputs.token }}
+          path: .catalog
+          persist-credentials: false
+
+      - name: Check private_go_repos
+        id: private
+        if: inputs.private_go_repos != '[]'
+        env:
+          REPOS: ${{ inputs.private_go_repos }}
+          CLIENT_ID: ${{ secrets.release_please_app_client_id }}
+          PRIVATE_KEY: ${{ secrets.release_please_app_private_key }}
+        run: bash .catalog/scripts/go-private-modules.sh >> "$GITHUB_OUTPUT"
+
+      - name: Mint module App token
+        id: module-token
+        if: steps.private.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: ${{ steps.private.outputs.repositories }}
+          permission-contents: read
+
       - name: Setup Go (from go.mod)
         if: inputs.go_version == ''
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
@@ -121,6 +191,10 @@ jobs:
         working-directory: ${{ inputs.working_directory }}
         env:
           CGO_ENABLED: ${{ inputs.cgo_enabled && '1' || '0' }}
+          GOPRIVATE: ${{ steps.private.outputs.goprivate }}
+          GIT_CONFIG_COUNT: ${{ steps.private.outputs.enabled == 'true' && '1' || '0' }}
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.module-token.outputs.token }}@github.com/serverkraken/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/serverkraken/
         run: go vet ./...
 
       - name: golangci-lint
@@ -128,6 +202,10 @@ jobs:
         uses: golangci/golangci-lint-action@82606bf257cbaff209d206a39f5134f0cfbfd2ee # v9
         env:
           CGO_ENABLED: ${{ inputs.cgo_enabled && '1' || '0' }}
+          GOPRIVATE: ${{ steps.private.outputs.goprivate }}
+          GIT_CONFIG_COUNT: ${{ steps.private.outputs.enabled == 'true' && '1' || '0' }}
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.module-token.outputs.token }}@github.com/serverkraken/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/serverkraken/
         with:
           version: ${{ inputs.golangci_lint_version }}
           working-directory: ${{ inputs.working_directory }}
