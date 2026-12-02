@@ -38,6 +38,18 @@ on:
         required: false
         type: boolean
         default: false
+      private_go_repos:
+        description: 'JSON array of private repositories in serverkraken whose Go modules the code imports, e.g. ["arena"]. Non-empty → a short-lived App token (contents:read on exactly these repos) and GOPRIVATE for them; needs the two secrets.'
+        required: false
+        type: string
+        default: '[]'
+    secrets:
+      release_please_app_client_id:
+        required: false
+        description: 'GitHub App Client ID; only needed with private_go_repos.'
+      release_please_app_private_key:
+        required: false
+        description: 'PEM private key for the GitHub App; only needed with private_go_repos.'
 
 permissions:
   contents: read
@@ -75,6 +87,45 @@ jobs:
           fi
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      # Privater Modulzugang (private_go_repos): nur wenn die Liste Einträge hat. Die Prüfung läuft inline (kein
+      # Katalog-Checkout, kein weiterer Verbraucher des App-Keys, docs/operations.md §6.2). Das Modul-Token liest genau
+      # die genannten Repos und lebt nur in EINEM Schritt (`go mod download`); vet, test und lint laufen danach aus dem
+      # Modul-Cache, ohne Token in ihrer Umgebung (Adopter-Code, Actions Dritter). git bekommt den Zugang nur über
+      # GIT_CONFIG_* in der Umgebung dieses Schritts, nie über eine globale git-Konfiguration (self-hosted Runner).
+      - name: Check private_go_repos
+        id: private
+        if: toJSON(fromJSON(inputs.private_go_repos)) != '[]'
+        env:
+          REPOS: ${{ inputs.private_go_repos }}
+          CLIENT_ID: ${{ secrets.release_please_app_client_id }}
+          PRIVATE_KEY: ${{ secrets.release_please_app_private_key }}
+        run: |
+          set -euo pipefail
+          # Nur nackte Namen in der Org: kein Owner, kein Pfad, kein Leerzeichen. So liest das Token nie ein fremdes Repo.
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))' >/dev/null <<<"$REPOS"; then
+            echo "::error::private_go_repos must be a JSON array of bare repository names in serverkraken (no owner, no path), got: ${REPOS}" >&2
+            exit 1
+          fi
+          if [[ -z "$CLIENT_ID" || -z "$PRIVATE_KEY" ]]; then
+            echo "::error::private_go_repos is set, but the secrets release_please_app_client_id and release_please_app_private_key are missing — pass them (secrets: inherit)" >&2
+            exit 1
+          fi
+          {
+            echo "repositories=$(jq -r 'join(",")' <<<"$REPOS")"
+            echo "goprivate=$(jq -r 'map("github.com/serverkraken/" + .) | join(",")' <<<"$REPOS")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Mint module App token
+        id: module-token
+        if: steps.private.outcome == 'success'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: ${{ steps.private.outputs.repositories }}
+          permission-contents: read
 
       - name: Validate coverage_threshold
         env:
@@ -142,6 +193,16 @@ jobs:
           fi
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libc6-dev
+
+      - name: Download private modules
+        if: steps.private.outcome == 'success'
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          GOPRIVATE: ${{ steps.private.outputs.goprivate }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.module-token.outputs.token }}@github.com/serverkraken/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/serverkraken/
+        run: go mod download
 
       - name: go test with coverage
         id: test

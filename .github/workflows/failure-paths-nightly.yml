@@ -335,6 +335,54 @@ jobs:
           fi
           echo "test-go-cov-fail: correctly observed failure"
 
+  # ----- test-go: private_go_repos ohne Secrets -----
+  # Die Liste ist gesetzt, die App-Secrets fehlen (kein `secrets:`): Der Job muss mit der eigenen Meldung scheitern,
+  # bevor ein Token angefordert wird.
+  test-test-go-private-no-secrets:
+    uses: ./.github/workflows/test-go.yml
+    with:
+      working_directory: tests/fixtures/lint-test/go-happy
+      private_go_repos: '["arena"]'
+
+  assert-test-go-private-no-secrets:
+    needs: test-test-go-private-no-secrets
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert test job failed
+        env:
+          RESULT: ${{ needs.test-test-go-private-no-secrets.result }}
+        run: |
+          if [[ "$RESULT" != "failure" ]]; then
+            echo "::error::expected test-go to fail without App secrets when private_go_repos is set, got: $RESULT"
+            exit 1
+          fi
+          echo "test-go-private-no-secrets: correctly observed failure"
+
+  # ----- test-go: private_go_repos mit Owner im Namen -----
+  # Nur nackte Repo-Namen in serverkraken sind erlaubt; ein Owner oder Pfad wird vor dem Token abgelehnt.
+  test-test-go-private-bad-name:
+    uses: ./.github/workflows/test-go.yml
+    secrets: inherit
+    with:
+      working_directory: tests/fixtures/lint-test/go-happy
+      private_go_repos: '["serverkraken/arena"]'
+
+  assert-test-go-private-bad-name:
+    needs: test-test-go-private-bad-name
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert test job failed
+        env:
+          RESULT: ${{ needs.test-test-go-private-bad-name.result }}
+        run: |
+          if [[ "$RESULT" != "failure" ]]; then
+            echo "::error::expected test-go to reject an owner in private_go_repos, got: $RESULT"
+            exit 1
+          fi
+          echo "test-go-private-bad-name: correctly observed failure"
+
   # ----- test-python: cov-fail-path -----
   test-test-python-cov-fail:
     uses: ./.github/workflows/test-python.yml
@@ -1471,6 +1519,8 @@ jobs:
       - assert-lint-shell-fail
       - assert-lint-shell-empty
       - assert-test-go-cov-fail
+      - assert-test-go-private-no-secrets
+      - assert-test-go-private-bad-name
       - assert-test-python-cov-fail
       - assert-test-rust-cov-fail
       - assert-test-bats-fail
