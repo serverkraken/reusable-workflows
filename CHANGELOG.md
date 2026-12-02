@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.35.0](https://github.com/serverkraken/reusable-workflows/compare/v4.34.1...v4.35.0) (2026-12-02)
+
+
+### Features
+
+* **go:** privater Modulzugang für test-go und lint-go ([#465](https://github.com/serverkraken/reusable-workflows/issues/465)) ([97b96c2](https://github.com/serverkraken/reusable-workflows/commit/97b96c2e059af0c1485fc7677a34e897d244b69d))
+
+
+### Bug Fixes
+
+* **fixtures:** sauberes Fixture-Image trotz neuer Alpine-CVEs ([#466](https://github.com/serverkraken/reusable-workflows/issues/466)) ([69753b6](https://github.com/serverkraken/reusable-workflows/commit/69753b6b55aefcb118d776dacb4e07d4bbf7e94c))
+
 ## [4.34.1](https://github.com/serverkraken/reusable-workflows/compare/v4.34.0...v4.34.1) (2026-11-23)
 
 
