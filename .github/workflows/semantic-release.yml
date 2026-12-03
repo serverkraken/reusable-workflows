@@ -217,18 +217,32 @@ jobs:
         env:
           RELEASED: ${{ steps.release.outputs.release_created }}
           TAG: ${{ steps.release.outputs.tag_name }}
+          # path → {tag_name, …} aus dem Schritt `paths`. release-please setzt
+          # `release_created`/`tag_name` nur fuer das Wurzelpaket; ein Release
+          # von `proto` (Tag `proto/v0.1.0`) steht nur hier.
+          RELEASES: ${{ steps.paths.outputs.releases }}
           HTML_URL: ${{ steps.release.outputs.html_url }}
           MAJ: ${{ steps.float.outputs.major_tag }}
           MIN: ${{ steps.float.outputs.minor_tag }}
           REPO: ${{ github.repository }}
         run: |
-          if [[ "$RELEASED" == "true" ]]; then
-            result="✓ released ${TAG}"
-            if [[ -n "${HTML_URL:-}" ]]; then
+          # Alle Release-Tags des Laufs, Wurzel- und Unterpakete. Faellt auf TAG
+          # zurueck, wenn `releases` fehlt (aeltere Aufrufer, Wurzelpaket).
+          tags="$(jq -r '[.[].tag_name | select(. != null and . != "")] | join(", ")' \
+            <<< "${RELEASES:-}" 2>/dev/null || true)"
+          if [[ -z "$tags" && "$RELEASED" == "true" ]]; then
+            tags="$TAG"
+          fi
+          first_tag="${tags%%, *}"
+          if [[ -n "$tags" ]]; then
+            result="✓ released ${tags}"
+            if [[ "$RELEASED" == "true" && -n "${HTML_URL:-}" ]]; then
               url_cell="[${HTML_URL}](${HTML_URL})"
             else
-              url_cell="https://github.com/${REPO}/releases/tag/${TAG}"
+              url_cell="https://github.com/${REPO}/releases/tag/${first_tag}"
             fi
+            # Der Float-Schritt laeuft nur, wenn `release_created` gesetzt ist,
+            # also nie fuer Unterpakete: MAJ ist dann leer.
             if [[ -n "${MAJ:-}" ]]; then
               float_cell="\`${MAJ}\` · \`${MIN}\`"
             else
@@ -249,7 +263,9 @@ jobs:
             # der aktuelle Commit schon ein Release-Tag traegt — dann gab es
             # etwas zu bumpen, es ist bereits gebumpt, und dieser Lauf hat
             # nichts gebaut.
-            existing="$(git tag --points-at HEAD -l 'v[0-9]*' 2>/dev/null | head -n1 || true)"
+            # Auch Komponenten-Tags (`proto/v0.1.0`) zaehlen, sonst meldet ein
+            # wiederholter Lauf nach einem Unterpaket-Release "nothing to bump".
+            existing="$(git tag --points-at HEAD -l 'v[0-9]*' -l '*/v[0-9]*' 2>/dev/null | head -n1 || true)"
             if [[ -n "$existing" ]]; then
               result="▲ kein Release erzeugt — ${existing} existiert bereits fuer diesen Commit"
               url_cell="https://github.com/${REPO}/releases/tag/${existing}"
@@ -274,7 +290,7 @@ jobs:
             echo ""
             echo "| Field | Value |"
             echo "|---|---|"
-            echo "| New version | \`${TAG:-none}\` |"
+            echo "| New version | \`${tags:-none}\` |"
             echo "| Floating tags | ${float_cell} |"
             echo "| Release URL | ${url_cell} |"
           } >> "$GITHUB_STEP_SUMMARY" || true
