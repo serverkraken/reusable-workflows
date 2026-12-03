@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.35.1](https://github.com/serverkraken/reusable-workflows/compare/v4.35.0...v4.35.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **release:** Summary nennt Release-Tags von Unterpaketen ([#469](https://github.com/serverkraken/reusable-workflows/issues/469)) ([3d7b2a1](https://github.com/serverkraken/reusable-workflows/commit/3d7b2a16eb1f1ec767dd309734f2f472c0d83360))
+
 ## [4.35.0](https://github.com/serverkraken/reusable-workflows/compare/v4.34.1...v4.35.0) (2026-12-02)
 
 
