@@ -55,10 +55,12 @@ _body() {
 }
 
 @test "Owner im Namen: Abbruch, bevor ein Token fuer ein fremdes Repo gemintet wird" {
-  _body test-go
-  REPOS='["serverkraken/arena"]' CLIENT_ID=x PRIVATE_KEY=y run bash "$WORK/body.sh"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"bare repository names"* ]]
+  for wf in test-go lint-go; do
+    _body "$wf"
+    REPOS='["serverkraken/arena"]' CLIENT_ID=x PRIVATE_KEY=y run bash "$WORK/body.sh"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"bare repository names"* ]]
+  done
 }
 
 @test "mit Liste und Secrets: repositories und GOPRIVATE je Repo" {

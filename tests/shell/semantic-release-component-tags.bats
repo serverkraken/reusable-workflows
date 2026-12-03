@@ -39,18 +39,29 @@ sys.exit("no run block under that step")
 PY
   [ -s "$WORK/body.sh" ]
 
-  # git-Stub: liefert STUB_TAG nur, wenn eines der uebergebenen `-l`-Muster den
+  # git-Stub: liefert STUB_TAG nur, wenn eines der uebergebenen Listen-Muster den
   # Tag auch trifft. So beweist der Test, dass die Pruefung Komponenten-Tags
   # ueberhaupt sucht.
   mkdir -p "$WORK/bin"
   cat > "$WORK/bin/git" <<'STUB'
 #!/usr/bin/env bash
+# Verlangt `--points-at HEAD`; Muster sind die Positionsargumente nach
+# `-l`/`--list` (auch `-l a -l b` und `-l a b` gelten).
 [[ -n "${STUB_TAG:-}" ]] || exit 0
-patterns=()
+patterns=(); points_at=""; listing=0
 while [[ $# -gt 0 ]]; do
-  if [[ "$1" == "-l" ]]; then patterns+=("$2"); shift; fi
+  case "$1" in
+    --points-at) points_at="${2:-}"; shift ;;
+    -l|--list) listing=1 ;;
+    -*) ;;
+    *) [[ $listing -eq 1 ]] && patterns+=("$1") ;;
+  esac
   shift
 done
+if [[ "$points_at" != "HEAD" ]]; then
+  echo "git-stub: --points-at HEAD fehlt" >&2
+  exit 2
+fi
 for p in "${patterns[@]}"; do
   # shellcheck disable=SC2254
   case "$STUB_TAG" in $p) echo "$STUB_TAG"; exit 0 ;; esac
@@ -112,4 +123,28 @@ _run_body() { PATH="$WORK/bin:$PATH" run bash "$WORK/body.sh"; }
   run cat "$GITHUB_STEP_SUMMARY"
   [[ "$output" == *"released v1.5.0"* ]]
   [[ "$output" == *"\`v1\` · \`v1.5\`"* ]]
+}
+
+@test "Wurzelpaket in releases: Tag, Float-Zelle und HTML_URL wie vor der Aenderung" {
+  RELEASED=true TAG="v1.5.0" MAJ="v1" MIN="v1.5" HTML_URL="https://github.com/serverkraken/demo/releases/tag/v1.5.0" \
+    RELEASES='{".":{"tag_name":"v1.5.0","version":"1.5.0","major":"1","minor":"5"}}' \
+    _run_body
+  [ "$status" -eq 0 ]
+  run cat "$GITHUB_STEP_SUMMARY"
+  [[ "$output" == *"released v1.5.0"* ]]
+  [[ "$output" == *"| New version | \`v1.5.0\` |"* ]]
+  [[ "$output" == *"| Floating tags | \`v1\` · \`v1.5\` |"* ]]
+  [[ "$output" == *"[https://github.com/serverkraken/demo/releases/tag/v1.5.0](https://github.com/serverkraken/demo/releases/tag/v1.5.0)"* ]]
+}
+
+@test "Mischfall Wurzel plus proto: beide Tags, URL ist HTML_URL" {
+  RELEASED=true TAG="v1.5.0" MAJ="v1" MIN="v1.5" HTML_URL="https://github.com/serverkraken/demo/releases/tag/v1.5.0" \
+    RELEASES='{".":{"tag_name":"v1.5.0"},"proto":{"tag_name":"proto/v0.1.0"}}' \
+    _run_body
+  [ "$status" -eq 0 ]
+  run cat "$GITHUB_STEP_SUMMARY"
+  [[ "$output" == *"v1.5.0"* ]]
+  [[ "$output" == *"proto/v0.1.0"* ]]
+  [[ "$output" == *"[https://github.com/serverkraken/demo/releases/tag/v1.5.0]("* ]]
+  [[ "$output" == *"| Floating tags | \`v1\` · \`v1.5\` |"* ]]
 }
