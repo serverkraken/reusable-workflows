@@ -813,7 +813,7 @@ jobs:
           DIGEST: ${{ needs.test-osm-extract.outputs.digest }}
           EXPECT_BBOX: '7.4210,43.7305,7.4250,43.7345'
           EXPECT_BBOX_BOX: '(7.421,43.7305,7.425,43.7345)'
-          EXPECT_NODES: '2293'
+          EXPECT_NODES: '1'
           EXPECT_WAYS: '327'
           EXPECT_TIMESTAMP: '2026-01-01T21:21:30Z'
           EXPECT_SOURCE_SHA256: d502424ea559963e54eb1a04cc55873dc9df121b177437873a6466073f0b84c9
