@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.37.0](https://github.com/serverkraken/reusable-workflows/compare/v4.36.0...v4.37.0) (2026-12-05)
+
+
+### Features
+
+* **mise-run:** Atom führt mise-Tasks des Repos nacheinander aus ([#473](https://github.com/serverkraken/reusable-workflows/issues/473)) ([27fe947](https://github.com/serverkraken/reusable-workflows/commit/27fe9477c6fca2c0e6a9aa5ca6ea117a342f1682))
+
 ## [4.36.0](https://github.com/serverkraken/reusable-workflows/compare/v4.35.1...v4.36.0) (2026-12-05)
 
 
