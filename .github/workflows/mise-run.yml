@@ -163,12 +163,6 @@ jobs:
             echo "MISE_CACHE_DIR=${RUNNER_TEMP}/mise/cache"
             echo "MISE_STATE_DIR=${RUNNER_TEMP}/mise/state"
           } >> "$GITHUB_ENV"
-          # Die Action legt die Binary nach $MISE_DATA_DIR/bin, setzt aber nur
-          # `shims` auf den PATH (export_path: false). Ohne diese Zeile fand
-          # nur ein Teil der Schritte `mise` (Lauf 47545926701: "mise: command
-          # not found" im Task-Schritt). Der Pfad steht VOR dem Setup auf dem
-          # PATH; die Binary kommt erst durch die Action dorthin.
-          echo "${RUNNER_TEMP}/mise/data/bin" >> "$GITHUB_PATH"
 
       # mise per gepinnter Action; `install: false`, damit Vertrauen und
       # Installation unten sichtbar in eigenen Schritten laufen. Kein
@@ -196,10 +190,8 @@ jobs:
           set -euo pipefail
           # Das Repo gehoert dem Aufrufer, seine mise-Konfiguration ist der
           # Zweck dieses Atoms; `mise trust` ersetzt nur die Rueckfrage.
-          echo "DBG install: $(command -v mise || echo none) PATH=$PATH"
           mise trust --all
           mise install
-          echo "DBG after install: $(command -v mise || echo none)"; ls -la "${RUNNER_TEMP}/mise/data/bin" || true
 
       # Tasks nacheinander; der erste Fehlschlag beendet die Schleife, die
       # uebrigen Tasks gelten als uebersprungen. Die Ausgabe je Task geht ins
@@ -211,9 +203,8 @@ jobs:
           TASKS: ${{ inputs.tasks }}
         run: |
           set -uo pipefail
-          echo "DBG run: $(command -v mise || echo none) PATH=$PATH"; ls -la "${RUNNER_TEMP}/mise/data/bin" || true
           out="${RUNNER_TEMP}/mise-run"
-          rm -rf "$out" "${RUNNER_TEMP}/mise"
+          rm -rf "$out"
           mkdir -p "$out"
           : > "$out/results.tsv"
           failed_task=""
@@ -230,7 +221,6 @@ jobs:
               continue
             fi
             echo "::group::mise run ${task}"
-            echo "DBG loop: $(command -v mise || echo none) task=[${task}] i=${i}"; type -a mise || true; ls -la "${RUNNER_TEMP}/mise/data/bin/mise" || true
             mise run "$task" </dev/null 2>&1 | tee "$out/$i.log"
             rc=${PIPESTATUS[0]}
             echo "::endgroup::"
@@ -309,4 +299,4 @@ jobs:
               done < "$out/results.tsv"
             fi
           } >> "$GITHUB_STEP_SUMMARY" || true
-          rm -rf "$out"
+          rm -rf "$out" "${RUNNER_TEMP}/mise"
