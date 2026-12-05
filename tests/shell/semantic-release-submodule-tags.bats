@@ -14,6 +14,7 @@ setup() {
   TMP="$(mktemp -d)"
   extract_step "Validate submodule_tag_prefixes" > "$TMP/validate.sh"
   extract_step "Tag Go submodules" > "$TMP/tag.sh"
+  extract_step "Pre-check Go submodules" > "$TMP/pre.sh"
   extract_step_float > "$TMP/float.sh"
 
   ORIGIN="$TMP/origin.git"
@@ -243,4 +244,84 @@ commit_files() {  # Aenderungen als Release-Commit nachlegen und v1.0.0 darauf s
   [ "$(remote_tag sdk/go/v1.0.0)" = "$RELEASE" ]
   # und die Float-Tags blieben unberuehrt, als das Untermodul-Tag entstand
   [ "$(remote_tag v1.0.0)" = "$RELEASE" ]
+}
+
+# ----- Pre-check Go submodules (vor release-please, gegen HEAD) -----
+
+@test "pre-check: the same check_prefix text sits in both steps" {
+  fn() { awk '/^# --- check_prefix/ {on=1} on {print} /^}$/ && on {exit}' "$1"; }
+  [ -n "$(fn "$TMP/pre.sh")" ]
+  [ "$(fn "$TMP/pre.sh")" = "$(fn "$TMP/tag.sh")" ]
+}
+
+@test "pre-check: valid submodules at HEAD pass and create nothing" {
+  run bash "$TMP/pre.sh"
+  [ "$status" -eq 0 ]
+  [ -z "$(git -C "$ORIGIN" tag -l 'sdk/*')" ]
+}
+
+@test "pre-check: a replace directive at HEAD fails before any release exists" {
+  printf 'module example.com/r/sdk/go\n\nreplace a => ../a\n' > sdk/go/go.mod
+  git commit -qam "replace at head"
+  run bash "$TMP/pre.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"replace directive"* ]]
+}
+
+@test "pre-check: a missing go.mod and a module path that does not fit fail" {
+  PREFIXES='["sdk/nicht-da"]' run bash "$TMP/pre.sh"
+  [ "$status" -ne 0 ]
+  printf 'module example.com/r/falsch\n' > sdk/go/go.mod
+  git commit -qam "wrong module"
+  run bash "$TMP/pre.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"must end in /sdk/go"* ]]
+}
+
+@test "pre-check: a /vN module suffix with N >= 2 is accepted, /v1 and /v0 are not" {
+  printf 'module example.com/r/sdk/go/v2\n' > sdk/go/go.mod; git commit -qam v2
+  run bash "$TMP/pre.sh"; [ "$status" -eq 0 ]
+  printf 'module example.com/r/sdk/go/v1\n' > sdk/go/go.mod; git commit -qam v1
+  run bash "$TMP/pre.sh"; [ "$status" -ne 0 ]
+}
+
+# ----- module-Zeile gegen den Release-Tag -----
+
+@test "module: a path that does not end in the prefix fails and creates no tag" {
+  printf 'module example.com/r/sdk/anders\n' > sdk/go/go.mod
+  commit_files "wrong module"
+  run bash "$TMP/tag.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"must end in /sdk/go"* ]]
+  [ -z "$(git -C "$ORIGIN" tag -l 'sdk/*')" ]
+}
+
+@test "module: a v1 release rejects a /v2 suffix, a v2 release requires /v2" {
+  printf 'module example.com/r/sdk/go/v2\n' > sdk/go/go.mod
+  commit_files "v2 module"
+  run bash "$TMP/tag.sh"                      # Tag v1.0.0, Modul endet auf /v2
+  [ "$status" -ne 0 ]
+  git tag v2.0.0 "$RELEASE" && git push -q origin v2.0.0 && git tag -d v2.0.0 >/dev/null
+  NEW_TAG=v2.0.0 run bash "$TMP/tag.sh"
+  [ "$status" -eq 0 ]
+  [ "$(remote_tag sdk/go/v2.0.0)" = "$RELEASE" ]
+}
+
+@test "module: a v2 release with a module path without /v2 fails" {
+  git tag v2.0.0 "$RELEASE" && git push -q origin v2.0.0 && git tag -d v2.0.0 >/dev/null
+  NEW_TAG=v2.0.0 run bash "$TMP/tag.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"/sdk/go/v2"* ]]
+  [ -z "$(git -C "$ORIGIN" tag -l 'sdk/*')" ]
+}
+
+@test "module: a quoted module path and a leading comment are read correctly; a missing module line fails" {
+  printf '// kommentar\nmodule "example.com/r/sdk/go"\n' > sdk/go/go.mod
+  commit_files "quoted"
+  run bash "$TMP/tag.sh"; [ "$status" -eq 0 ]
+  printf 'go 1.22\n' > sdk/go/go.mod
+  commit_files "no module"
+  git tag -d sdk/go/v1.0.0 >/dev/null 2>&1 || true
+  run bash "$TMP/tag.sh"; [ "$status" -ne 0 ]
+  [[ "$output" == *"no module line"* ]]
 }

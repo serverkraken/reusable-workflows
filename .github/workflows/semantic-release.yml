@@ -154,6 +154,72 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           fetch-depth: 0
 
+      # Dieselben Pruefungen schon VOR release-please, gegen den ausgecheckten
+      # HEAD (bei einem Release-Merge ist das der Release-Commit): ohne
+      # gueltiges Untermodul entsteht gar kein Release und kein Float-Tag. Die
+      # Pruefung nach dem Release (Schritt "Tag Go submodules") bleibt, denn
+      # zwischen Laufbeginn und Release kann ein weiterer Commit landen.
+      # Folge: Eine verletzte Regel (replace, falsche module-Zeile) macht jeden
+      # Lauf auf dem Default-Branch rot, bis sie behoben ist.
+      - name: Pre-check Go submodules
+        if: inputs.submodule_tag_prefixes != '[]'
+        env:
+          PREFIXES: ${{ inputs.submodule_tag_prefixes }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1" >&2
+            exit 1
+          }
+          # --- check_prefix: identisch im Schritt "Pre-check Go submodules" und in
+          # "Tag Go submodules" (tests/shell/semantic-release-submodule-tags.bats
+          # prueft, dass beide Fassungen gleich sind).
+          # check_prefix <commit> <praefix> <major oder leer>
+          check_prefix() {
+            local commit="$1" p="$2" major="$3" entry mode mod base n
+            entry="$(git ls-tree "$commit" -- "${p}/go.mod" </dev/null)"
+            if [[ -z "$entry" ]]; then
+              fail "${p}/go.mod does not exist in ${commit}"
+            fi
+            mode="${entry%% *}"
+            if [[ "$mode" != "100644" && "$mode" != "100755" ]]; then
+              fail "${p}/go.mod is not a regular file in ${commit} (mode ${mode})"
+            fi
+            if git show "${commit}:${p}/go.mod" </dev/null | grep -Eq '^[[:space:]]*replace([[:space:]]|\()'; then
+              fail "${p}/go.mod contains a replace directive; a published submodule must not have one (Go ignores it for consumers and it leaks a local path)"
+            fi
+            # Die module-Zeile muss auf den Pfad im Repo enden (ab Major 2 mit
+            # /vN), sonst findet Go das Tag <praefix>/vX.Y.Z nicht.
+            mod="$(git show "${commit}:${p}/go.mod" </dev/null | sed -n -E 's/^[[:space:]]*module[[:space:]]+"?([^"[:space:]]+)"?.*/\1/p' | head -n1)"
+            if [[ -z "$mod" ]]; then
+              fail "${p}/go.mod has no module line"
+            fi
+            if [[ -n "$major" ]]; then
+              if (( major >= 2 )); then
+                [[ "$mod" == */"${p}/v${major}" ]] \
+                  || fail "module path '${mod}' in ${p}/go.mod must end in /${p}/v${major} for a v${major} release"
+              else
+                [[ "$mod" == */"${p}" ]] \
+                  || fail "module path '${mod}' in ${p}/go.mod must end in /${p} for a v${major} release"
+              fi
+            else
+              base="$mod"
+              if [[ "$mod" =~ /v([0-9]+)$ ]] && (( BASH_REMATCH[1] >= 2 )); then
+                n="${BASH_REMATCH[1]}"
+                base="${mod%/v"$n"}"
+              fi
+              [[ "$base" == */"${p}" ]] \
+                || fail "module path '${mod}' in ${p}/go.mod must end in /${p} (or /${p}/vN for N >= 2)"
+            fi
+          }
+
+          target="$(git rev-parse HEAD)"
+          mapfile -t prefixes < <(jq -r '.[]' <<<"$PREFIXES")
+          for p in ${prefixes[@]+"${prefixes[@]}"}; do
+            check_prefix "$target" "$p" ""
+            echo "ok: ${p}/go.mod present, no replace, module path fits (HEAD ${target})"
+          done
+
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         id: release
         with:
@@ -304,20 +370,55 @@ jobs:
           # Namen vorab einlesen: nichts in den Schleifen liest von stdin.
           mapfile -t prefixes < <(jq -r '.[]' <<<"$PREFIXES")
 
-          # Phase 1: pruefen, nichts veraendern.
-          for p in ${prefixes[@]+"${prefixes[@]}"}; do
-            entry="$(git ls-tree "$target" -- "${p}/go.mod" </dev/null)"
+          # --- check_prefix: identisch im Schritt "Pre-check Go submodules" und in
+          # "Tag Go submodules" (tests/shell/semantic-release-submodule-tags.bats
+          # prueft, dass beide Fassungen gleich sind).
+          # check_prefix <commit> <praefix> <major oder leer>
+          check_prefix() {
+            local commit="$1" p="$2" major="$3" entry mode mod base n
+            entry="$(git ls-tree "$commit" -- "${p}/go.mod" </dev/null)"
             if [[ -z "$entry" ]]; then
-              fail "${p}/go.mod does not exist in the release commit ${target}"
+              fail "${p}/go.mod does not exist in ${commit}"
             fi
             mode="${entry%% *}"
             if [[ "$mode" != "100644" && "$mode" != "100755" ]]; then
-              fail "${p}/go.mod is not a regular file in ${target} (mode ${mode})"
+              fail "${p}/go.mod is not a regular file in ${commit} (mode ${mode})"
             fi
-            if git show "${target}:${p}/go.mod" </dev/null | grep -Eq '^[[:space:]]*replace([[:space:]]|\()'; then
+            if git show "${commit}:${p}/go.mod" </dev/null | grep -Eq '^[[:space:]]*replace([[:space:]]|\()'; then
               fail "${p}/go.mod contains a replace directive; a published submodule must not have one (Go ignores it for consumers and it leaks a local path)"
             fi
-            echo "ok: ${p}/go.mod present, no replace"
+            # Die module-Zeile muss auf den Pfad im Repo enden (ab Major 2 mit
+            # /vN), sonst findet Go das Tag <praefix>/vX.Y.Z nicht.
+            mod="$(git show "${commit}:${p}/go.mod" </dev/null | sed -n -E 's/^[[:space:]]*module[[:space:]]+"?([^"[:space:]]+)"?.*/\1/p' | head -n1)"
+            if [[ -z "$mod" ]]; then
+              fail "${p}/go.mod has no module line"
+            fi
+            if [[ -n "$major" ]]; then
+              if (( major >= 2 )); then
+                [[ "$mod" == */"${p}/v${major}" ]] \
+                  || fail "module path '${mod}' in ${p}/go.mod must end in /${p}/v${major} for a v${major} release"
+              else
+                [[ "$mod" == */"${p}" ]] \
+                  || fail "module path '${mod}' in ${p}/go.mod must end in /${p} for a v${major} release"
+              fi
+            else
+              base="$mod"
+              if [[ "$mod" =~ /v([0-9]+)$ ]] && (( BASH_REMATCH[1] >= 2 )); then
+                n="${BASH_REMATCH[1]}"
+                base="${mod%/v"$n"}"
+              fi
+              [[ "$base" == */"${p}" ]] \
+                || fail "module path '${mod}' in ${p}/go.mod must end in /${p} (or /${p}/vN for N >= 2)"
+            fi
+          }
+
+          # Phase 1: pruefen, nichts veraendern.
+          major="${NEW_TAG#v}"
+          major="${major%%.*}"
+          [[ "$DRY_RUN" == "true" ]] && major=""
+          for p in ${prefixes[@]+"${prefixes[@]}"}; do
+            check_prefix "$target" "$p" "$major"
+            echo "ok: ${p}/go.mod present, no replace, module path fits"
           done
 
           # Phase 2: taggen, pushen, zurueckpruefen.
