@@ -712,7 +712,24 @@ jobs:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
       runs_on: '["ubuntu-latest"]'
       working_directory: tests/fixtures/mise-run
-      tasks: '["ok","ok:zwei","basis"]'
+      # `liest` verbraucht stdin; `marker` danach belegt, dass die Schleife
+      # weiterlaeuft (passed_count unten).
+      tasks: '["ok","liest","marker","ok:zwei","basis"]'
+
+  assert-mise-run:
+    needs: test-mise-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify every task ran and passed
+        env:
+          PASSED: ${{ needs.test-mise-run.outputs.passed_count }}
+          FAILED: ${{ needs.test-mise-run.outputs.failed_task }}
+        run: |
+          if [[ "$PASSED" != "5" || -n "$FAILED" ]]; then
+            echo "::error::mise-run: passed_count='${PASSED}' (erwartet 5), failed_task='${FAILED}' — eine Aufgabe lief nicht" >&2
+            exit 1
+          fi
 
   # ----- osm-extract: Fixture aus dem Repo, echter Push in ein Wegwerf-Paket je Lauf.
   #       Kein externer Download im PR-Pfad; den prueft failure-paths-nightly. -----
@@ -1633,6 +1650,7 @@ jobs:
       - assert-chart-image-bump-commit
       - assert-helm-publish-real
       - test-mise-run
+      - assert-mise-run
       - test-osm-extract
       - test-osm-extract-again
       - assert-osm-extract

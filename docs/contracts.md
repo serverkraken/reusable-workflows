@@ -371,8 +371,9 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `fetch_depth` | number | no | `0` | `fetch-depth` of the checkout. 0 = full history incl. `origin/main`, which tasks that compare against the base branch need. |
 | input | `runs_on` | string | no | `'["self-hosted","Linux","X64"]'` | JSON-encoded array of runner labels. |
 | input | `timeout_minutes` | number | no | `30` | Job timeout in minutes. |
-| output | `failure_reason` | — | — | — | Why the job failed: `invalid_tasks`, `invalid_working_directory` or `task_failed`. Empty when every task passed (or the job died before the checks ran). |
+| output | `failure_reason` | — | — | — | Why the job failed: `invalid_tasks`, `invalid_working_directory` or `task_failed`. Empty when every task passed (or the job died before the checks ran). `invalid_working_directory` also covers a directory that does not exist in the checkout. |
 | output | `failed_task` | — | — | — | Name of the first task that failed. Empty when none failed. |
+| output | `passed_count` | — | — | — | Number of tasks that passed. Empty when the task step never ran. A caller can compare it with the length of `tasks` to see that no task was skipped. |
 
 ---
 

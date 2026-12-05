@@ -9,6 +9,14 @@ run = "echo ok-eins"
 description = "gelingt, Name mit Doppelpunkt"
 run = "echo ok-zwei"
 
+[tasks.liest]
+description = "liest stdin bis zum Ende (darf die Task-Schleife nicht verbrauchen)"
+run = "cat > /dev/null; echo liest-fertig"
+
+[tasks.marker]
+description = "laeuft nach liest; belegt, dass die Schleife weitergeht"
+run = "echo marker-gelaufen"
+
 [tasks.basis]
 description = "origin/main ist da (fetch_depth: 0)"
 run = "git rev-parse --verify --quiet origin/main"

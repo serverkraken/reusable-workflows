@@ -46,11 +46,18 @@ on:
         description: >-
           Why the job failed: `invalid_tasks`, `invalid_working_directory` or
           `task_failed`. Empty when every task passed (or the job died before
-          the checks ran).
+          the checks ran). `invalid_working_directory` also covers a directory
+          that does not exist in the checkout.
         value: ${{ jobs.run.outputs.failure_reason }}
       failed_task:
         description: 'Name of the first task that failed. Empty when none failed.'
         value: ${{ jobs.run.outputs.failed_task }}
+      passed_count:
+        description: >-
+          Number of tasks that passed. Empty when the task step never ran. A
+          caller can compare it with the length of `tasks` to see that no task
+          was skipped.
+        value: ${{ jobs.run.outputs.passed_count }}
 
 permissions: {}
 
@@ -69,8 +76,9 @@ jobs:
       # renovate: datasource=github-releases depName=jdx/mise
       MISE_VERSION: '2026.11.16'
     outputs:
-      failure_reason: ${{ steps.validate.outputs.failure_reason || steps.tasks.outputs.failure_reason }}
+      failure_reason: ${{ steps.validate.outputs.failure_reason || steps.workdir.outputs.failure_reason || steps.tasks.outputs.failure_reason }}
       failed_task: ${{ steps.tasks.outputs.failed_task }}
+      passed_count: ${{ steps.tasks.outputs.passed_count }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -125,6 +133,37 @@ jobs:
           fetch-depth: ${{ inputs.fetch_depth }}
           persist-credentials: false
 
+      # Das Verzeichnis muss im Checkout liegen und auch nach Aufloesung von
+      # Symlinks darin bleiben; sonst scheitern die Schritte danach mit einer
+      # Meldung, die auf mise statt auf die Eingabe zeigt.
+      - name: Check working directory
+        id: workdir
+        working-directory: ${{ github.workspace }}
+        env:
+          WORKDIR: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          resolved="$(realpath -e -- "$WORKDIR" 2>/dev/null || true)"
+          if [[ -z "$resolved" || ! -d "$WORKDIR" || ( "$resolved" != "$GITHUB_WORKSPACE" && "$resolved" != "$GITHUB_WORKSPACE"/* ) ]]; then
+            echo "failure_reason=invalid_working_directory" >> "$GITHUB_OUTPUT"
+            echo "::error::working_directory '${WORKDIR}' is not a directory inside the checkout" >&2
+            exit 1
+          fi
+
+      # Kein Zustand ueber Jobs hinweg: auf persistenten self-hosted Runnern
+      # bliebe ein Standard-Verzeichnis unter $HOME fuer den naechsten Lauf
+      # (und fuer andere Repos) stehen. Alles unter $RUNNER_TEMP, das die
+      # Zusammenfassung am Ende entfernt.
+      - name: Isolate mise state
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          {
+            echo "MISE_DATA_DIR=${RUNNER_TEMP}/mise/data"
+            echo "MISE_CACHE_DIR=${RUNNER_TEMP}/mise/cache"
+            echo "MISE_STATE_DIR=${RUNNER_TEMP}/mise/state"
+          } >> "$GITHUB_ENV"
+
       # mise per gepinnter Action; `install: false`, damit Vertrauen und
       # Installation unten sichtbar in eigenen Schritten laufen. Kein
       # Action-Cache: ein von einem PR beschreibbarer Cache waere ein
@@ -143,9 +182,10 @@ jobs:
         env:
           # Nur lesend (contents: read) und nur fuer diesen Schritt: gegen das
           # anonyme Rate-Limit der GitHub-API beim Laden der Werkzeuge. Die
-          # Tasks selbst bekommen es nicht.
+          # Tasks selbst bekommen es nicht. Ehrlich dazu: waehrend `mise
+          # install` ist es fuer alles erreichbar, was mise dort ausfuehrt
+          # (Hooks, `_.source`, Plugins aus der mise.toml des Aufrufers).
           MISE_GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Das Repo gehoert dem Aufrufer, seine mise-Konfiguration ist der
@@ -164,29 +204,36 @@ jobs:
         run: |
           set -uo pipefail
           out="${RUNNER_TEMP}/mise-run"
-          rm -rf "$out"
+          rm -rf "$out" "${RUNNER_TEMP}/mise"
           mkdir -p "$out"
           : > "$out/results.tsv"
           failed_task=""
+          passed=0
           i=0
-          while IFS= read -r task; do
+          # Namen vorab einlesen: die Schleife liest NICHT von stdin, sonst
+          # verbraucht ein Task, der stdin liest, die restlichen Namen und die
+          # Schleife endet still nach ihm (gruener Job, Tasks nie gelaufen).
+          mapfile -t task_list < <(jq -r '.[]' <<<"$TASKS")
+          for task in "${task_list[@]}"; do
             i=$((i + 1))
             if [[ -n "$failed_task" ]]; then
               printf '%s\t%s\t%s\n' "$i" "$task" skipped >> "$out/results.tsv"
               continue
             fi
             echo "::group::mise run ${task}"
-            mise run "$task" 2>&1 | tee "$out/$i.log"
+            mise run "$task" </dev/null 2>&1 | tee "$out/$i.log"
             rc=${PIPESTATUS[0]}
             echo "::endgroup::"
             if [[ "$rc" -eq 0 ]]; then
               printf '%s\t%s\t%s\n' "$i" "$task" passed >> "$out/results.tsv"
+              passed=$((passed + 1))
             else
               printf '%s\t%s\t%s\n' "$i" "$task" failed >> "$out/results.tsv"
               failed_task="$task"
               echo "::error::mise task '${task}' failed with exit code ${rc}" >&2
             fi
-          done < <(jq -r '.[]' <<<"$TASKS")
+          done
+          echo "passed_count=${passed}" >> "$GITHUB_OUTPUT"
           echo "failed_task=${failed_task}" >> "$GITHUB_OUTPUT"
           if [[ -n "$failed_task" ]]; then
             echo "failure_reason=task_failed" >> "$GITHUB_OUTPUT"
@@ -200,6 +247,7 @@ jobs:
           WORKDIR: ${{ inputs.working_directory }}
           FAILED_TASK: ${{ steps.tasks.outputs.failed_task }}
           VALIDATE_REASON: ${{ steps.validate.outputs.failure_reason }}
+          WORKDIR_REASON: ${{ steps.workdir.outputs.failure_reason }}
           TASKS_OUTCOME: ${{ steps.tasks.outcome }}
         run: |
           out="${RUNNER_TEMP}/mise-run"
@@ -210,6 +258,8 @@ jobs:
             echo "**Working dir:** \`${WORKDIR}\`"
             if [[ -n "${VALIDATE_REASON:-}" ]]; then
               echo "**Result:** ✗ invalid input (${VALIDATE_REASON})"
+            elif [[ -n "${WORKDIR_REASON:-}" ]]; then
+              echo "**Result:** ✗ invalid input (${WORKDIR_REASON})"
             elif [[ "${TASKS_OUTCOME:-}" == "success" ]]; then
               echo "**Result:** ✓ all tasks passed"
             elif [[ -n "${FAILED_TASK:-}" ]]; then
@@ -229,18 +279,21 @@ jobs:
                 esac
                 echo "| \`${task}\` | ${glyph} |"
               done < "$out/results.tsv"
-              # Letzte Zeilen jeder Ausgabe, ohne ANSI-Farben; die Zaunzeile
-              # ~~~ aus der Ausgabe wird entschaerft, damit sie den Block nicht
-              # schliesst.
+              # Letzte Zeilen jeder Ausgabe, ohne ANSI-Farben. Der Zaun ist
+              # immer laenger als jede Tilden-Folge in diesen Zeilen, damit
+              # keine Logzeile den Block schliessen kann.
               while IFS=$'\t' read -r idx task status; do
                 [[ "$status" == "skipped" || ! -f "$out/$idx.log" ]] && continue
                 echo ""
                 echo "<details><summary>${task} (last lines)</summary>"
                 echo ""
-                echo "~~~~text"
                 tail -n 30 "$out/$idx.log" | tail -c 4000 \
-                  | sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/^~~~/ ~~~/'
-                echo "~~~~"
+                  | sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' > "$out/$idx.tail"
+                longest="$(grep -o '~*' "$out/$idx.tail" | awk '{ if (length($0) > m) m = length($0) } END { print m + 0 }')"
+                fence="$(printf '~%.0s' $(seq 1 $(( longest > 3 ? longest + 1 : 4 ))))"
+                echo "${fence}text"
+                cat "$out/$idx.tail"
+                echo "$fence"
                 echo ""
                 echo "</details>"
               done < "$out/results.tsv"

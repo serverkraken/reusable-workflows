@@ -558,8 +558,8 @@ jobs:
   # ----- mise-run: fail-paths -----
   # Ein Task schlaegt fehl: der Job muss rot werden, `failure_reason` muss
   # `task_failed` und `failed_task` der Name des ERSTEN gescheiterten Tasks
-  # sein (`kaputt`, nicht `nachher`). Dass `nachher` danach nicht mehr laeuft,
-  # zeigt die Summary als `skipped`; eine Assertion darauf gibt es nicht.
+  # sein (`kaputt`, nicht `nachher`); passed_count 1 belegt, dass `nachher`
+  # danach nicht mehr lief.
   test-mise-run-task-fail:
     uses: ./.github/workflows/mise-run.yml
     with:
@@ -580,6 +580,14 @@ jobs:
       runs_on: '["ubuntu-latest"]'
       tasks: '["ok","--version"]'
 
+  # Gueltiger Pfad, den es im Checkout nicht gibt.
+  test-mise-run-missing-dir:
+    uses: ./.github/workflows/mise-run.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/gibt-es-nicht
+      tasks: '["ok"]'
+
   test-mise-run-bad-dir:
     uses: ./.github/workflows/mise-run.yml
     with:
@@ -593,6 +601,7 @@ jobs:
       - test-mise-run-empty
       - test-mise-run-bad-name
       - test-mise-run-bad-dir
+      - test-mise-run-missing-dir
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -601,6 +610,9 @@ jobs:
           TASK_RESULT: ${{ needs.test-mise-run-task-fail.result }}
           TASK_REASON: ${{ needs.test-mise-run-task-fail.outputs.failure_reason }}
           TASK_FAILED: ${{ needs.test-mise-run-task-fail.outputs.failed_task }}
+          TASK_PASSED: ${{ needs.test-mise-run-task-fail.outputs.passed_count }}
+          MISSING_RESULT: ${{ needs.test-mise-run-missing-dir.result }}
+          MISSING_REASON: ${{ needs.test-mise-run-missing-dir.outputs.failure_reason }}
           EMPTY_RESULT: ${{ needs.test-mise-run-empty.result }}
           EMPTY_REASON: ${{ needs.test-mise-run-empty.outputs.failure_reason }}
           NAME_RESULT: ${{ needs.test-mise-run-bad-name.result }}
@@ -625,8 +637,11 @@ jobs:
           check empty     "$EMPTY_RESULT" "$EMPTY_REASON" invalid_tasks
           check bad-name  "$NAME_RESULT"  "$NAME_REASON"  invalid_tasks
           check bad-dir   "$DIR_RESULT"   "$DIR_REASON"   invalid_working_directory
-          if [[ "$TASK_FAILED" != "kaputt" ]]; then
-            echo "::error::mise-run-task-fail: failed_task='${TASK_FAILED}', erwartet 'kaputt'" >&2
+          check missing-dir "$MISSING_RESULT" "$MISSING_REASON" invalid_working_directory
+          # ok, kaputt, nachher: genau ein Task bestanden, `kaputt` ist der
+          # erste Fehlschlag, `nachher` lief nicht (sonst passed_count 2).
+          if [[ "$TASK_FAILED" != "kaputt" || "$TASK_PASSED" != "1" ]]; then
+            echo "::error::mise-run-task-fail: failed_task='${TASK_FAILED}' (erwartet kaputt), passed_count='${TASK_PASSED}' (erwartet 1)" >&2
             fail=1
           fi
           if [[ "$fail" != "0" ]]; then
