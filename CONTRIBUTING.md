@@ -76,3 +76,9 @@ its next run.
 
 Background: defense-in-depth against tag-injection (tj-actions/changed-files
 incident, March 2025).
+
+## Image Pinning
+
+Container-Images in Workflows (z. B. die Eingaben `osmium_image` und `oras_image` in `osm-extract.yml`) stehen als `name:tag@sha256:<digest>` unter einem Marker `# renovate: datasource=docker depName=<name>`; ein Image ohne Digest oder mit `latest` ist nicht erlaubt. Der dritte `customManager` in `.github/renovate.json5` zieht Tag und Digest gemeinsam nach, `tests/conventions/check-renovate-markers.py` stellt sicher, dass jeder Marker gegriffen wird.
+
+Fremde Images müssen beim Einführen mindestens 14 Tage alt sein. Eigene Images `ghcr.io/serverkraken/*` sind davon ausgenommen (signiert, attestiert und gescannt durch den Katalog selbst; Entscheidung Soenne, 2026-12-05), bleiben aber per Digest gepinnt.

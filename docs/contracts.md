@@ -362,6 +362,39 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ---
 
+### `osm-extract.yml`
+
+Schneidet aus einem datierten OSM-Stand (Geofabrik-URL oder PBF im aufrufenden Repo) einen Bbox-Ausschnitt und veröffentlicht ihn als OCI-Artefakt nach `ghcr.io/<owner>/<artifact_name>:<YYMMDD>`; Ausgabe ist der Manifest-Digest. Das Artefakt hat genau einen Layer `ausschnitt.osm.pbf` (`application/vnd.serverkraken.osm-extract.pbf`, Artefakttyp `application/vnd.serverkraken.osm-extract.v1`); der PBF-Header trägt Bbox und `osmosis_replication_timestamp`. Der Cron steht im Aufrufer. Aufrufer brauchen `secrets: inherit` und `permissions: { contents: read, packages: write }`.
+
+**Standard-Runner ist GitHub-hosted** (`ubuntu-latest`), anders als bei den übrigen Atomen: `osmium extract` braucht rund 2 GiB, der dind-Sidecar der self-hosted Runner hat 768 MiB (siehe [`docs/operations.md`](operations.md) §12). Genau eine der Eingaben `source_url` und `source_path` muss gesetzt sein.
+
+Die Annotationen des Manifests enthalten keine Image-Digests (und keine Lauf-ID, keinen Commit, keine Uhrzeit): Ein Renovate-Bump der Werkzeug-Images soll den Digest des Artefakts nicht ändern, und die `osmium`-Version steht im Header der PBF (`generator`). Gleiche Quelle, Bbox und `osmium`-Version ergeben dieselben Bytes und damit denselben Digest.
+
+Die Sichtbarkeit des Pakets erbt vom verknüpften Repo (Annotation `org.opencontainers.image.source`). Ist das aufrufende Repo privat, bricht das Atom ab, sobald das Paket nicht privat ist; bei einem öffentlichen Repo meldet es nur einen Hinweis.
+
+| Kind | Name | Type | Required | Default | Description |
+|------|------|------|----------|---------|-------------|
+| input | `source_url` | string | no | `''` | HTTPS-URL der datierten PBF; `{date}` wird durch das Datum ersetzt, z. B. `https://download.geofabrik.de/europe/germany/nordrhein-westfalen-{date}.osm.pbf`. Genau eine von `source_url` und `source_path` muss gesetzt sein. |
+| input | `source_path` | string | no | `''` | PBF im aufrufenden Repo, relativ zur Wurzel (kein Symlink, Endung `.osm.pbf`). Genau eine von `source_url` und `source_path` muss gesetzt sein. |
+| input | `data_date` | string | no | `''` | Stand `YYMMDD`, zugleich der Tag des Artefakts. Leer = Jahresstand `YY0101` des laufenden Jahres (UTC). |
+| input | `source_sha256` | string | no | `''` | Erwartete sha256 der Quelle (Download oder Repo-Datei). Leer = keine Vorgabe; ein Download wird dann nur mit `<url>.md5` verglichen, falls vorhanden. |
+| input | `bbox` | string | **yes** | — | Bounding Box `West,Süd,Ost,Nord` in Dezimalgrad. |
+| input | `artifact_name` | string | **yes** | — | Paketpfad unter `ghcr.io/<owner>/`, klein geschrieben, z. B. `strassenfuchs-map-station-generator/osm-kerpen-sindorf`. |
+| input | `osmium_image` | string | no | `'ghcr.io/serverkraken/openstreetmap-overpass:v0.1.0@sha256:a49865d9fd605e9577da69b2a74dff92349b28493d17fb611017d7d5fed6b128'` | Image, das `osmium` mitbringt, gepinnt als `name:tag@sha256` (Renovate pflegt Tag und Digest). |
+| input | `oras_image` | string | no | `'ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'` | Image, das `oras` mitbringt (Push und Abfrage der Registry), gepinnt als `name:tag@sha256`. |
+| input | `runs_on` | string | no | `'["ubuntu-latest"]'` | JSON-Array der Runner-Labels. Standard ist GitHub-hosted (siehe oben). |
+| input | `timeout_minutes` | number | no | `15` | Job-Timeout in Minuten. |
+| secret | `release_please_app_client_id` | — | yes | — | GitHub App Client ID with contents:read on the catalog repo. |
+| secret | `release_please_app_private_key` | — | yes | — | PEM private key for the GitHub App. |
+| output | `digest` | string | — | — | Manifest-Digest des Artefakts (`sha256:…`). |
+| output | `image` | string | — | — | `ghcr.io/<owner>/<artifact_name>` ohne Tag, klein geschrieben. |
+| output | `tag` | string | — | — | Aufgelöstes Datum `YYMMDD`, zugleich der Tag. |
+| output | `data_timestamp` | string | — | — | `osmosis_replication_timestamp` der Quelle (Datenstand). |
+| output | `nodes` | string | — | — | Anzahl der Knoten im Ausschnitt. |
+| output | `ways` | string | — | — | Anzahl der Wege im Ausschnitt. |
+
+---
+
 ### `release-flutter-android.yml`
 
 Builds a signed Android APK and/or AAB and attaches it to a GitHub Release.
