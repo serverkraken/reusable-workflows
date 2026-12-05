@@ -555,6 +555,93 @@ jobs:
           fi
           echo "test-bats: leerer, fehlender und testloser Pfad je aus der beabsichtigten Pruefung abgelehnt"
 
+  # ----- crowdsec-test: Fehlpfade -----
+  # Jeder Fall beweist eine eigene Pruefung ueber failure_reason (wie bei
+  # test-bats): `result == failure` allein gaelte auch fuer einen Job, der
+  # schon beim Image-Pull gestorben waere.
+  #   wrong-expect: die Probe feuert, die .expect behauptet "nichts"
+  #                 -> sample_mismatch, 1 von 1 Proben rot (der Negativ-Selbsttest)
+  #   wrong-expect-nofire: Gegenrichtung, die .expect nennt ein Szenario, das
+  #                 NICHT feuert -> sample_mismatch
+  #   no-expect:    Probe ohne .expect  -> missing_expect
+  #   no-samples:   Verzeichnis ohne .log -> no_samples
+  test-crowdsec-test-wrong-expect:
+    uses: ./.github/workflows/crowdsec-test.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      config_dir: tests/fixtures/crowdsec-test/config
+      samples_dir: tests/fixtures/crowdsec-test/samples-wrong-expect
+      log_type: fixture-app
+
+  test-crowdsec-test-wrong-expect-nofire:
+    uses: ./.github/workflows/crowdsec-test.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      config_dir: tests/fixtures/crowdsec-test/config
+      samples_dir: tests/fixtures/crowdsec-test/samples-wrong-expect-nofire
+      log_type: fixture-app
+
+  test-crowdsec-test-no-expect:
+    uses: ./.github/workflows/crowdsec-test.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      config_dir: tests/fixtures/crowdsec-test/config
+      samples_dir: tests/fixtures/crowdsec-test/samples-no-expect
+      log_type: fixture-app
+
+  test-crowdsec-test-no-samples:
+    uses: ./.github/workflows/crowdsec-test.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      config_dir: tests/fixtures/crowdsec-test/config
+      samples_dir: tests/fixtures/crowdsec-test/samples-empty
+      log_type: fixture-app
+
+  assert-crowdsec-test-fail:
+    needs:
+      - test-crowdsec-test-wrong-expect
+      - test-crowdsec-test-wrong-expect-nofire
+      - test-crowdsec-test-no-expect
+      - test-crowdsec-test-no-samples
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert each failure came from its own check
+        env:
+          WRONG_RESULT: ${{ needs.test-crowdsec-test-wrong-expect.result }}
+          WRONG_REASON: ${{ needs.test-crowdsec-test-wrong-expect.outputs.failure_reason }}
+          WRONG_COUNTS: ${{ needs.test-crowdsec-test-wrong-expect.outputs.samples_failed }}/${{ needs.test-crowdsec-test-wrong-expect.outputs.samples_total }}
+          NOFIRE_RESULT: ${{ needs.test-crowdsec-test-wrong-expect-nofire.result }}
+          NOFIRE_REASON: ${{ needs.test-crowdsec-test-wrong-expect-nofire.outputs.failure_reason }}
+          NOEXP_RESULT: ${{ needs.test-crowdsec-test-no-expect.result }}
+          NOEXP_REASON: ${{ needs.test-crowdsec-test-no-expect.outputs.failure_reason }}
+          NOSAMP_RESULT: ${{ needs.test-crowdsec-test-no-samples.result }}
+          NOSAMP_REASON: ${{ needs.test-crowdsec-test-no-samples.outputs.failure_reason }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            local name="$1" result="$2" reason="$3" want_reason="$4"
+            if [[ "$result" != "failure" ]]; then
+              echo "::error::crowdsec-test-${name}: expected the job to fail, got: ${result}" >&2
+              fail=1
+            fi
+            if [[ "$reason" != "$want_reason" ]]; then
+              echo "::error::crowdsec-test-${name}: failure_reason='${reason}', erwartet '${want_reason}'" >&2
+              fail=1
+            fi
+          }
+          check wrong-expect "$WRONG_RESULT" "$WRONG_REASON" sample_mismatch
+          check wrong-expect-nofire "$NOFIRE_RESULT" "$NOFIRE_REASON" sample_mismatch
+          check no-expect    "$NOEXP_RESULT" "$NOEXP_REASON" missing_expect
+          check no-samples   "$NOSAMP_RESULT" "$NOSAMP_REASON" no_samples
+          if [[ "$WRONG_COUNTS" != "1/1" ]]; then
+            echo "::error::wrong-expect: samples_failed/samples_total='${WRONG_COUNTS}', erwartet 1/1" >&2
+            fail=1
+          fi
+          [[ "$fail" == "0" ]] || exit 1
+          echo "crowdsec-test: falsche Erwartung, fehlende .expect und leeres Verzeichnis je aus der beabsichtigten Pruefung abgelehnt"
+
   # ----- mise-run: fail-paths -----
   # Ein Task schlaegt fehl: der Job muss rot werden, `failure_reason` muss
   # `task_failed` und `failed_task` der Name des ERSTEN gescheiterten Tasks
@@ -1619,6 +1706,7 @@ jobs:
       - assert-test-rust-cov-fail
       - assert-test-bats-fail
       - assert-test-bats-rejections
+      - assert-crowdsec-test-fail
       - assert-mise-run-rejections
       - assert-cleanup-images-fail
       - assert-docker-build-multi-fail

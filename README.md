@@ -137,6 +137,7 @@ jobs:
 | `helm-render.yml`            | helm template je Beispiel-Values + kubeconform (CRD-Schemata) + dyff-Vergleich zum Basisstand |
 | `lint-shell.yml`             | shellcheck über getrackte Shell-Skripte, optional shfmt        |
 | `test-bats.yml`              | bats-Suiten mit gepinntem bats, optional gepinnte apt-Pakete, Testzahlen aus JUnit |
+| `crowdsec-test.yml`          | CrowdSec-Parser und -Szenarien gegen Beispiel-Logs prüfen (gepinntes Image, ohne Netz, `.expect` je Probe) |
 | `tofu-validate.yml`          | tofu fmt + init + validate + tflint je Stack, credential-frei  |
 | `tofu-plan.yml`              | tofu plan gegen das Backend, als Sticky-PR-Kommentar           |
 | `tofu-apply.yml`             | wendet einen freigegebenen Plan an, dispatch-only              |
