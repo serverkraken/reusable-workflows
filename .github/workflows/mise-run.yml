@@ -196,8 +196,10 @@ jobs:
           set -euo pipefail
           # Das Repo gehoert dem Aufrufer, seine mise-Konfiguration ist der
           # Zweck dieses Atoms; `mise trust` ersetzt nur die Rueckfrage.
+          echo "DBG install: $(command -v mise || echo none) PATH=$PATH"
           mise trust --all
           mise install
+          echo "DBG after install: $(command -v mise || echo none)"; ls -la "${RUNNER_TEMP}/mise/data/bin" || true
 
       # Tasks nacheinander; der erste Fehlschlag beendet die Schleife, die
       # uebrigen Tasks gelten als uebersprungen. Die Ausgabe je Task geht ins
@@ -209,6 +211,7 @@ jobs:
           TASKS: ${{ inputs.tasks }}
         run: |
           set -uo pipefail
+          echo "DBG run: $(command -v mise || echo none) PATH=$PATH"; ls -la "${RUNNER_TEMP}/mise/data/bin" || true
           out="${RUNNER_TEMP}/mise-run"
           rm -rf "$out" "${RUNNER_TEMP}/mise"
           mkdir -p "$out"
