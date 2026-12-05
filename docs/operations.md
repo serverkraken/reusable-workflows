@@ -1247,3 +1247,28 @@ Das Arbeitsverzeichnis liegt unter `$RUNNER_TEMP` und wird am Ende entfernt. Auf
 ### Aufbewahrung
 
 Das Artefakt-Paket gehört **nicht** in den `cleanup-images`-Aufruf des Repos: Verbraucher pinnen den Digest, und ein gelöschter Stand ließe diesen Pin ins Leere laufen.
+
+## 13. mise-Tasks in der PR-CI
+
+Das Atom `mise-run.yml` führt beliebige mise-Tasks des aufrufenden Repos nacheinander aus, damit Drift- und Bruch-Prüfungen (`lint:codegen`, `lint:vertrag`, `lint:vertragsbruch`, `lint:pins`, `sdk:check`) in der PR-CI blockieren statt nur lokal. Vertrag: [`contracts.md`](contracts.md#mise-runyml).
+
+### Aufruf
+
+```yaml
+jobs:
+  mise-stufe2:
+    permissions:
+      contents: read
+    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@v4
+    with:
+      tasks: '["lint:codegen","lint:vertrag","lint:vertragsbruch","lint:pins","sdk:check"]'
+```
+
+### Verhalten
+
+- Ablauf: Eingaben prüfen, Checkout (`persist-credentials: false`, `fetch_depth` Standard 0, damit `origin/main` für Vergleiche da ist), gepinntes mise (`jdx/mise-action` per SHA, mise-Version als `MISE_VERSION` mit Renovate-Marker, kein Action-Cache), `mise trust --all`, `mise install`, dann die Tasks in der angegebenen Reihenfolge. Der erste Fehlschlag macht den Job rot; die übrigen Tasks laufen nicht und stehen in der Summary als `skipped`.
+- Die Summary zeigt je Task den Status und die letzten Zeilen der Ausgabe; die Ausgaben `failure_reason` und `failed_task` nennen den Grund.
+- Eine leere Liste oder ein Name außerhalb von `^[A-Za-z0-9:_][A-Za-z0-9:_-]*$` ist ein Fehler vor jedem Checkout. Die Namen werden nie in den Skripttext interpoliert, sondern über `env:` gelesen und mit `jq` zerlegt.
+- Rechte: `permissions: {}` auf Workflow-Ebene, im Job nur `contents: read`; keine Secrets. Der `github.token` geht als `MISE_GITHUB_TOKEN` nur an `mise install` (Rate-Limit der GitHub-API beim Laden der Werkzeuge), nicht an die Tasks.
+- Das Atom führt Code des aufrufenden Repos aus (seine Tasks, seine mise-Konfiguration). Es gehört deshalb in Workflows, die nur Repo-eigene oder geprüfte Branches bauen; Fork-PRs bekommen ohnehin nur ein lesendes Token ohne Secrets.
+- Runner-Standard ist der self-hosted Pool `["self-hosted","Linux","X64"]` (wie `lint-go`/`test-go`); überschreibbar über `runs_on`.

@@ -703,6 +703,17 @@ jobs:
             && echo "fixture package removed" \
             || echo "fixture package already gone"
 
+  # ----- mise-run: Fixture mit zwei gelingenden Tasks und einem Vergleich gegen
+  # origin/main (nur mit fetch_depth: 0 vorhanden). Der Fehlerpfad (Task
+  # schlaegt fehl, Eingaben abgelehnt) laeuft in failure-paths-nightly.yml. -----
+  test-mise-run:
+    uses: ./.github/workflows/mise-run.yml
+    with:
+      # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/mise-run
+      tasks: '["ok","ok:zwei","basis"]'
+
   # ----- osm-extract: Fixture aus dem Repo, echter Push in ein Wegwerf-Paket je Lauf.
   #       Kein externer Download im PR-Pfad; den prueft failure-paths-nightly. -----
   #
@@ -1621,6 +1632,7 @@ jobs:
       - assert-version-badges-commit
       - assert-chart-image-bump-commit
       - assert-helm-publish-real
+      - test-mise-run
       - test-osm-extract
       - test-osm-extract-again
       - assert-osm-extract

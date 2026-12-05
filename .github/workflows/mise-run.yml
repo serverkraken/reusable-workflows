@@ -1,0 +1,249 @@
+# .github/workflows/mise-run.yml
+# Reusable workflow: beliebige mise-Tasks des aufrufenden Repos nacheinander
+# ausfuehren (Drift-, Vertrags- und SDK-Pruefungen der PR-CI).
+#
+# Stability surface (workflow_call contract — breaking changes = major bump):
+#   inputs:  tasks, working_directory, fetch_depth, runs_on, timeout_minutes
+#   outputs: failure_reason, failed_task
+#
+# Summary convention: docs/conventions/step-summary.md
+name: mise-run
+on:
+  workflow_call:
+    inputs:
+      tasks:
+        description: >-
+          JSON array of mise task names, run one after the other, e.g.
+          `["lint:codegen","lint:vertrag"]`. Required; an empty array is an
+          ERROR, not a pass. Each name must match
+          `^[A-Za-z0-9:_][A-Za-z0-9:_-]*$` (no spaces, no leading dash).
+        required: true
+        type: string
+      working_directory:
+        description: 'Directory (relative to the repository root) that holds the mise config; tasks run there.'
+        required: false
+        type: string
+        default: '.'
+      fetch_depth:
+        description: >-
+          `fetch-depth` of the checkout. 0 = full history incl. `origin/main`,
+          which tasks that compare against the base branch need.
+        required: false
+        type: number
+        default: 0
+      runs_on:
+        description: 'JSON-encoded array of runner labels.'
+        required: false
+        type: string
+        default: '["self-hosted","Linux","X64"]'
+      timeout_minutes:
+        description: 'Job timeout in minutes.'
+        required: false
+        type: number
+        default: 30
+    outputs:
+      failure_reason:
+        description: >-
+          Why the job failed: `invalid_tasks`, `invalid_working_directory` or
+          `task_failed`. Empty when every task passed (or the job died before
+          the checks ran).
+        value: ${{ jobs.run.outputs.failure_reason }}
+      failed_task:
+        description: 'Name of the first task that failed. Empty when none failed.'
+        value: ${{ jobs.run.outputs.failed_task }}
+
+permissions: {}
+
+concurrency:
+  group: mise-run-${{ github.workflow }}-${{ github.ref }}-${{ inputs.working_directory }}-${{ inputs.tasks }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  run:
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: read
+    env:
+      # mise selbst: fest gepinnt, Renovate zieht nach (generischer Manager).
+      # renovate: datasource=github-releases depName=jdx/mise
+      MISE_VERSION: '2026.11.16'
+    outputs:
+      failure_reason: ${{ steps.validate.outputs.failure_reason || steps.tasks.outputs.failure_reason }}
+      failed_task: ${{ steps.tasks.outputs.failed_task }}
+    steps:
+      # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
+      # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
+      # arbeiten. `fromJSON` oben faengt nur KAPUTTES JSON ab — `[]` ist
+      # gueltiges JSON und kommt hier an.
+      # Hintergrund und der gemessene Lauf: tests/conventions/check-runs-on-guard.py
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      # Eingaben pruefen, BEVOR irgendetwas ausgecheckt oder installiert wird.
+      # Die Task-Namen landen spaeter als Argument von `mise run`; ein Name wie
+      # `--foo` oder `a b` waere dort Option bzw. zweites Argument. Deshalb
+      # gilt ein Muster, das mit einem Buchstaben, einer Ziffer, `:` oder `_`
+      # beginnt (strenger als `^[A-Za-z0-9:_-]+$`: kein fuehrender Bindestrich).
+      # Nichts davon wird per `${{ }}` in den Skripttext gesetzt, sondern ueber
+      # `env:` gelesen.
+      - name: Validate inputs
+        id: validate
+        working-directory: ${{ github.workspace }}
+        env:
+          TASKS: ${{ inputs.tasks }}
+          WORKDIR: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "failure_reason=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$2" >&2
+            exit 1
+          }
+          if ! jq -e 'type == "array" and length > 0 and length <= 50 and all(.[]; type == "string" and test("^[A-Za-z0-9:_][A-Za-z0-9:_-]*$"))' >/dev/null 2>&1 <<<"$TASKS"; then
+            fail invalid_tasks "tasks must be a non-empty JSON array (max 50) of task names matching ^[A-Za-z0-9:_][A-Za-z0-9:_-]*\$ — an empty list would pass without running anything"
+          fi
+          # Relativer Pfad ohne `..`-Segment und ohne fuehrenden `/`: sonst
+          # liefe der Job ausserhalb des Checkouts.
+          if [[ -z "$WORKDIR" || ! "$WORKDIR" =~ ^[A-Za-z0-9._/-]+$ || "$WORKDIR" == /* || "/$WORKDIR/" == *"/../"* ]]; then
+            fail invalid_working_directory "working_directory must be a relative path inside the repository (letters, digits, . _ / -; no ..), got: ${WORKDIR}"
+          fi
+          echo "Tasks: $(jq -r 'join(", ")' <<<"$TASKS")"
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: ${{ inputs.fetch_depth }}
+          persist-credentials: false
+
+      # mise per gepinnter Action; `install: false`, damit Vertrauen und
+      # Installation unten sichtbar in eigenen Schritten laufen. Kein
+      # Action-Cache: ein von einem PR beschreibbarer Cache waere ein
+      # Einfallstor fuer vergiftete Werkzeuge in spaeteren Laeufen.
+      - name: Setup mise
+        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+          cache: false
+          env: false
+          export_path: false
+
+      - name: Install tools
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          # Nur lesend (contents: read) und nur fuer diesen Schritt: gegen das
+          # anonyme Rate-Limit der GitHub-API beim Laden der Werkzeuge. Die
+          # Tasks selbst bekommen es nicht.
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Das Repo gehoert dem Aufrufer, seine mise-Konfiguration ist der
+          # Zweck dieses Atoms; `mise trust` ersetzt nur die Rueckfrage.
+          mise trust --all
+          mise install
+
+      # Tasks nacheinander; der erste Fehlschlag beendet die Schleife, die
+      # uebrigen Tasks gelten als uebersprungen. Die Ausgabe je Task geht ins
+      # Log (tee) und in eine Datei fuer die Zusammenfassung.
+      - name: Run tasks
+        id: tasks
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          TASKS: ${{ inputs.tasks }}
+        run: |
+          set -uo pipefail
+          out="${RUNNER_TEMP}/mise-run"
+          rm -rf "$out"
+          mkdir -p "$out"
+          : > "$out/results.tsv"
+          failed_task=""
+          i=0
+          while IFS= read -r task; do
+            i=$((i + 1))
+            if [[ -n "$failed_task" ]]; then
+              printf '%s\t%s\t%s\n' "$i" "$task" skipped >> "$out/results.tsv"
+              continue
+            fi
+            echo "::group::mise run ${task}"
+            mise run "$task" 2>&1 | tee "$out/$i.log"
+            rc=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            if [[ "$rc" -eq 0 ]]; then
+              printf '%s\t%s\t%s\n' "$i" "$task" passed >> "$out/results.tsv"
+            else
+              printf '%s\t%s\t%s\n' "$i" "$task" failed >> "$out/results.tsv"
+              failed_task="$task"
+              echo "::error::mise task '${task}' failed with exit code ${rc}" >&2
+            fi
+          done < <(jq -r '.[]' <<<"$TASKS")
+          echo "failed_task=${failed_task}" >> "$GITHUB_OUTPUT"
+          if [[ -n "$failed_task" ]]; then
+            echo "failure_reason=task_failed" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+      - name: Summary
+        if: always()
+        working-directory: ${{ github.workspace }}
+        env:
+          WORKDIR: ${{ inputs.working_directory }}
+          FAILED_TASK: ${{ steps.tasks.outputs.failed_task }}
+          VALIDATE_REASON: ${{ steps.validate.outputs.failure_reason }}
+          TASKS_OUTCOME: ${{ steps.tasks.outcome }}
+        run: |
+          out="${RUNNER_TEMP}/mise-run"
+          {
+            echo "## mise-run"
+            echo ""
+            echo "**Tool:** mise ${MISE_VERSION}"
+            echo "**Working dir:** \`${WORKDIR}\`"
+            if [[ -n "${VALIDATE_REASON:-}" ]]; then
+              echo "**Result:** ✗ invalid input (${VALIDATE_REASON})"
+            elif [[ "${TASKS_OUTCOME:-}" == "success" ]]; then
+              echo "**Result:** ✓ all tasks passed"
+            elif [[ -n "${FAILED_TASK:-}" ]]; then
+              echo "**Result:** ✗ task \`${FAILED_TASK}\` failed"
+            else
+              echo "**Result:** ✗ tasks did not run (setup failed)"
+            fi
+            if [[ -s "$out/results.tsv" ]]; then
+              echo ""
+              echo "| Task | Status |"
+              echo "|---|---|"
+              while IFS=$'\t' read -r _ task status; do
+                case "$status" in
+                  passed) glyph="✓" ;;
+                  failed) glyph="✗" ;;
+                  *) glyph="skipped" ;;
+                esac
+                echo "| \`${task}\` | ${glyph} |"
+              done < "$out/results.tsv"
+              # Letzte Zeilen jeder Ausgabe, ohne ANSI-Farben; die Zaunzeile
+              # ~~~ aus der Ausgabe wird entschaerft, damit sie den Block nicht
+              # schliesst.
+              while IFS=$'\t' read -r idx task status; do
+                [[ "$status" == "skipped" || ! -f "$out/$idx.log" ]] && continue
+                echo ""
+                echo "<details><summary>${task} (last lines)</summary>"
+                echo ""
+                echo "~~~~text"
+                tail -n 30 "$out/$idx.log" | tail -c 4000 \
+                  | sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/^~~~/ ~~~/'
+                echo "~~~~"
+                echo ""
+                echo "</details>"
+              done < "$out/results.tsv"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          rm -rf "$out"

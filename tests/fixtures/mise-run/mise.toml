@@ -1,0 +1,22 @@
+# Fixture fuer das Atom mise-run (integration.yml, failure-paths-nightly.yml).
+# Keine Werkzeuge: die Tasks brauchen nur sh und git.
+
+[tasks.ok]
+description = "gelingt"
+run = "echo ok-eins"
+
+[tasks."ok:zwei"]
+description = "gelingt, Name mit Doppelpunkt"
+run = "echo ok-zwei"
+
+[tasks.basis]
+description = "origin/main ist da (fetch_depth: 0)"
+run = "git rev-parse --verify --quiet origin/main"
+
+[tasks.kaputt]
+description = "schlaegt fehl (nur failure-paths-nightly)"
+run = "echo kaputt-ausgabe; exit 7"
+
+[tasks.nachher]
+description = "darf nach einem Fehlschlag nie laufen"
+run = "echo DARF-NICHT-LAUFEN > nachher-gelaufen.txt"
