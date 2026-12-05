@@ -125,6 +125,7 @@ jobs:
 | `kube-lint.yml`              | kube-linter über Kubernetes-Manifeste                          |
 | `kube-validate.yml`          | kustomize build + kubeconform-Schema-Validierung               |
 | `e2e-kind.yml`               | Kubernetes-e2e mit kind (Consumer-Script, Diagnose-Artifact, Cleanup-Garantie) |
+| `osm-extract.yml`            | OSM-Ausschnitt aus datiertem Geofabrik-Stand als privates OCI-Artefakt nach GHCR (PBF) |
 | `cleanup-images.yml`         | GHCR-Retention                                                 |
 | `lint-go.yml` / `test-go.yml`           | go vet + golangci-lint / go test + Coverage-Gate    |
 | `lint-python.yml` / `test-python.yml`   | ruff + mypy / pytest + Coverage-Gate (poetry/uv/pip automatisch erkannt) |
@@ -153,7 +154,7 @@ Der Katalog folgt [Semantic Versioning](https://semver.org/), getrieben von [rel
 | `@v4.2`   | immer das neueste 4.2.x   | `v4`                         |
 | `@v4.2.3` | unveränderlich            | `v4`                         |
 
-**Ein Pin friert die Workflow-Datei ein, nicht alles, was sie ausführt.** 24 Atome
+**Ein Pin friert die Workflow-Datei ein, nicht alles, was sie ausführt.** 25 Atome
 checken zur Laufzeit den Katalog aus, um Composite-Actions und Skripte unter
 `actions/` und `scripts/` zu laden — und zwar am **schwebenden Major-Tag**, nicht
 an der Version, mit der sie aufgerufen wurden. Ein Aufruf von `@v4.2.3` führt

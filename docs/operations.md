@@ -1218,3 +1218,32 @@ ohne Weg zurück.
   getestet.
 - **Versionierung.** Ohne sie ist das Artefakt-Backup des Atoms der einzige
   Wiederherstellungspunkt. `state_bucket` und `state_key` deshalb setzen.
+
+## 12. OSM-Ausschnitt als OCI-Artefakt
+
+Das Atom `osm-extract.yml` schneidet aus einem datierten OSM-Stand (Geofabrik-URL oder PBF im aufrufenden Repo) einen Bbox-Ausschnitt und veröffentlicht ihn als privates OCI-Artefakt `ghcr.io/<owner>/<artifact_name>:<YYMMDD>`. Vertrag: [`contracts.md`](contracts.md#osm-extractyml). Der Cron steht im Aufrufer (wie bei `cleanup-images`).
+
+### Runner
+
+**Abweichung von der Konvention:** Standard ist `["ubuntu-latest"]`, nicht der self-hosted Pool. `osmium extract` braucht 1,2 bis 2,1 GiB, unabhängig von der Eingabegröße (gemessen 2026-12-05: auch bei einer 673-KB-Quelle 2,1 GiB mit `complete_ways`, 1,2 GiB mit `simple`; OOM bei 1,5 GiB und weniger, läuft bei 2 GiB). Die Container dieses Atoms laufen auf den self-hosted Pods im dind-Sidecar mit 768 MiB und werden dort OOM-gekillt (Exit 137; das Atom meldet dann „needs about 2 GiB“). Der Eintrag `runs_on` bleibt überschreibbar, etwa für einen self-hosted Pool mit größerem Sidecar.
+
+Das Arbeitsverzeichnis liegt unter `$RUNNER_TEMP` und wird am Ende entfernt. Auf einem self-hosted Runner ist nur `_work` auch im dind-Container sichtbar; Bind-Mounts aus `/tmp` wären dort leer.
+
+### Voraussetzungen
+
+- Aufrufer: `secrets: inherit` und `permissions: { contents: read, packages: write }`. Das Paket legt das aufrufende Repo mit seinem `GITHUB_TOKEN` beim ersten Push selbst an; dafür ist keine Freigabe nötig.
+- Die Sichtbarkeitsprüfung fragt `/orgs/<owner>/packages/…` ab und unterstützt damit nur Pakete von Organisationen; für ein Repo in einem User-Account bricht das Atom bei einem privaten Repo ab („could not read package visibility").
+- Download: die Quelle wird vorab per HEAD geprüft (404 scheitert sofort), `curl` läuft ohne URL-Globbing, die md5-Datei ist auf 4 KiB und 60 s begrenzt. Ohne `source_sha256` prüft das Atom nur die md5 desselben Servers und sagt das als Hinweis; für einen unabhängigen Pin `source_sha256` setzen. Die osmium-Container laufen ohne Netz, ohne Capabilities und ohne Rechte-Erweiterung.
+- Beide Werkzeug-Images (`ghcr.io/serverkraken/openstreetmap-overpass`, `ghcr.io/oras-project/oras`) sind öffentlich; es gibt keinen Registry-Login für den Pull.
+- Das neue Paket erbt die Sichtbarkeit des Repos, das über die Annotation `org.opencontainers.image.source` verknüpft wird. Ist das Repo privat, ist das Paket privat; das Atom bricht ab, wenn das nicht stimmt. Ein weiteres Repo, das das Artefakt lesen soll (z. B. ein Aufrufer in einem anderen Repo), braucht Lesezugriff in den Package-Settings des Pakets (Actions-Zugriff **read**); das richtet ein Mensch nach dem ersten Push ein und nur, wenn er fehlt.
+
+### Datum und Tag
+
+- Der Tag ist `YYMMDD`. Ohne `data_date` gilt der Jahresstand `YY0101` des laufenden Jahres (UTC).
+- Geofabrik hält Jahresstände `YY0101` dauerhaft (seit 2014), Monatsersten rund drei Monate und Tagesstände rund eine Woche; `.md5`-Dateien gibt es erst ab 2026. Ein abgelaufener Stand endet mit „source not found“ und dem Hinweis auf die Jahresstände. Am 1. Januar selbst liegt der neue Jahresstand noch nicht bereit: den Cron nicht auf die ersten Januartage legen.
+- Gleiche Eingaben ergeben denselben Digest (Annotationen ohne Lauf-ID, Commit, Uhrzeit und Image-Digest; der Ausschnitt ist auf amd64 und arm64 bitgleich). Ein wiederholter Lauf pusht dieselben Bytes; der Tag bleibt, wo er ist.
+- `source_sha256` pinnt die Quelle (Download wie Repo-Datei); ohne sie prüft das Atom einen Download nur gegen `<url>.md5`, falls es eine gibt.
+
+### Aufbewahrung
+
+Das Artefakt-Paket gehört **nicht** in den `cleanup-images`-Aufruf des Repos: Verbraucher pinnen den Digest, und ein gelöschter Stand ließe diesen Pin ins Leere laufen.

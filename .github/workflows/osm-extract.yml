@@ -1,0 +1,319 @@
+# .github/workflows/osm-extract.yml
+# Reusable workflow that cuts a bounding-box extract out of a dated OSM
+# snapshot (Geofabrik, or a PBF in the calling repository) and publishes it as
+# a PRIVATE OCI artifact to ghcr.io/<owner>/<artifact_name>. The output is the
+# manifest digest, so callers can pin it. Stability surface: the shape of
+# `inputs`, `secrets`, `outputs` and `permissions` below is the contract —
+# changes are SemVer-significant.
+#
+# The artifact holds exactly one layer, `ausschnitt.osm.pbf`. OSRM and Overpass
+# data are NOT in it: consumers build them from the PBF on their own
+# architecture (generator ADR 0019).
+#
+# Consumer responsibility:
+#   - Schedule it yourself (cron lives in the caller, like cleanup-images).
+#   - Pass `secrets: inherit` and grant `packages: write`.
+#   - Set exactly one of `source_url` (with `{date}`) and `source_path`.
+#   - Do not list the artifact package in cleanup-images: a digest pinned by a
+#     consumer must keep resolving.
+#
+# Why `ubuntu-latest` is the default runner (unlike the self-hosted default of
+# the other atoms): `osmium extract` needs about 2 GiB of memory regardless of
+# the input size (measured 2026-12-05: 1.2-2.1 GiB, even for a 673 KB input;
+# OOM at <= 1.5 GiB). The containers of this atom run in the dind sidecar of a
+# self-hosted runner pod, which has 768 MiB and OOM-kills the cut. See
+# docs/operations.md section 12. `runs_on` stays overridable.
+#
+# Reproducibility: annotations carry nothing that changes between runs (no run
+# id, commit, time or image digest). The same source, bbox and osmium version
+# push the same bytes and therefore yield the same digest. The extract is
+# bit-identical on amd64 and arm64.
+#
+# Auth: `secrets: inherit` is REQUIRED on callers. The automatic GITHUB_TOKEN
+# logs in to ghcr.io (oras reads it from stdin only); both tool images are
+# public, so there is no separate registry login step.
+# Summary convention: docs/conventions/step-summary.md
+name: osm-extract
+on:
+  workflow_call:
+    inputs:
+      source_url:
+        description: >-
+          HTTPS URL of the dated PBF; `{date}` is replaced by the date, e.g.
+          `https://download.geofabrik.de/europe/germany/nordrhein-westfalen-{date}.osm.pbf`.
+          Exactly one of source_url and source_path must be set.
+        required: false
+        type: string
+        default: ''
+      source_path:
+        description: >-
+          PBF in the calling repository, relative to its root (no symlinks,
+          must end in .osm.pbf). Exactly one of source_url and source_path
+          must be set.
+        required: false
+        type: string
+        default: ''
+      data_date:
+        description: >-
+          Snapshot date YYMMDD, also the artifact tag. Empty = the yearly
+          snapshot YY0101 of the current year (UTC).
+        required: false
+        type: string
+        default: ''
+      source_sha256:
+        description: >-
+          Expected sha256 of the source (download or repository file). Empty =
+          no pin; a download is then only compared with `<url>.md5` if one exists.
+        required: false
+        type: string
+        default: ''
+      bbox:
+        description: 'Bounding box `West,South,East,North` in decimal degrees.'
+        required: true
+        type: string
+      artifact_name:
+        description: >-
+          Package path under `ghcr.io/<owner>/`, lowercase, e.g.
+          `strassenfuchs-map-station-generator/osm-kerpen-sindorf`.
+        required: true
+        type: string
+      # renovate: datasource=docker depName=ghcr.io/serverkraken/openstreetmap-overpass
+      osmium_image:
+        description: 'Image that ships osmium, pinned as name:tag@sha256 (same pin as homelab-study).'
+        required: false
+        type: string
+        default: 'ghcr.io/serverkraken/openstreetmap-overpass:v0.1.0@sha256:a49865d9fd605e9577da69b2a74dff92349b28493d17fb611017d7d5fed6b128'
+      # renovate: datasource=docker depName=ghcr.io/oras-project/oras
+      oras_image:
+        description: 'Image that ships oras (push and registry query), pinned as name:tag@sha256.'
+        required: false
+        type: string
+        default: 'ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'
+      runs_on:
+        description: 'JSON-encoded array of runner labels.'
+        required: false
+        type: string
+        default: '["ubuntu-latest"]'
+      timeout_minutes:
+        description: 'Job timeout in minutes.'
+        required: false
+        type: number
+        default: 15
+    secrets:
+      release_please_app_client_id:
+        required: true
+        description: 'GitHub App Client ID with contents:read on the catalog repo.'
+      release_please_app_private_key:
+        required: true
+        description: 'PEM private key for the GitHub App.'
+    outputs:
+      digest:
+        description: 'Manifest digest of the published artifact (`sha256:...`).'
+        value: ${{ jobs.build.outputs.digest }}
+      image:
+        description: 'Artifact reference without tag: `ghcr.io/<owner>/<artifact_name>` (lowercase).'
+        value: ${{ jobs.build.outputs.image }}
+      tag:
+        description: 'Resolved snapshot date `YYMMDD`, used as the tag.'
+        value: ${{ jobs.build.outputs.tag }}
+      data_timestamp:
+        description: 'osmosis_replication_timestamp of the source (data state).'
+        value: ${{ jobs.build.outputs.data_timestamp }}
+      nodes:
+        description: 'Number of nodes in the extract.'
+        value: ${{ jobs.build.outputs.nodes }}
+      ways:
+        description: 'Number of ways in the extract.'
+        value: ${{ jobs.build.outputs.ways }}
+
+permissions:
+  contents: read
+  packages: write
+
+# Two runs for the same package would race on the tag. The second one waits;
+# a started publish is never cancelled.
+concurrency:
+  group: osm-extract-${{ github.repository }}-${{ inputs.artifact_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+      image: ${{ steps.plan.outputs.image }}
+      tag: ${{ steps.plan.outputs.tag }}
+      data_timestamp: ${{ steps.fetch.outputs.data_timestamp }}
+      nodes: ${{ steps.build.outputs.nodes }}
+      ways: ${{ steps.build.outputs.ways }}
+    steps:
+      # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
+      # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
+      # arbeiten. `fromJSON` oben faengt nur KAPUTTES JSON ab — `[]` ist
+      # gueltiges JSON und kommt hier an.
+      # Hintergrund und der gemessene Lauf: tests/conventions/check-runs-on-guard.py
+      - name: Reject an empty runs_on
+        # Fest auf den Workspace: der Waechter laeuft VOR dem Checkout, und ein
+        # Job-Ebene `defaults.run.working-directory` (goreleaser.yml) zeigt auf
+        # ein Verzeichnis, das es dann noch nicht gibt. Ohne diese Zeile
+        # scheitert der Schritt mit "No such file or directory", statt den Wert
+        # zu pruefen — gemessen an Lauf 33062297620.
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      # Ohne persist-credentials bliebe das Token des Aufrufers in .git/config
+      # stehen — in einem Lauf, der fremde Eingaben (URL, Datei) verarbeitet.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - name: Mint catalog-scoped App token
+        id: catalog-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: reusable-workflows
+          permission-contents: read
+      - name: Resolve catalog ref
+        id: catalog-ref
+        env:
+          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
+          SELF_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$IS_SELF_CI" == "true" ]]; then
+            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
+            echo "Self-CI: catalog ref = $SELF_SHA"
+          else
+            # renovate-marker: catalog-major-ref
+            echo "ref=v4" >> "$GITHUB_OUTPUT"
+            echo "Cross-repo: catalog ref = v4 (floating)"
+          fi
+      - name: Checkout catalog for scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ steps.catalog-ref.outputs.ref }}
+          token: ${{ steps.catalog-token.outputs.token }}
+          path: .catalog
+          persist-credentials: false
+
+      - name: Plan
+        id: plan
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+          SOURCE_PATH: ${{ inputs.source_path }}
+          DATA_DATE: ${{ inputs.data_date }}
+          SOURCE_SHA256: ${{ inputs.source_sha256 }}
+          BBOX: ${{ inputs.bbox }}
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          OSMIUM_IMAGE: ${{ inputs.osmium_image }}
+          ORAS_IMAGE: ${{ inputs.oras_image }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: bash .catalog/scripts/osm-extract-plan.sh
+
+      # RUNNER_TEMP statt /tmp: auf einem self-hosted Runner liegt nur _work auch
+      # im dind-Container; ein Bind-Mount aus /tmp waere dort leer.
+      - name: Prepare work directory
+        env:
+          WORK_DIR: ${{ runner.temp }}/osm-extract
+        run: mkdir -p "$WORK_DIR/art"
+
+      - name: Fetch source
+        id: fetch
+        env:
+          URL: ${{ steps.plan.outputs.url }}
+          SOURCE_PATH: ${{ inputs.source_path }}
+          SOURCE_SHA256: ${{ inputs.source_sha256 }}
+          OSMIUM_IMAGE: ${{ inputs.osmium_image }}
+          WORK_DIR: ${{ runner.temp }}/osm-extract
+        run: bash .catalog/scripts/osm-extract-fetch.sh
+
+      - name: Cut extract
+        id: build
+        env:
+          BBOX: ${{ inputs.bbox }}
+          DATA_TIMESTAMP: ${{ steps.fetch.outputs.data_timestamp }}
+          OSMIUM_IMAGE: ${{ inputs.osmium_image }}
+          WORK_DIR: ${{ runner.temp }}/osm-extract
+        run: bash .catalog/scripts/osm-extract-build.sh
+
+      - name: Publish artifact
+        id: publish
+        env:
+          IMAGE: ${{ steps.plan.outputs.image }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          ORAS_IMAGE: ${{ inputs.oras_image }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_LABEL: ${{ steps.plan.outputs.source_label }}
+          SOURCE_SHA256: ${{ steps.fetch.outputs.source_sha256 }}
+          DATA_TIMESTAMP: ${{ steps.fetch.outputs.data_timestamp }}
+          BBOX: ${{ inputs.bbox }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORK_DIR: ${{ runner.temp }}/osm-extract
+        run: bash .catalog/scripts/osm-extract-publish.sh
+
+      - name: Summary
+        if: always()
+        env:
+          OUTCOME: ${{ job.status }}
+          OSMIUM_IMAGE: ${{ inputs.osmium_image }}
+          ORAS_IMAGE: ${{ inputs.oras_image }}
+          IMAGE: ${{ steps.plan.outputs.image }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          SOURCE_LABEL: ${{ steps.plan.outputs.source_label }}
+          SOURCE_SHA256: ${{ steps.fetch.outputs.source_sha256 }}
+          DATA_TIMESTAMP: ${{ steps.fetch.outputs.data_timestamp }}
+          BBOX: ${{ inputs.bbox }}
+          NODES: ${{ steps.build.outputs.nodes }}
+          WAYS: ${{ steps.build.outputs.ways }}
+          PBF_BYTES: ${{ steps.build.outputs.pbf_bytes }}
+        run: |
+          # name:tag@sha256:... -> name:tag
+          osmium_ref="${OSMIUM_IMAGE%@*}"
+          oras_ref="${ORAS_IMAGE%@*}"
+          if [[ "$OUTCOME" == "success" ]]; then
+            result="✓ published"
+          else
+            result="✗ failed"
+          fi
+          {
+            echo "## osm-extract"
+            echo ""
+            echo "**Tools:** osmium (\`${osmium_ref}\`), oras (\`${oras_ref}\`)"
+            echo "**Result:** ${result}"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Artifact | \`${IMAGE:-n/a}:${TAG:-n/a}\` |"
+            echo "| Digest | \`${DIGEST:-n/a}\` |"
+            echo "| Source | \`${SOURCE_LABEL:-n/a}\` |"
+            echo "| Source sha256 | \`${SOURCE_SHA256:-n/a}\` |"
+            echo "| Data timestamp | \`${DATA_TIMESTAMP:-n/a}\` |"
+            echo "| Bbox | \`${BBOX}\` |"
+            echo "| Nodes | ${NODES:-n/a} |"
+            echo "| Ways | ${WAYS:-n/a} |"
+            echo "| Extract size | ${PBF_BYTES:-n/a} bytes |"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Remove work directory
+        if: always()
+        env:
+          WORK_DIR: ${{ runner.temp }}/osm-extract
+        run: |
+          if [[ -n "$WORK_DIR" ]]; then
+            rm -rf "$WORK_DIR"
+          fi

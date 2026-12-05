@@ -106,5 +106,20 @@
         '#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)[^\\n]*\\n\\s*[A-Z_]+_SHA:\\s*[\'"]?(?<currentDigest>[0-9a-f]{40})[\'"]?\\s*\\n\\s*[A-Z_]+_VERSION:\\s*[\'"]?(?<currentValue>\\S+?)[\'"]?\\s',
       ],
     },
+    {
+      // Form 3 — Container-Image als Eingabe: Marker, darunter `*_image:` mit
+      // einem Default der Form `name:tag@sha256:<64 hex>` (osm-extract.yml). Tag
+      // und Digest ziehen gemeinsam nach (ein PR); ohne den Digest waere der Pin
+      // zwar fest, aber veraenderlich unter demselben Tag. `[\s\S]*?` ueberbrueckt
+      // description/required/type bis zum Default, wie in Form 2.
+      customType: 'regex',
+      fileMatch: [
+        '^\\.github/workflows/.+\\.ya?ml$',
+        '^actions/.+/action\\.ya?ml$',
+      ],
+      matchStrings: [
+        '#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)[^\\n]*\\n\\s*[a-z_]+_image:[\\s\\S]*?default:\\s*[\'"]?\\S+?:(?<currentValue>[^@\\s\'"]+)@(?<currentDigest>sha256:[0-9a-f]{64})[\'"]?\\s',
+      ],
+    },
   ],
 }

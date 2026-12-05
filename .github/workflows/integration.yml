@@ -703,6 +703,151 @@ jobs:
             && echo "fixture package removed" \
             || echo "fixture package already gone"
 
+  # ----- osm-extract: Fixture aus dem Repo, echter Push in ein Wegwerf-Paket je Lauf.
+  #       Kein externer Download im PR-Pfad; den prueft failure-paths-nightly. -----
+  #
+  # Der Paketpfad traegt die run_id: je Lauf ein EIGENES Paket, das
+  # assert-osm-extract am Ende ganz loescht (wie bei helm-publish, K-12a).
+  #
+  # Zweimal derselbe Eingang, der zweite Lauf auf einem arm64-Runner. Die zwei
+  # Laeufe gruppieren auf dieselbe concurrency-Gruppe des Atoms, deshalb ist der
+  # zweite NACH dem ersten verkettet. Gleicher Digest auf amd64 und arm64 belegt:
+  # der Ausschnitt und das Manifest sind bitgleich und unabhaengig von Uhrzeit,
+  # Lauf-ID und Architektur.
+  test-osm-extract:
+    uses: ./.github/workflows/osm-extract.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+    with:
+      source_path: tests/fixtures/osm-extract/monaco-ausschnitt.osm.pbf
+      source_sha256: d502424ea559963e54eb1a04cc55873dc9df121b177437873a6466073f0b84c9
+      data_date: '260101'
+      bbox: '7.4210,43.7305,7.4250,43.7345'
+      artifact_name: selftest-${{ github.run_id }}/osm-extract
+
+  test-osm-extract-again:
+    needs: test-osm-extract
+    uses: ./.github/workflows/osm-extract.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+    with:
+      runs_on: '["ubuntu-24.04-arm"]'
+      source_path: tests/fixtures/osm-extract/monaco-ausschnitt.osm.pbf
+      source_sha256: d502424ea559963e54eb1a04cc55873dc9df121b177437873a6466073f0b84c9
+      data_date: '260101'
+      bbox: '7.4210,43.7305,7.4250,43.7345'
+      artifact_name: selftest-${{ github.run_id }}/osm-extract
+
+  assert-osm-extract:
+    needs: [test-osm-extract, test-osm-extract-again]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PKG: selftest-${{ github.run_id }}/osm-extract
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Assert both runs
+        env:
+          RESULT_1: ${{ needs.test-osm-extract.result }}
+          RESULT_2: ${{ needs.test-osm-extract-again.result }}
+          DIGEST_1: ${{ needs.test-osm-extract.outputs.digest }}
+          DIGEST_2: ${{ needs.test-osm-extract-again.outputs.digest }}
+          TAG_1: ${{ needs.test-osm-extract.outputs.tag }}
+          NODES_1: ${{ needs.test-osm-extract.outputs.nodes }}
+          WAYS_1: ${{ needs.test-osm-extract.outputs.ways }}
+          NODES_2: ${{ needs.test-osm-extract-again.outputs.nodes }}
+          WAYS_2: ${{ needs.test-osm-extract-again.outputs.ways }}
+        run: |
+          set -euo pipefail
+          if [[ "$RESULT_1" != "success" || "$RESULT_2" != "success" ]]; then
+            echo "::error::osm-extract failed (amd64: ${RESULT_1}, arm64: ${RESULT_2})"
+            exit 1
+          fi
+          if [[ -z "$DIGEST_1" || -z "$DIGEST_2" ]]; then
+            echo "::error::a run reported no digest (amd64: '${DIGEST_1}', arm64: '${DIGEST_2}')"
+            exit 1
+          fi
+          # Gleicher Eingang, gleicher Digest: auch ueber die Architektur hinweg.
+          if [[ "$DIGEST_1" != "$DIGEST_2" ]]; then
+            echo "::error::same input, different digest: amd64 ${DIGEST_1}, arm64 ${DIGEST_2}"
+            exit 1
+          fi
+          [[ "$TAG_1" == "260101" ]] || { echo "::error::tag '${TAG_1}', expected 260101"; exit 1; }
+          if [[ "$NODES_1" != "2293" || "$WAYS_1" != "327" || "$NODES_2" != "2293" || "$WAYS_2" != "327" ]]; then
+            echo "::error::counts: amd64 ${NODES_1}/${WAYS_1}, arm64 ${NODES_2}/${WAYS_2}, expected 2293 nodes / 327 ways"
+            exit 1
+          fi
+          echo "both runs published ${DIGEST_1}"
+
+      # Die Pins stehen nur im Atom; hier werden sie von dort gelesen, damit eine
+      # Renovate-Anhebung nicht an einer zweiten Stelle nachgezogen werden muss.
+      - name: Read image pins
+        run: |
+          set -euo pipefail
+          pin() {
+            awk -v key="$1:" '$1 == key { f = 1 } f && $1 == "default:" { gsub(/[\047"]/, "", $2); print $2; exit }' .github/workflows/osm-extract.yml
+          }
+          for name in osmium_image oras_image; do
+            value="$(pin "$name")"
+            if [[ -z "$value" || "$value" != *@sha256:* ]]; then
+              echo "::error::could not read a digest-pinned default for ${name} from osm-extract.yml (got '${value}')"
+              exit 1
+            fi
+            echo "${name^^}=${value}" >> "$GITHUB_ENV"
+          done
+
+      - name: Assert the artifact
+        env:
+          IMAGE: ghcr.io/serverkraken/${{ env.PKG }}
+          DIGEST: ${{ needs.test-osm-extract.outputs.digest }}
+          EXPECT_BBOX: '7.4210,43.7305,7.4250,43.7345'
+          EXPECT_BBOX_BOX: '(7.421,43.7305,7.425,43.7345)'
+          EXPECT_NODES: '2293'
+          EXPECT_WAYS: '327'
+          EXPECT_TIMESTAMP: '2026-01-01T21:21:30Z'
+          EXPECT_SOURCE_SHA256: d502424ea559963e54eb1a04cc55873dc9df121b177437873a6466073f0b84c9
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORK_DIR: ${{ runner.temp }}/osm-extract-assert
+        run: bash tests/fixtures/osm-extract/assert-artifact.sh
+
+      # Der Katalog ist ein oeffentliches Repo: das Paket erbt `public`. Die
+      # Gegenprobe (privates Repo muss privates Paket ergeben) liegt in den
+      # bats-Tests von osm-extract-publish.sh.
+      - name: Assert the package visibility
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          enc="${PKG//\//%2F}"
+          vis="$(gh api "/orgs/serverkraken/packages/container/${enc}" --jq .visibility)"
+          if [[ "$vis" != "public" ]]; then
+            echo "::error::package ${PKG} is '${vis}', expected 'public' (the catalog repository is public)"
+            exit 1
+          fi
+          echo "package ${PKG} is ${vis}"
+
+      - name: Remove the fixture package
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          enc="${PKG//\//%2F}"
+          gh api -X DELETE "/orgs/serverkraken/packages/container/${enc}" >/dev/null 2>&1 \
+            && echo "fixture package removed" \
+            || echo "fixture package already gone"
+
   # ----- K-11: der PUSH-Pfad der beiden schreibenden Atome -----
   #
   # `version-badges` und `chart-image-bump` haben beide einen `commit`-Eingang,
@@ -1476,6 +1621,9 @@ jobs:
       - assert-version-badges-commit
       - assert-chart-image-bump-commit
       - assert-helm-publish-real
+      - test-osm-extract
+      - test-osm-extract-again
+      - assert-osm-extract
       - test-trivy-image-happy
       - assert-trivy-image-clean
       - test-trivy-fs-happy
