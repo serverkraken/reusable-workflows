@@ -1,0 +1,333 @@
+# .github/workflows/crowdsec-test.yml
+# Reusable workflow: spielt Beispiel-Logs durch die CrowdSec-Parser und
+# -Szenarien des Aufrufers und prueft, welche Szenarien ueberlaufen (feuern).
+#
+# Je Probe `<name>.log` liegt daneben eine `<name>.expect`: ein Szenarioname
+# je Zeile, der feuern MUSS (Reihenfolge egal), oder eine leere Datei fuer
+# "nichts feuert". Leere Zeilen und Zeilen mit `#` am Anfang zaehlen nicht.
+# Feuert mehr oder weniger als erwartet, ist die Probe rot.
+#
+# Ablauf (ein `docker run --rm --network none`): Basiskonfiguration des
+# Images nach /etc/crowdsec kopieren, config_dir (parsers/<stage>/*.yaml,
+# scenarios/*.yaml) darueber legen, je Probe `crowdsec -dsn file://... -type
+# <log_type> -dump-data` und die ueberlaufenen Szenarien aus
+# bucket-dump.yaml lesen. Entscheidungen taugen dafuer nicht: sie verfallen
+# relativ zur Ereigniszeit. Es wird nichts aus dem Hub installiert;
+# syslog-logs, dateparse-enrich und whitelists bringt das Image mit.
+#
+# Auth: braucht keinen Katalog-Checkout und keine Secrets — der Workflow ist
+# eigenstaendig, nur der Checkout des Aufruferrepos (persist-credentials:
+# false) liest mit dem GITHUB_TOKEN des Aufrufers.
+# Summary convention: docs/conventions/step-summary.md
+#
+# Stability surface (workflow_call contract — breaking changes = major bump):
+#   inputs:  config_dir, samples_dir, log_type, crowdsec_image, runs_on,
+#            timeout_minutes
+#   secrets: (none)
+#   outputs: samples_total, samples_failed, failure_reason
+#
+# Fork-PRs: der Job laeuft auf eigenen Runnern und fuehrt Aufrufer-Code
+# (Parser/Szenarien/Proben) aus. Der Aufrufer schliesst Fork-PRs am Job aus:
+#   if: github.event_name != 'pull_request' ||
+#       github.event.pull_request.head.repo.full_name == github.repository
+name: crowdsec-test
+on:
+  workflow_call:
+    inputs:
+      config_dir:
+        description: >-
+          Directory in the caller repo (relative to the repo root) with the
+          parsers and scenarios under test: `parsers/<stage>/*.yaml` and
+          `scenarios/*.yaml`. Missing, absolute or containing `..` is an
+          ERROR.
+        required: true
+        type: string
+      samples_dir:
+        description: >-
+          Directory in the caller repo (relative to the repo root) with the
+          samples: `<name>.log` plus `<name>.expect` (one scenario name per
+          line that must fire, empty file = none fires). A directory without
+          any `.log` and a `.log` without `.expect` are ERRORS, not a pass.
+        required: true
+        type: string
+      log_type:
+        description: >-
+          Acquisition label `type` the samples are read with (the value the
+          parsers filter on via `evt.Line.Labels.type`).
+        required: true
+        type: string
+      crowdsec_image:
+        description: >-
+          CrowdSec image the samples run in, pinned by tag AND digest. The
+          docker mechanics (staging directories, baked-in hub items) were
+          measured against exactly this image.
+        required: false
+        type: string
+        default: 'docker.io/crowdsecurity/crowdsec:v1.7.8@sha256:2f527c9bb8b367120eb08b82890aa912ce96bfa1ada93dda0721700e4b4e0dde'
+      runs_on:
+        description: 'JSON-encoded array of runner labels.'
+        required: false
+        type: string
+        default: '["self-hosted","low-performance"]'
+      timeout_minutes:
+        description: 'Job timeout in minutes.'
+        required: false
+        type: number
+        default: 15
+    outputs:
+      samples_total:
+        description: >-
+          Number of samples (`*.log` files) that were run; empty when the
+          atom stopped before the run (see failure_reason).
+        value: ${{ jobs.test.outputs.samples_total }}
+      samples_failed:
+        description: >-
+          Number of samples whose fired scenarios differ from `.expect`;
+          empty when the atom stopped before the run.
+        value: ${{ jobs.test.outputs.samples_failed }}
+      failure_reason:
+        description: >-
+          Machine-readable reason when the atom rejected or failed the run:
+          invalid_config_dir, invalid_samples_dir, invalid_log_type,
+          invalid_image, invalid_sample_name, no_samples, missing_expect,
+          container_failed, crowdsec_failed, sample_mismatch. Empty when all
+          samples matched.
+        value: ${{ jobs.test.outputs.failure_reason }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crowdsec-test-${{ github.workflow }}-${{ github.ref }}-${{ inputs.config_dir }}-${{ inputs.samples_dir }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    outputs:
+      samples_total: ${{ steps.run.outputs.samples_total }}
+      samples_failed: ${{ steps.run.outputs.samples_failed }}
+      failure_reason: ${{ steps.run.outputs.failure_reason || steps.validate.outputs.failure_reason }}
+    steps:
+      # Ein leeres runs_on faellt NICHT von selbst auf — siehe test-bats.yml
+      # und tests/conventions/check-runs-on-guard.py.
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      - name: Validate inputs
+        id: validate
+        working-directory: ${{ github.workspace }}
+        env:
+          CONFIG_DIR: ${{ inputs.config_dir }}
+          SAMPLES_DIR: ${{ inputs.samples_dir }}
+          LOG_TYPE: ${{ inputs.log_type }}
+          IMAGE: ${{ inputs.crowdsec_image }}
+        # Frueh und vor jedem Checkout. Die Werte landen in docker-Argumenten
+        # und Mount-Pfaden, daher nur schmale Zeichenmengen.
+        run: |
+          set -euo pipefail
+          reject() {
+            echo "failure_reason=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$2" >&2
+            exit 1
+          }
+          check_dir() {
+            local reason="$1" name="$2" value="$3"
+            if [[ -z "$value" || "$value" == /* || "$value" == *".."* || "$value" == "." || "$value" == "./" || ! "$value" =~ ^[A-Za-z0-9._/@+-]+$ ]]; then
+              reject "$reason" "${name} must be a plain relative path inside the repo and not the repo root, got: \"${value}\""
+            fi
+          }
+          check_dir invalid_config_dir config_dir "$CONFIG_DIR"
+          check_dir invalid_samples_dir samples_dir "$SAMPLES_DIR"
+          if [[ ! "$LOG_TYPE" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+            reject invalid_log_type "log_type must be a plain label (letters, digits, _ . -), got: \"${LOG_TYPE}\""
+          fi
+          if [[ ! "$IMAGE" =~ ^[a-z0-9][A-Za-z0-9._/:@-]*$ ]]; then
+            reject invalid_image "crowdsec_image is not an image reference, got: \"${IMAGE}\""
+          fi
+          if [[ "$IMAGE" != *"@sha256:"* ]]; then
+            echo "::warning::crowdsec_image is not pinned by digest (@sha256:...) — the run is not reproducible" >&2
+          fi
+
+      # persist-credentials: false — die Proben sind Aufrufer-Code; im
+      # Workspace soll kein Token liegen bleiben.
+      - name: Checkout caller repo
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Run samples
+        id: run
+        env:
+          CONFIG_DIR: ${{ inputs.config_dir }}
+          SAMPLES_DIR: ${{ inputs.samples_dir }}
+          LOG_TYPE: ${{ inputs.log_type }}
+          IMAGE: ${{ inputs.crowdsec_image }}
+        run: |
+          set -uo pipefail
+          reject() {
+            echo "failure_reason=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$2" >&2
+            exit 1
+          }
+          [[ -d "$CONFIG_DIR" ]] || reject invalid_config_dir "config_dir does not exist or is not a directory: ${CONFIG_DIR}"
+          [[ -d "$SAMPLES_DIR" ]] || reject invalid_samples_dir "samples_dir does not exist or is not a directory: ${SAMPLES_DIR}"
+
+          # Proben einsammeln, BEVOR ein Container startet: leeres
+          # Verzeichnis und fehlende .expect sind Fehler, kein gruener Lauf —
+          # sonst faerbt ein driftender Pfad das Gate dauerhaft gruen.
+          shopt -s nullglob
+          logs=("$SAMPLES_DIR"/*.log)
+          shopt -u nullglob
+          if [[ "${#logs[@]}" == "0" ]]; then
+            reject no_samples "samples_dir ${SAMPLES_DIR} contains no *.log — nothing would be tested"
+          fi
+          for log in "${logs[@]}"; do
+            name="$(basename "$log" .log)"
+            if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+              reject invalid_sample_name "sample name must be letters, digits, _ . - (starting with a letter or digit), got: ${name}"
+            fi
+            if [[ ! -f "${SAMPLES_DIR}/${name}.expect" ]]; then
+              reject missing_expect "sample ${name} has no ${name}.expect — an empty file means \"nothing fires\""
+            fi
+          done
+
+          out_dir="${RUNNER_TEMP}/crowdsec-out"
+          rm -rf "$out_dir"
+          mkdir -p "$out_dir"
+          chmod 777 "$out_dir"
+          results="${RUNNER_TEMP}/crowdsec-results.txt"
+          : > "$results"
+          echo "results=${results}" >> "$GITHUB_OUTPUT"
+
+          # Ein Container, kein Netz. Das Image liefert die Basiskonfiguration
+          # unter /staging (der Entrypoint kopiert sie sonst erst beim Start);
+          # hier wird sie ohne Entrypoint selbst kopiert und der Hub-Zugriff
+          # bleibt aus. Der Container schreibt je Probe die Liste der
+          # ueberlaufenen Szenarien (<name>.fired) — yq liegt im Image.
+          SECONDS=0
+          crc=0
+          docker run --rm --network none --entrypoint sh \
+            -e "LOG_TYPE=${LOG_TYPE}" \
+            -v "${PWD}/${CONFIG_DIR}:/config:ro" \
+            -v "${PWD}/${SAMPLES_DIR}:/samples:ro" \
+            -v "${out_dir}:/out" \
+            "$IMAGE" -c '
+              set -eu
+              mkdir -p /etc/crowdsec /var/lib/crowdsec/data
+              cp -a /staging/etc/crowdsec/. /etc/crowdsec/
+              cp -a /staging/var/lib/crowdsec/data/. /var/lib/crowdsec/data/
+              [ ! -d /config/parsers ] || cp -a /config/parsers/. /etc/crowdsec/parsers/
+              [ ! -d /config/scenarios ] || cp -a /config/scenarios/. /etc/crowdsec/scenarios/
+              cscli machines add --auto --force >/dev/null 2>&1
+              for f in /samples/*.log; do
+                n="$(basename "$f" .log)"
+                if crowdsec -c /etc/crowdsec/config.yaml -dsn "file://${f}" -type "$LOG_TYPE" -dump-data "/out/${n}" > "/out/${n}.crowdsec.log" 2>&1 \
+                   && [ -f "/out/${n}/bucket-dump.yaml" ]; then
+                  yq ".[].Overflow.Alert.scenario" "/out/${n}/bucket-dump.yaml" | sort -u > "/out/${n}.fired"
+                else
+                  echo failed > "/out/${n}.crowdsec-failed"
+                fi
+              done
+              chmod -R a+rwX /out
+            ' || crc=$?
+          echo "duration=${SECONDS}" >> "$GITHUB_OUTPUT"
+          if [[ "$crc" != "0" ]]; then
+            reject container_failed "docker run exited ${crc} — image pull, mount or config copy failed before the samples ran"
+          fi
+
+          total=0
+          failed=0
+          crowdsec_failed=0
+          for log in "${logs[@]}"; do
+            name="$(basename "$log" .log)"
+            total=$((total + 1))
+            if [[ -f "${out_dir}/${name}.crowdsec-failed" || ! -f "${out_dir}/${name}.fired" ]]; then
+              crowdsec_failed=$((crowdsec_failed + 1))
+              failed=$((failed + 1))
+              echo "::error::sample ${name}: crowdsec did not finish — last lines of its log:" >&2
+              tail -n 20 "${out_dir}/${name}.crowdsec.log" >&2 || true
+              printf '%s|%s|%s|%s\n' "$name" "crowdsec failed" "-" "-" >> "$results"
+              continue
+            fi
+            expected="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SAMPLES_DIR}/${name}.expect" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sort -u || true)"
+            fired="$(grep -v '^$' "${out_dir}/${name}.fired" || true)"
+            if [[ "$expected" == "$fired" ]]; then
+              printf '%s|%s|%s|%s\n' "$name" "ok" "${fired//$'\n'/, }" "${expected//$'\n'/, }" >> "$results"
+            else
+              failed=$((failed + 1))
+              missing="$(comm -13 <(printf '%s\n' "$fired") <(printf '%s\n' "$expected") | grep -v '^$' || true)"
+              unexpected="$(comm -23 <(printf '%s\n' "$fired") <(printf '%s\n' "$expected") | grep -v '^$' || true)"
+              echo "::error::sample ${name}: expected [${expected//$'\n'/, }], fired [${fired//$'\n'/, }]; did not fire: [${missing//$'\n'/, }]; unexpected: [${unexpected//$'\n'/, }]" >&2
+              printf '%s|%s|%s|%s\n' "$name" "mismatch" "${fired//$'\n'/, }" "${expected//$'\n'/, }" >> "$results"
+            fi
+          done
+          echo "samples_total=${total}" >> "$GITHUB_OUTPUT"
+          echo "samples_failed=${failed}" >> "$GITHUB_OUTPUT"
+          if [[ "$crowdsec_failed" != "0" ]]; then
+            echo "failure_reason=crowdsec_failed" >> "$GITHUB_OUTPUT"
+          elif [[ "$failed" != "0" ]]; then
+            echo "failure_reason=sample_mismatch" >> "$GITHUB_OUTPUT"
+          fi
+          [[ "$failed" == "0" ]]
+
+      - name: Summary
+        if: always()
+        env:
+          RUN_OUTCOME: ${{ steps.run.outcome }}
+          TOTAL: ${{ steps.run.outputs.samples_total }}
+          FAILED: ${{ steps.run.outputs.samples_failed }}
+          DURATION: ${{ steps.run.outputs.duration }}
+          RESULTS: ${{ steps.run.outputs.results }}
+          REASON: ${{ steps.run.outputs.failure_reason || steps.validate.outputs.failure_reason }}
+          CONFIG_DIR: ${{ inputs.config_dir }}
+          SAMPLES_DIR: ${{ inputs.samples_dir }}
+          LOG_TYPE: ${{ inputs.log_type }}
+          IMAGE: ${{ inputs.crowdsec_image }}
+        run: |
+          tag="${IMAGE%%@*}"
+          tag="${tag##*:}"
+          [[ "$tag" == *"/"* ]] && tag="unknown"
+          if [[ -z "$TOTAL" ]]; then
+            # Leer heisst NICHT null Proben: der Lauf kam nicht bis zum Vergleich.
+            result="✗ ${REASON:-crowdsec-test did not run} — keine Probe ausgewertet"
+          elif [[ "$RUN_OUTCOME" == "success" ]]; then
+            result="✓ ${TOTAL} samples, all matched"
+          else
+            result="✗ ${FAILED} of ${TOTAL} samples differ from .expect (${REASON:-unknown})"
+          fi
+          {
+            echo "## crowdsec-test"
+            echo ""
+            echo "**Tool:** crowdsec ${tag}"
+            echo "**Image:** \`${IMAGE}\`"
+            echo "**Config dir:** \`${CONFIG_DIR}\`"
+            echo "**Samples dir:** \`${SAMPLES_DIR}\`"
+            echo "**Log type:** \`${LOG_TYPE}\`"
+            echo "**Result:** ${result}"
+            echo ""
+            echo "| Metric | Value |"
+            echo "|---|---|"
+            echo "| Samples run | ${TOTAL:-N/A} |"
+            echo "| Failed | ${FAILED:-N/A} |"
+            echo "| Duration | ${DURATION:-N/A}s |"
+            if [[ -n "$RESULTS" && -s "$RESULTS" ]]; then
+              echo ""
+              echo "| Sample | Status | Fired | Expected |"
+              echo "|---|---|---|---|"
+              while IFS='|' read -r name status fired expected; do
+                echo "| \`${name}\` | ${status} | ${fired:-none} | ${expected:-none} |"
+              done < "$RESULTS"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true

@@ -544,6 +544,37 @@ jobs:
           [[ "$fail" == "0" ]] || exit 1
           echo "test-bats: Zaehler und recursive-Pfad belegt"
 
+  # ----- crowdsec-test: happy path -----
+  # Zwei Proben gegen ein Mini-Parser/Szenario-Paar: `bruteforce` muss
+  # fixture/login-bruteforce ausloesen, `quiet` darf nichts ausloesen. Der Fehlpfad
+  # (falsche .expect) liegt in failure-paths-nightly.yml. Die Zahlen gehoeren
+  # zur Fixture tests/fixtures/crowdsec-test/samples-ok: 2 Proben, 0 Fehler.
+  crowdsec-test-happy:
+    uses: ./.github/workflows/crowdsec-test.yml
+    with:
+      # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
+      runs_on: '["ubuntu-latest"]'
+      config_dir: tests/fixtures/crowdsec-test/config
+      samples_dir: tests/fixtures/crowdsec-test/samples-ok
+      log_type: fixture-app
+
+  assert-crowdsec-test-happy:
+    needs: crowdsec-test-happy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Die Zahlen des Atoms muessen zur Fixture passen
+        env:
+          TOTAL: ${{ needs.crowdsec-test-happy.outputs.samples_total }}
+          FAILED: ${{ needs.crowdsec-test-happy.outputs.samples_failed }}
+          REASON: ${{ needs.crowdsec-test-happy.outputs.failure_reason }}
+        run: |
+          set -euo pipefail
+          if [[ "$TOTAL/$FAILED/$REASON" != "2/0/" ]]; then
+            echo "::error::erwartet samples_total/samples_failed/failure_reason = 2/0/, bekam ${TOTAL}/${FAILED}/${REASON}" >&2
+            exit 1
+          fi
+          echo "crowdsec-test: Zaehler belegt"
+
   # ----- vars coercion: verify type=number + type=boolean inputs accept
   #       string-valued GHA expressions WRAPPED IN fromJSON(), which is
   #       what the SK_* override pattern emits in adopter ci.yml. The
@@ -1072,6 +1103,7 @@ jobs:
       - test-python-pip-happy
       - test-rust-happy
       - assert-test-bats-happy
+      - assert-crowdsec-test-happy
       - test-vars-coercion
       - setup-sk-workflows-source-happy
       - onboard-drift-happy

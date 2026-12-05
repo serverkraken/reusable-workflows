@@ -1,0 +1,22 @@
+# Fixture fuer crowdsec-test: ein Parser fuer Zeilen der Form
+#   2026-01-01T12:00:00Z fixture-app login failed user=alice ip=203.0.113.9
+# Er gilt nur fuer den Acquisition-Typ `fixture-app` (log_type des Aufrufs).
+onsuccess: next_stage
+debug: false
+name: fixture/login-failed
+description: "Fixture: Fehlversuch bei der Anmeldung"
+filter: "evt.Line.Labels.type == 'fixture-app'"
+grok:
+  pattern: '^%{TIMESTAMP_ISO8601:ts} fixture-app login failed user=%{NOTSPACE:user} ip=%{IP:source_ip}$'
+  apply_on: Line.Raw
+statics:
+  # Ohne evt.StrTime laesst sich ein Ereignis in kein Szenario giessen; der
+  # Zeitstempel der Zeile steuert, wie schnell der Eimer ueberlaeuft.
+  - target: evt.StrTime
+    expression: evt.Parsed.ts
+  - meta: log_type
+    value: fixture_login_failed
+  - meta: source_ip
+    expression: evt.Parsed.source_ip
+  - meta: service
+    value: fixture-app

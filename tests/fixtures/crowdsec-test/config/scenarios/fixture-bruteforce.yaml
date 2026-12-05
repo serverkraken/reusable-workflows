@@ -1,0 +1,14 @@
+# Fixture fuer crowdsec-test: feuert, sobald dieselbe IP mehr als zwei
+# Fehlversuche in kurzer Folge hat.
+type: leaky
+name: fixture/login-bruteforce
+description: "Fixture: Bruteforce auf die Anmeldung"
+filter: "evt.Meta.log_type == 'fixture_login_failed'"
+groupby: evt.Meta.source_ip
+capacity: 2
+leakspeed: 1m
+blackhole: 1m
+labels:
+  service: fixture-app
+  type: bruteforce
+  remediation: true

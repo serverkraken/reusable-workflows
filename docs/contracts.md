@@ -72,6 +72,41 @@ not an error, and a red weekly cron there would train people to ignore it.
 
 ---
 
+### `crowdsec-test.yml`
+
+Spielt Beispiel-Logs durch die CrowdSec-Parser und -Szenarien des Aufrufers und prüft, welche Szenarien feuern. Je Probe `<name>.log` liegt eine `<name>.expect` daneben: ein Szenarioname je Zeile, der feuern muss (Reihenfolge egal), oder eine leere Datei für „nichts feuert“; leere Zeilen und Zeilen mit `#` am Anfang zählen nicht. Verglichen werden die in `bucket-dump.yaml` übergelaufenen Szenarien, nicht die Entscheidungen (die verfallen relativ zur Ereigniszeit). Alles läuft in einem `docker run --rm --network none` mit dem gepinnten CrowdSec-Image; es wird nichts aus dem Hub installiert (`syslog-logs`, `dateparse-enrich` und `whitelists` bringt das Image mit). Ein Verzeichnis ohne `.log` und eine Probe ohne `.expect` sind Fehler, kein grüner Lauf. Der Workflow braucht keine Secrets und keinen Katalog-Checkout; der Checkout des Aufruferrepos läuft mit `persist-credentials: false`.
+
+Der Standard-Runner ist `["self-hosted","low-performance"]` (nie `["self-hosted","Linux"]` allein, das trifft auch ARM-Runner). Das Image wird per Tag und Digest gepinnt; Renovate im Aufruferrepo pflegt einen überschriebenen Wert.
+
+**Fork-PRs führen Aufrufer-Code auf eigenen Runnern aus.** Der Aufrufer schließt sie am Job aus:
+
+```yaml
+jobs:
+  crowdsec:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: serverkraken/reusable-workflows/.github/workflows/crowdsec-test.yml@v4
+    with:
+      config_dir: deploy/crowdsec        # parsers/<stage>/*.yaml, scenarios/*.yaml
+      samples_dir: deploy/crowdsec/samples   # <name>.log + <name>.expect
+      log_type: gewusel
+```
+
+**Output `failure_reason`:** `invalid_config_dir`, `invalid_samples_dir`, `invalid_log_type`, `invalid_image`, `invalid_sample_name`, `no_samples`, `missing_expect`, `container_failed`, `crowdsec_failed`, `sample_mismatch`; leer, wenn alle Proben passen. `samples_total` und `samples_failed` sind leer, wenn der Lauf vor dem Vergleich endete.
+
+| Kind   | Name              | Type    | Required | Default                                                                                                          | Description |
+|--------|-------------------|---------|----------|------------------------------------------------------------------------------------------------------------------|-------------|
+| input  | `config_dir`      | string  | **yes**  | —                                                                                                                | Verzeichnis im Aufruferrepo (relativ zur Repo-Wurzel) mit `parsers/<stage>/*.yaml` und `scenarios/*.yaml`. Fehlend, absolut oder mit `..` ist ein Fehler. |
+| input  | `samples_dir`     | string  | **yes**  | —                                                                                                                | Verzeichnis im Aufruferrepo mit `<name>.log` und `<name>.expect`. Ohne `.log` oder mit einer Probe ohne `.expect` ist ein Fehler. |
+| input  | `log_type`        | string  | **yes**  | —                                                                                                                | Acquisition-Label `type`, mit dem die Proben gelesen werden (der Wert, auf den die Parser per `evt.Line.Labels.type` filtern). |
+| input  | `crowdsec_image`  | string  | no       | `'docker.io/crowdsecurity/crowdsec:v1.7.8@sha256:2f527c9bb8b367120eb08b82890aa912ce96bfa1ada93dda0721700e4b4e0dde'` | CrowdSec-Image, per Tag und Digest gepinnt. Die Docker-Mechanik ist gegen genau dieses Image gemessen. |
+| input  | `runs_on`         | string  | no       | `'["self-hosted","low-performance"]'`                                                                            | JSON-encoded array of runner labels. |
+| input  | `timeout_minutes` | number  | no       | `15`                                                                                                             | Job timeout in minutes. |
+| output | `samples_total`   | string  | —        | —                                                                                                                | Anzahl der gelaufenen Proben (`*.log`); leer, wenn der Lauf vor dem Vergleich endete. |
+| output | `samples_failed`  | string  | —        | —                                                                                                                | Anzahl der Proben, deren gefeuerte Szenarien von `.expect` abweichen; leer wie oben. |
+| output | `failure_reason`  | string  | —        | —                                                                                                                | Grund, warum der Workflow selbst ablehnte oder scheiterte (siehe oben); leer, wenn alle Proben passen. |
+
+---
+
 ### `docker-build.yml`
 
 **Deliberate exception to the `runs_on` rule.** Every other atom takes a single
