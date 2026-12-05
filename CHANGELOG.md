@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.38.0](https://github.com/serverkraken/reusable-workflows/compare/v4.37.0...v4.38.0) (2026-12-05)
+
+
+### Features
+
+* **crowdsec-test:** Wiederholungstest für CrowdSec-Parser und -Szenarien ([#475](https://github.com/serverkraken/reusable-workflows/issues/475)) ([3d3da69](https://github.com/serverkraken/reusable-workflows/commit/3d3da6904e22aca17a4a0e23f3e4e645ee091efd))
+
 ## [4.37.0](https://github.com/serverkraken/reusable-workflows/compare/v4.36.0...v4.37.0) (2026-12-05)
 
 
