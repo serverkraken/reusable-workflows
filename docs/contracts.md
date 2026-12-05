@@ -437,7 +437,7 @@ Baut ein Python-Paket des aufrufenden Repos mit `uv build --wheel` und hängt da
 | Kind | Name | Type | Required | Default | Description |
 |------|------|------|----------|---------|-------------|
 | input | `working_directory` | string | no | `'.'` | Directory (relative to the repository root) that holds the pyproject.toml of the package. |
-| input | `tag_name` | string | no | `''` | Release tag the wheel belongs to, e.g. `v1.0.0` (stable `X.Y.Z`, with or without `v`). The wheel file name must carry this version, or the job fails. The release must already exist. Empty = build and verify only, nothing is uploaded. |
+| input | `tag_name` | string | no | `''` | EXACT name of the existing release tag the wheel is attached to, e.g. `v1.0.0`; used verbatim for the release lookup and the upload, nothing is guessed (`1.0.0` does not find a release `v1.0.0`). Only stable `X.Y.Z`, with or without a leading `v`. The wheel file name must carry the same version (without the `v`), or the job fails. Empty = build and verify only, nothing is uploaded. |
 | input | `dry_run` | boolean | no | `false` | When true, build and verify the wheel but never upload it, even with a tag_name. |
 | input | `runs_on` | string | no | `'["self-hosted","Linux"]'` | JSON-encoded array of runner labels. |
 | input | `timeout_minutes` | number | no | `15` | Job timeout in minutes. |

@@ -162,3 +162,122 @@ wheel() { : > "$DIST/$1"; }
   [ "$status" -ne 0 ]
   [ "$(reason)" = "artifact_mismatch" ]
 }
+
+# ----- tag_name: exakter Name, Versionsvergleich ohne fuehrendes v -----
+
+@test "verify: tag_name with and without a leading v compare against the same wheel version" {
+  wheel strassenfuchs_generator_sdk-1.0.0-py3-none-any.whl
+  for t in v1.0.0 1.0.0; do
+    : > "$GITHUB_OUTPUT"
+    TAG="$t" run bash "$TMP/verify.sh"
+    [ "$status" -eq 0 ]
+    grep -qx 'wheel_version=1.0.0' "$GITHUB_OUTPUT"
+  done
+}
+
+# ----- Upload-Job mit gh-Stub: release_missing, upload_failed, Re-Run -----
+# Der Stub bildet ein Release mit Assets nach (Zustand in $GHS): `release view`,
+# `release upload` (ohne --clobber ein Fehler bei vorhandenem Namen) und
+# `api repos/<r>/releases/tags/<tag> --jq <expr>` mit dem Feld `digest`.
+
+gh_setup() {
+  GHS="$TMP/gh"; mkdir -p "$GHS" "$TMP/bin"
+  export GHS PATH="$TMP/bin:$PATH" GH_TOKEN=x REPO=serverkraken/r
+  cat > "$TMP/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "gh $*" >> "$GHS/calls"
+case "$1 $2" in
+  "release view")
+    [[ -f "$GHS/release_tag" && "$3" == "$(cat "$GHS/release_tag")" ]] || { echo "release not found" >&2; exit 1; }
+    echo "$3" ;;
+  "release upload")
+    [[ -z "${GH_FAIL_UPLOAD:-}" ]] || { echo "boom" >&2; exit 1; }
+    [[ "$3" == "$(cat "$GHS/release_tag")" ]] || exit 1
+    name="$(basename "$4")"
+    if jq -e --arg n "$name" 'any(.[]; .name == $n)' "$GHS/assets.json" >/dev/null; then echo "asset exists" >&2; exit 1; fi
+    sha="$(sha256sum "$4" | cut -d' ' -f1)"
+    d="sha256:$sha"; [[ -z "${GH_NO_DIGEST:-}" ]] || d=""
+    jq --arg n "$name" --arg d "$d" '. + [{name:$n, digest:(if $d=="" then null else $d end)}]' "$GHS/assets.json" > "$GHS/a.new" && mv "$GHS/a.new" "$GHS/assets.json" ;;
+  "api repos/serverkraken/r/releases/tags/"*)
+    [[ "${2##*/}" == "$(cat "$GHS/release_tag")" ]] || exit 1
+    [[ "$3" == "--jq" ]] && jq -c "{assets: $(cat "$GHS/assets.json")} | $4" <<<'{}' ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+STUB
+  chmod +x "$TMP/bin/gh"
+  echo '[]' > "$GHS/assets.json"
+  extract_step "Check release exists" > "$TMP/release.sh"
+  extract_step "Upload wheel to release" > "$TMP/upload.sh"
+  mkdir -p "$IN"
+  printf 'wheel-bytes' > "$IN/p_q-1.2.3-py3-none-any.whl"
+  export WANT_NAME=p_q-1.2.3-py3-none-any.whl
+  WANT_SHA="$(sha256sum "$IN/$WANT_NAME" | cut -d' ' -f1)"; export WANT_SHA
+  export TAG=v1.2.3
+}
+
+@test "upload: the steps could be extracted at all" {
+  gh_setup
+  [ "$(wc -l < "$TMP/release.sh")" -gt 5 ]
+  [ "$(wc -l < "$TMP/upload.sh")" -gt 25 ]
+}
+
+@test "upload: no release with that exact name is release_missing" {
+  gh_setup
+  echo v1.2.3 > "$GHS/release_tag"
+  TAG=1.2.3 run bash "$TMP/release.sh"     # kein Raten: `1.2.3` findet `v1.2.3` nicht
+  [ "$status" -ne 0 ]
+  [ "$(reason)" = "release_missing" ]
+  : > "$GITHUB_OUTPUT"
+  run bash "$TMP/release.sh"
+  [ "$status" -eq 0 ]
+}
+
+@test "upload: a successful upload uses the tag verbatim and reads back the asset" {
+  gh_setup
+  echo v1.2.3 > "$GHS/release_tag"
+  run bash "$TMP/upload.sh"
+  [ "$status" -eq 0 ]
+  grep -qx 'uploaded=true' "$GITHUB_OUTPUT"
+  ! grep -q already_present "$GITHUB_OUTPUT"
+  grep -q "^gh release upload v1.2.3 " "$GHS/calls"
+  ! grep -q -- '--clobber' "$GHS/calls"
+}
+
+@test "upload: a failing gh release upload is upload_failed" {
+  gh_setup
+  echo v1.2.3 > "$GHS/release_tag"
+  GH_FAIL_UPLOAD=1 run bash "$TMP/upload.sh"
+  [ "$status" -ne 0 ]
+  [ "$(reason)" = "upload_failed" ]
+  ! grep -q uploaded "$GITHUB_OUTPUT"
+}
+
+@test "upload: re-run with the same asset (same sha256) is a green no-op and uploads nothing" {
+  gh_setup
+  echo v1.2.3 > "$GHS/release_tag"
+  jq -n --arg d "sha256:$WANT_SHA" --arg n "$WANT_NAME" '[{name:$n,digest:$d}]' > "$GHS/assets.json"
+  run bash "$TMP/upload.sh"
+  [ "$status" -eq 0 ]
+  grep -qx 'already_present=true' "$GITHUB_OUTPUT"
+  grep -qx 'uploaded=true' "$GITHUB_OUTPUT"
+  ! grep -q "release upload" "$GHS/calls"
+}
+
+@test "upload: an asset of the same name with another digest is upload_failed and is not replaced" {
+  gh_setup
+  echo v1.2.3 > "$GHS/release_tag"
+  jq -n --arg n "$WANT_NAME" '[{name:$n,digest:"sha256:0000"}]' > "$GHS/assets.json"
+  run bash "$TMP/upload.sh"
+  [ "$status" -ne 0 ]
+  [ "$(reason)" = "upload_failed" ]
+  ! grep -q "release upload" "$GHS/calls"
+}
+
+@test "upload: an asset of the same name without a digest is upload_failed, not assumed identical" {
+  gh_setup
+  echo v1.2.3 > "$GHS/release_tag"
+  jq -n --arg n "$WANT_NAME" '[{name:$n}]' > "$GHS/assets.json"
+  run bash "$TMP/upload.sh"
+  [ "$status" -ne 0 ]
+  [ "$(reason)" = "upload_failed" ]
+}

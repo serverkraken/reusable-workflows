@@ -826,8 +826,9 @@ jobs:
   # Alle mit dry_run: true: nichts wird hochgeladen, auch wenn eine Sperre
   # kaputt waere (dann wuerde der Job gruen und die Zusicherung rot). Jeder
   # Fall muss an SEINER Pruefung scheitern (failure_reason). Der Upload-Job
-  # (release_missing, artifact_mismatch, upload_failed) braucht ein echtes
-  # Release und ist in tests/shell/python-wheel-verify.bats abgedeckt.
+  # (release_missing, upload_failed, Re-Run-No-op) braucht ein echtes Release
+  # und laeuft hier nicht; er ist in tests/shell/python-wheel-verify.bats mit
+  # einem gh-Stub abgedeckt.
   # Das Wheel traegt 1.2.3, der Tag sagt 9.9.9.
   test-python-wheel-wrong-version:
     uses: ./.github/workflows/python-wheel.yml

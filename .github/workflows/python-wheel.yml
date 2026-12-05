@@ -30,10 +30,12 @@ on:
         default: '.'
       tag_name:
         description: >-
-          Release tag the wheel belongs to, e.g. `v1.0.0` (stable
-          `X.Y.Z`, with or without `v`). The wheel file name must carry this
-          version, or the job fails. The release must already exist. Empty =
-          build and verify only, nothing is uploaded.
+          EXACT name of the existing release tag the wheel is attached to,
+          e.g. `v1.0.0`. It is used verbatim for the release lookup and the
+          upload; nothing is guessed (`1.0.0` does not find a release `v1.0.0`).
+          Only stable `X.Y.Z` is accepted, with or without a leading `v`. The
+          wheel file name must carry the same version (without the `v`), or the
+          job fails. Empty = build and verify only, nothing is uploaded.
         required: false
         type: string
         default: ''
@@ -366,9 +368,13 @@ jobs:
             exit 1
           fi
 
-      # Bewusst OHNE `--clobber`: ein zweites Hochladen desselben Wheels soll
-      # auffallen, nicht still ueberschreiben. Danach Rueckprobe am Release
-      # statt Vertrauen in den Exit-Code.
+      # Bewusst OHNE `--clobber`: ein Asset wird nie ueberschrieben.
+      #   - Existiert ein Asset gleichen Namens mit GLEICHEM sha256 (Feld
+      #     `digest` der Release-API), ist das eine Wiederholung nach einem
+      #     fruehen Fehlschlag: No-op mit Hinweis, gruen.
+      #   - Existiert es mit anderem oder unbekanntem Digest, ist der Lauf rot.
+      # Nach dem Upload eine Rueckprobe am Release statt Vertrauen in den
+      # Exit-Code. Der Tag-Name wird woertlich benutzt.
       - name: Upload wheel to release
         id: upload
         working-directory: ${{ github.workspace }}
@@ -377,6 +383,7 @@ jobs:
           TAG: ${{ inputs.tag_name }}
           REPO: ${{ github.repository }}
           WANT_NAME: ${{ needs.build.outputs.wheel_name }}
+          WANT_SHA: ${{ needs.build.outputs.wheel_sha256 }}
         run: |
           set -euo pipefail
           fail() {
@@ -384,13 +391,35 @@ jobs:
             echo "::error::$1" >&2
             exit 1
           }
+          read_assets() {
+            gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.assets' </dev/null
+          }
+          asset() {  # JSON des Assets mit dem Namen des Wheels, leer wenn keins
+            jq -c --arg n "$WANT_NAME" '[.[] | select(.name == $n)] | first // empty' <<<"$1"
+          }
+          assets="$(read_assets)" || fail "could not read the assets of ${TAG}"
+          existing="$(asset "$assets")"
+          if [[ -n "$existing" ]]; then
+            digest="$(jq -r '.digest // ""' <<<"$existing")"
+            if [[ "$digest" == "sha256:${WANT_SHA}" ]]; then
+              echo "::notice::${WANT_NAME} is already attached to ${TAG} with the same sha256; nothing to upload (re-run)"
+              echo "uploaded=true" >> "$GITHUB_OUTPUT"
+              echo "already_present=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            fail "${WANT_NAME} already exists on ${TAG} with digest '${digest:-unknown}', not sha256:${WANT_SHA}; assets are never overwritten"
+          fi
           wheel="${RUNNER_TEMP}/python-wheel/in/${WANT_NAME}"
           gh release upload "$TAG" "$wheel" --repo "$REPO" </dev/null \
-            || fail "gh release upload ${WANT_NAME} to ${TAG} failed (an asset of that name may already exist)"
-          assets="$(gh release view "$TAG" --repo "$REPO" --json assets --jq '[.assets[].name] | join("\n")' </dev/null)" \
-            || fail "could not read back the assets of ${TAG}"
-          if ! grep -Fxq -- "$WANT_NAME" <<<"$assets"; then
+            || fail "gh release upload ${WANT_NAME} to ${TAG} failed"
+          assets="$(read_assets)" || fail "could not read back the assets of ${TAG}"
+          after="$(asset "$assets")"
+          if [[ -z "$after" ]]; then
             fail "${WANT_NAME} is not among the assets of ${TAG} after the upload"
+          fi
+          digest="$(jq -r '.digest // ""' <<<"$after")"
+          if [[ -n "$digest" && "$digest" != "sha256:${WANT_SHA}" ]]; then
+            fail "${WANT_NAME} on ${TAG} has digest ${digest} after the upload, expected sha256:${WANT_SHA}"
           fi
           echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
@@ -402,6 +431,7 @@ jobs:
           TAG: ${{ inputs.tag_name }}
           REPO: ${{ github.repository }}
           UPLOADED: ${{ steps.upload.outputs.uploaded }}
+          PRESENT: ${{ steps.upload.outputs.already_present }}
           REASON_FETCH: ${{ steps.fetch.outputs.failure_reason }}
           REASON_RELEASE: ${{ steps.release.outputs.failure_reason }}
           REASON_UPLOAD: ${{ steps.upload.outputs.failure_reason }}
@@ -409,6 +439,8 @@ jobs:
           reason="${REASON_FETCH:-${REASON_RELEASE:-${REASON_UPLOAD:-}}}"
           if [[ -n "$reason" ]]; then
             result="✗ ${reason}"
+          elif [[ "$PRESENT" == "true" ]]; then
+            result="✓ ${WHEEL} was already attached to ${TAG} with the same sha256 (no-op)"
           elif [[ "$UPLOADED" == "true" ]]; then
             result="✓ uploaded ${WHEEL} to ${TAG}"
           else
