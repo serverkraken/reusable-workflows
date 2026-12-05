@@ -39,6 +39,7 @@ No emoji. Only the glyphs above.
 | `trivy-*` | Target (image ref or path); severity filter; findings count table by severity; when findings exist, a `### Findings` table (Severity, Type, ID, Location, Installed → Fixed, Title; max 50 rows, rendered by `scripts/trivy-findings-report.sh`) plus links to code-scanning alerts (if SARIF was uploaded) and the run's SARIF artifact |
 | `docker-build`, `docker-build-multi` | Tags; digest; platforms; sign/attest/SBOM status |
 | `helm-publish` | Chart name; version; OCI ref; digest |
+| `mise-run` | Working dir; table `\| Task \| Status \|` (passed, failed, skipped) plus the last lines of each task's output |
 | `osm-extract` | Artifact ref; digest; source and data timestamp; bbox; object counts; extract size |
 | `semantic-release` | Old → new version; bump type; release URL (or "no release" if idle) |
 | `goreleaser` | Tag; artifact count; release URL |

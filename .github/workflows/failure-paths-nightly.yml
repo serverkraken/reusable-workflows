@@ -555,6 +555,100 @@ jobs:
           fi
           echo "test-bats: leerer, fehlender und testloser Pfad je aus der beabsichtigten Pruefung abgelehnt"
 
+  # ----- mise-run: fail-paths -----
+  # Ein Task schlaegt fehl: der Job muss rot werden, `failure_reason` muss
+  # `task_failed` und `failed_task` der Name des ERSTEN gescheiterten Tasks
+  # sein (`kaputt`, nicht `nachher`); passed_count 1 belegt, dass `nachher`
+  # danach nicht mehr lief.
+  test-mise-run-task-fail:
+    uses: ./.github/workflows/mise-run.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/mise-run
+      tasks: '["ok","kaputt","nachher"]'
+
+  # Eingaben, die vor jedem Checkout abgelehnt werden muessen.
+  test-mise-run-empty:
+    uses: ./.github/workflows/mise-run.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      tasks: '[]'
+
+  test-mise-run-bad-name:
+    uses: ./.github/workflows/mise-run.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      tasks: '["ok","--version"]'
+
+  # Gueltiger Pfad, den es im Checkout nicht gibt.
+  test-mise-run-missing-dir:
+    uses: ./.github/workflows/mise-run.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/gibt-es-nicht
+      tasks: '["ok"]'
+
+  test-mise-run-bad-dir:
+    uses: ./.github/workflows/mise-run.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: ../draussen
+      tasks: '["ok"]'
+
+  assert-mise-run-rejections:
+    needs:
+      - test-mise-run-task-fail
+      - test-mise-run-empty
+      - test-mise-run-bad-name
+      - test-mise-run-bad-dir
+      - test-mise-run-missing-dir
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert each failure came from its own check
+        env:
+          TASK_RESULT: ${{ needs.test-mise-run-task-fail.result }}
+          TASK_REASON: ${{ needs.test-mise-run-task-fail.outputs.failure_reason }}
+          TASK_FAILED: ${{ needs.test-mise-run-task-fail.outputs.failed_task }}
+          TASK_PASSED: ${{ needs.test-mise-run-task-fail.outputs.passed_count }}
+          MISSING_RESULT: ${{ needs.test-mise-run-missing-dir.result }}
+          MISSING_REASON: ${{ needs.test-mise-run-missing-dir.outputs.failure_reason }}
+          EMPTY_RESULT: ${{ needs.test-mise-run-empty.result }}
+          EMPTY_REASON: ${{ needs.test-mise-run-empty.outputs.failure_reason }}
+          NAME_RESULT: ${{ needs.test-mise-run-bad-name.result }}
+          NAME_REASON: ${{ needs.test-mise-run-bad-name.outputs.failure_reason }}
+          DIR_RESULT: ${{ needs.test-mise-run-bad-dir.result }}
+          DIR_REASON: ${{ needs.test-mise-run-bad-dir.outputs.failure_reason }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            local name="$1" result="$2" reason="$3" want_reason="$4"
+            if [[ "$result" != "failure" ]]; then
+              echo "::error::mise-run-${name}: expected the job to fail, got: ${result}" >&2
+              fail=1
+            fi
+            if [[ "$reason" != "$want_reason" ]]; then
+              echo "::error::mise-run-${name}: failure_reason='${reason}', erwartet '${want_reason}' — der Job ist an etwas anderem gescheitert als an der beabsichtigten Pruefung" >&2
+              fail=1
+            fi
+          }
+          check task-fail "$TASK_RESULT"  "$TASK_REASON"  task_failed
+          check empty     "$EMPTY_RESULT" "$EMPTY_REASON" invalid_tasks
+          check bad-name  "$NAME_RESULT"  "$NAME_REASON"  invalid_tasks
+          check bad-dir   "$DIR_RESULT"   "$DIR_REASON"   invalid_working_directory
+          check missing-dir "$MISSING_RESULT" "$MISSING_REASON" invalid_working_directory
+          # ok, kaputt, nachher: genau ein Task bestanden, `kaputt` ist der
+          # erste Fehlschlag, `nachher` lief nicht (sonst passed_count 2).
+          if [[ "$TASK_FAILED" != "kaputt" || "$TASK_PASSED" != "1" ]]; then
+            echo "::error::mise-run-task-fail: failed_task='${TASK_FAILED}' (erwartet kaputt), passed_count='${TASK_PASSED}' (erwartet 1)" >&2
+            fail=1
+          fi
+          if [[ "$fail" != "0" ]]; then
+            exit 1
+          fi
+          echo "mise-run: fehlgeschlagener Task, leere Liste, ungueltiger Name und ungueltiges Verzeichnis je aus der beabsichtigten Pruefung abgelehnt"
+
   # ----- cleanup-images: fail-path -----
   # Empty runs_on array forces atom-level input-validation failure (matrix
   # evaluation requires non-empty input).
@@ -1525,6 +1619,7 @@ jobs:
       - assert-test-rust-cov-fail
       - assert-test-bats-fail
       - assert-test-bats-rejections
+      - assert-mise-run-rejections
       - assert-cleanup-images-fail
       - assert-docker-build-multi-fail
       - assert-goreleaser-fail

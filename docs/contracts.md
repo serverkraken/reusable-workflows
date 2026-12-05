@@ -362,6 +362,21 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ---
 
+### `mise-run.yml`
+
+| Kind | Name | Type | Required | Default | Description |
+|------|------|------|----------|---------|-------------|
+| input | `tasks` | string | yes | — | JSON array of mise task names, run one after the other, e.g. `["lint:codegen","lint:vertrag"]`. Required; an empty array is an ERROR, not a pass. Each name must match `^[A-Za-z0-9:_][A-Za-z0-9:_-]*$` (no spaces, no leading dash). |
+| input | `working_directory` | string | no | `'.'` | Directory (relative to the repository root) that holds the mise config; tasks run there. |
+| input | `fetch_depth` | number | no | `0` | `fetch-depth` of the checkout. 0 = full history incl. `origin/main`, which tasks that compare against the base branch need. |
+| input | `runs_on` | string | no | `'["self-hosted","Linux","X64"]'` | JSON-encoded array of runner labels. |
+| input | `timeout_minutes` | number | no | `30` | Job timeout in minutes. |
+| output | `failure_reason` | — | — | — | Why the job failed: `invalid_tasks`, `invalid_working_directory` or `task_failed`. Empty when every task passed (or the job died before the checks ran). `invalid_working_directory` also covers a directory that does not exist in the checkout. |
+| output | `failed_task` | — | — | — | Name of the first task that failed. Empty when none failed. |
+| output | `passed_count` | — | — | — | Number of tasks that passed. Empty when the task step never ran. A caller can compare it with the length of `tasks` to see that no task was skipped. |
+
+---
+
 ### `osm-extract.yml`
 
 Schneidet aus einem datierten OSM-Stand (Geofabrik-URL oder PBF im aufrufenden Repo) einen Bbox-Ausschnitt und veröffentlicht ihn als OCI-Artefakt nach `ghcr.io/<owner>/<artifact_name>:<YYMMDD>`; Ausgabe ist der Manifest-Digest. Das Artefakt hat genau einen Layer `ausschnitt.osm.pbf` (`application/vnd.serverkraken.osm-extract.pbf`, Artefakttyp `application/vnd.serverkraken.osm-extract.v1`); der PBF-Header trägt Bbox und `osmosis_replication_timestamp`. Der Cron steht im Aufrufer. Aufrufer brauchen `secrets: inherit` und `permissions: { contents: read, packages: write }`.

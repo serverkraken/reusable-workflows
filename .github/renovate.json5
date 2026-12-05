@@ -48,6 +48,13 @@
       extractVersion: '^kustomize/v(?<version>.+)$',
     },
     {
+      // mise taggt `v2026.11.16`, der Pin (Eingabe `version` der mise-Action)
+      // traegt `2026.11.16`.
+      description: 'mise tags with a leading v, the pin does not',
+      matchDepNames: ['jdx/mise'],
+      extractVersion: '^v(?<version>.*)$',
+    },
+    {
       // bats-core wird per Commit-SHA gepinnt (actions/install-bats). Renovate
       // kann den Digest nur pflegen, wenn die Datasource ihn kennt und der
       // Manager ihn als currentDigest greift; github-tags loest den
