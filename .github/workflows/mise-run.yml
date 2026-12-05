@@ -163,6 +163,12 @@ jobs:
             echo "MISE_CACHE_DIR=${RUNNER_TEMP}/mise/cache"
             echo "MISE_STATE_DIR=${RUNNER_TEMP}/mise/state"
           } >> "$GITHUB_ENV"
+          # Die Action legt die Binary nach $MISE_DATA_DIR/bin, setzt aber nur
+          # `shims` auf den PATH (export_path: false). Ohne diese Zeile fand
+          # nur ein Teil der Schritte `mise` (Lauf 47545926701: "mise: command
+          # not found" im Task-Schritt). Der Pfad steht VOR dem Setup auf dem
+          # PATH; die Binary kommt erst durch die Action dorthin.
+          echo "${RUNNER_TEMP}/mise/data/bin" >> "$GITHUB_PATH"
 
       # mise per gepinnter Action; `install: false`, damit Vertrauen und
       # Installation unten sichtbar in eigenen Schritten laufen. Kein
