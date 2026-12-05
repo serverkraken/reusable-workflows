@@ -1359,6 +1359,34 @@ jobs:
       runs_on: '["ubuntu-latest"]'
       dry_run: true
 
+  # Untermodul-Tags: der Trockenlauf prueft nur das go.mod des Fixtures
+  # (vorhanden, kein replace, gegen HEAD) und taggt nichts. Das echte Taggen
+  # deckt tests/shell/semantic-release-submodule-tags.bats ab; ein Release laesst
+  # sich in der PR-CI nicht ausloesen. Der Fehlerpfad (replace) steht in
+  # failure-paths-nightly.yml.
+  test-semantic-release-submodule-dry-run:
+    uses: ./.github/workflows/semantic-release.yml
+    secrets: inherit
+    with:
+      # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
+      runs_on: '["ubuntu-latest"]'
+      dry_run: true
+      submodule_tag_prefixes: '["tests/fixtures/semantic-release-submodule/ok"]'
+
+  assert-semantic-release-submodule:
+    needs: test-semantic-release-submodule-dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: A dry run creates no submodule tag
+        env:
+          SUBMODULE_TAGS: ${{ needs.test-semantic-release-submodule-dry-run.outputs.submodule_tags }}
+        run: |
+          if [[ "$SUBMODULE_TAGS" != "[]" ]]; then
+            echo "::error::semantic-release dry run: submodule_tags='${SUBMODULE_TAGS}' (erwartet [])" >&2
+            exit 1
+          fi
+
   assert-semantic-release-outputs:
     needs: test-semantic-release-dry-run
     runs-on: ubuntu-latest
@@ -1733,6 +1761,8 @@ jobs:
       - test-cleanup-images-missing-package
       - test-semantic-release-dry-run
       - assert-semantic-release-outputs
+      - test-semantic-release-submodule-dry-run
+      - assert-semantic-release-submodule
       - test-onboard-dry-run
       - test-onboard-dry-run-go
       - test-docker-build-multi

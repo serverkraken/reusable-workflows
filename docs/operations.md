@@ -1278,6 +1278,9 @@ jobs:
 ## 14. npm-Pakete nach GitHub Packages
 
 Das Atom `npm-publish.yml` baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **nur** nach GitHub Packages der Org (`https://npm.pkg.github.com`). Es veröffentlicht nie nach npmjs.org. Vertrag: [`contracts.md`](contracts.md#npm-publishyml).
+## 16. Go-Untermodule taggen (`submodule_tag_prefixes`)
+
+Ein Go-Modul in einem Unterverzeichnis (etwa `sdk/go` mit eigener `go.mod`) wird von Go nur über ein Tag `<verzeichnis>/vX.Y.Z` gefunden, das auf den Commit mit `<verzeichnis>/go.mod` zeigt. Das Atom `semantic-release.yml` setzt dieses Tag nach einem erzeugten Release auf denselben Commit wie das Release-Tag. Vertrag: [`contracts.md`](contracts.md#semantic-releaseyml).
 
 ### Aufruf
 
@@ -1336,3 +1339,22 @@ Ohne `tag_name` baut und prüft der Lauf nur (für die PR-CI); mit `dry_run: tru
 - `tag_name` ist der **exakte** Name des bestehenden Release-Tags (`v1.0.0`) und wird wörtlich für Release-Suche und Upload benutzt; es wird nichts geraten (`1.0.0` findet kein Release `v1.0.0`, `release_missing`). Der Versionsvergleich mit dem Wheel-Dateinamen lässt ein führendes `v` weg.
 - Der Upload läuft **ohne `--clobber`**: ein Asset wird nie überschrieben. Existiert ein Asset gleichen Namens mit **gleichem sha256** (Feld `digest` der Release-API), ist das eine Wiederholung nach einem frühen Fehlschlag: der Lauf ist ein grüner No-op mit Hinweis (`uploaded=true`, nichts hochgeladen). Anderer oder unbekannter Digest, ein fehlgeschlagener Upload und ein fehlendes Asset in der Rückprobe sind `upload_failed`; ohne Release ist es `release_missing`.
 - Zustand: uv-Cache, Python-Installationen und Werkzeuge liegen unter `$RUNNER_TEMP/python-wheel` und werden am Ende entfernt; `UV_LINK_MODE=copy` umgeht den reflink-Fehler von uv auf dem arm64-Pool.
+  release:
+    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v4
+    secrets: inherit
+    with:
+      submodule_tag_prefixes: '["sdk/go"]'
+```
+
+Die Ausgabe `submodule_tags` nennt die gesetzten Tags (`["sdk/go/v1.0.0"]`).
+
+### Verhalten
+
+- Die Liste wird **vor** dem Release geprüft (Muster `^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`, kein `..`, keine Duplikate, höchstens 10); eine fehlerhafte Eingabe fällt so nicht erst nach Release und Tag auf.
+- Das Ziel ist der Release-Commit, ermittelt aus dem Release-Tag (nicht der ausgecheckte HEAD), wie beim Float-Schritt. Der Schritt läuft nach dem Float-Schritt und stört `v1`/`v1.0` nicht.
+- Erst werden **alle** Präfixe geprüft, dann getaggt (kein halbes Ergebnis): `<präfix>/go.mod` muss im Release-Commit als normale Datei existieren und darf kein `replace` enthalten (Go wertet `replace` nur im Hauptmodul aus; im Untermodul verriete es einen lokalen Pfad).
+- Die Tags sind Versionen und werden nie verschoben (kein `--force`): ein vorhandenes Tag auf demselben Commit ist ein No-op, auf einem anderen Commit ein Fehler. Nach dem Push folgt eine Rückprobe wie beim Float-Schritt. Prerelease-Tags (`v1.0.0-rc.1`) werden mitgetaggt.
+- Das Tag wird mit dem vorhandenen App-Token des Atoms gepusht; es braucht keine weiteren Secrets oder Rechte.
+- Mit `dry_run: true` laufen nur die `go.mod`-Prüfungen (gegen den ausgecheckten HEAD); es entsteht kein Tag.
+- **Grenze:** Scheitert der Schritt nach dem Release (etwa beim Push), überspringt ein erneuter Lauf desselben Commits ihn, weil `release_created` dann `false` ist. Die Fehlermeldung nennt die Befehle zum Nachholen von Hand (`git tag <präfix>/vX.Y.Z <commit> && git push origin refs/tags/<präfix>/vX.Y.Z`).
+- Verbraucher brauchen für ein privates Repo `GOPRIVATE=github.com/<org>/*` und Zugriff auf das Repo.
