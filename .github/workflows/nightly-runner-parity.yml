@@ -26,6 +26,9 @@ permissions:
   contents: read
   packages: write
   id-token: write
+  # docker-build.yml verlangt es; fehlt es hier, endet der Lauf als
+  # startup_failure, bevor ein Job startet (so seit Tagen auf main).
+  pull-requests: write
 
 concurrency:
   group: nightly-runner-parity
