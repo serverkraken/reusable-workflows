@@ -414,7 +414,7 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ### `npm-publish.yml`
 
-Baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **ausschließlich** nach GitHub Packages (`https://npm.pkg.github.com`). Eine andere Registry, `access: public` (in `package.json` oder in der wirksamen npm-Konfiguration), eine andere Registry in `publishConfig` oder in einer `.npmrc` und ein `repository`, das nicht das aufrufende Repo ist, machen den Job rot, bevor etwas hochgeladen wird. Aufrufer brauchen `permissions: { contents: read, packages: write }`; Secrets sind nicht nötig (das Token ist der `github.token` des Laufs).
+Baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **ausschließlich** nach GitHub Packages (`https://npm.pkg.github.com`). Eine andere Registry, `access: public` (in `package.json` oder in der wirksamen npm-Konfiguration), eine andere Registry in `publishConfig` oder in einer `.npmrc` und ein `repository`, das nicht das aufrufende Repo ist, machen den Job rot, bevor etwas hochgeladen wird. Zwei Jobs: `build` (`contents: read`, führt den Build des Aufrufers aus) und `publish` (`packages: write`, checkt nichts aus, führt keinen Code des Aufrufers aus, prüft Tarball und Manifest erneut; läuft nur ohne `dry_run`). Aufrufer brauchen `permissions: { contents: read, packages: write }` (GitHub prüft sie für die ganze Datei); Secrets sind nicht nötig (das Token ist der `github.token` des Laufs).
 
 | Kind | Name | Type | Required | Default | Description |
 |------|------|------|----------|---------|-------------|
@@ -426,7 +426,7 @@ Baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **ausschließlic
 | input | `dry_run` | boolean | no | `false` | When true, only run `npm pack` and list the tarball files in the summary; nothing is published and no token reaches npm. |
 | input | `runs_on` | string | no | `'["self-hosted","Linux"]'` | JSON-encoded array of runner labels. |
 | input | `timeout_minutes` | number | no | `15` | Job timeout in minutes. |
-| output | `failure_reason` | — | — | — | Why the job failed: `invalid_input`, `invalid_registry`, `invalid_working_directory`, `install_failed`, `build_failed`, `package_invalid`, `version_mismatch`, `public_access`, `public_registry`, `registry_override`, `repository_mismatch`, `pack_failed` or `publish_failed`. Empty when the job passed (or died before the checks ran). |
+| output | `failure_reason` | — | — | — | Why the job failed: `invalid_input`, `invalid_registry`, `invalid_working_directory`, `install_failed`, `build_failed`, `package_invalid`, `version_mismatch`, `public_access`, `public_registry`, `registry_override`, `repository_mismatch`, `pack_failed`, `artifact_mismatch` or `publish_failed`. Empty when the job passed (or died before the checks ran). |
 | output | `package_name` | — | — | — | Name from package.json (e.g. `@owner/pkg`). Empty when the guard step never ran. |
 | output | `package_version` | — | — | — | Version from package.json. Empty when the guard step never ran. |
 | output | `published` | — | — | — | `true` when `npm publish` succeeded; `false` for a dry run. Empty when the job failed before. |

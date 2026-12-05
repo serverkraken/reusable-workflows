@@ -1,6 +1,16 @@
 # .github/workflows/npm-publish.yml
 # Reusable workflow: ein npm-Paket des aufrufenden Repos bauen und
 # AUSSCHLIESSLICH nach GitHub Packages (npm.pkg.github.com) veroeffentlichen.
+#
+# Zwei Jobs, damit das Schreibrecht nie neben dem Code des Aufrufers liegt:
+#   build    (contents: read)   checkt aus, installiert, fuehrt das Build-Skript
+#                               des Aufrufers aus, prueft das Ziel, packt mit
+#                               --ignore-scripts und reicht Tarball + SHA-256
+#                               als Artefakt weiter
+#   publish  (packages: write)  checkt NICHTS aus und fuehrt keinen Code des
+#                               Aufrufers aus; prueft das Artefakt (SHA-256 und
+#                               das Manifest im Tarball) erneut und ruft
+#                               npm publish auf; nur ohne dry_run
 # Es veroeffentlicht nie nach npmjs.org: eine andere Registry, ein Paket mit
 # `access: public` und jede Konfiguration, die auf eine andere Registry zeigt,
 # machen den Job rot, bevor irgendetwas hochgeladen wird.
@@ -70,18 +80,18 @@ on:
           `invalid_working_directory`, `install_failed`, `build_failed`,
           `package_invalid`, `version_mismatch`, `public_access`,
           `public_registry`, `registry_override`, `repository_mismatch`,
-          `pack_failed` or `publish_failed`. Empty when the job passed (or died
+          `pack_failed`, `artifact_mismatch` or `publish_failed`. Empty when the job passed (or died
           before the checks ran).
-        value: ${{ jobs.publish.outputs.failure_reason }}
+        value: ${{ jobs.publish.outputs.failure_reason || jobs.build.outputs.failure_reason }}
       package_name:
         description: 'Name from package.json (e.g. `@owner/pkg`). Empty when the guard step never ran.'
-        value: ${{ jobs.publish.outputs.package_name }}
+        value: ${{ jobs.build.outputs.package_name }}
       package_version:
         description: 'Version from package.json. Empty when the guard step never ran.'
-        value: ${{ jobs.publish.outputs.package_version }}
+        value: ${{ jobs.build.outputs.package_version }}
       published:
         description: '`true` when `npm publish` succeeded; `false` for a dry run. Empty when the job failed before.'
-        value: ${{ jobs.publish.outputs.published }}
+        value: ${{ jobs.publish.outputs.published || jobs.build.outputs.published }}
 
 permissions: {}
 
@@ -92,12 +102,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     permissions:
       contents: read
-      packages: write
     # Alles, was npm anlegt, liegt unter $RUNNER_TEMP/npm-publish (in den
     # Schritten als NPM_STATE gesetzt) und wird am Ende entfernt: auf
     # persistenten self-hosted Runnern bleibt nichts fuer den naechsten Lauf
@@ -105,10 +114,13 @@ jobs:
     # (Token fuer eine andere Registry) ist fuer Build und Skripte des
     # Aufrufers nicht sichtbar.
     outputs:
-      failure_reason: ${{ steps.validate.outputs.failure_reason || steps.workdir.outputs.failure_reason || steps.install.outputs.failure_reason || steps.build.outputs.failure_reason || steps.guard.outputs.failure_reason || steps.pack.outputs.failure_reason || steps.publish.outputs.failure_reason }}
+      failure_reason: ${{ steps.validate.outputs.failure_reason || steps.workdir.outputs.failure_reason || steps.install.outputs.failure_reason || steps.build.outputs.failure_reason || steps.guard.outputs.failure_reason || steps.pack.outputs.failure_reason }}
       package_name: ${{ steps.guard.outputs.package_name }}
       package_version: ${{ steps.guard.outputs.package_version }}
-      published: ${{ steps.publish.outputs.published || steps.pack.outputs.published }}
+      published: ${{ steps.pack.outputs.published }}
+      tarball_name: ${{ steps.pack.outputs.tarball_name }}
+      tarball_sha256: ${{ steps.pack.outputs.tarball_sha256 }}
+      artifact: ${{ steps.validate.outputs.artifact }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -168,6 +180,8 @@ jobs:
           if [[ -z "$WORKDIR" || ! "$WORKDIR" =~ ^[A-Za-z0-9._/-]+$ || "$WORKDIR" == /* || "/$WORKDIR/" == *"/../"* ]]; then
             fail invalid_working_directory "working_directory must be a relative path inside the repository (letters, digits, . _ / -; no ..), got: ${WORKDIR}"
           fi
+          # Name des Artefakts: eindeutig je Aufruf im selben Lauf.
+          echo "artifact=npm-publish-${WORKDIR//[^A-Za-z0-9]/_}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -376,34 +390,23 @@ jobs:
           if [[ ! "$tarball" =~ ^[A-Za-z0-9._-]+\.tgz$ || ! -f "$NPM_STATE/pack/$tarball" ]]; then
             fail pack_failed "npm pack did not produce a tarball (got: ${tarball})"
           fi
-          echo "tarball=${NPM_STATE}/pack/${tarball}" >> "$GITHUB_OUTPUT"
+          {
+            echo "tarball_name=${tarball}"
+            echo "tarball_sha256=$(sha256sum "$NPM_STATE/pack/$tarball" | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
           if [[ "$DRY_RUN" == "true" ]]; then
             echo "published=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Einziger Schritt mit dem Token, und nur lesend-schreibend fuer
-      # Pakete (`packages: write`, `contents: read`). Die Benutzer-.npmrc
-      # liegt unter $RUNNER_TEMP, enthaelt das Token nur als Platzhalter und
-      # bindet es an den Host npm.pkg.github.com.
-      - name: Publish
-        id: publish
+      # Nur ohne Trockenlauf: der Job publish bekommt genau diesen Tarball.
+      - name: Hand over tarball to the publish job
         if: ${{ !inputs.dry_run }}
-        working-directory: ${{ inputs.working_directory }}
-        env:
-          NODE_AUTH_TOKEN: ${{ github.token }}
-          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/npm-publish/publish.npmrc
-          TARBALL: ${{ steps.pack.outputs.tarball }}
-          REGISTRY: ${{ inputs.registry }}
-        run: |
-          set -euo pipefail
-          reg="$(printf '%s' "$REGISTRY" | tr '[:upper:]' '[:lower:]')"
-          reg="${reg%/}"
-          if ! npm publish "$TARBALL" --ignore-scripts --registry "$reg" </dev/null; then
-            echo "failure_reason=publish_failed" >> "$GITHUB_OUTPUT"
-            echo "::error::npm publish failed" >&2
-            exit 1
-          fi
-          echo "published=true" >> "$GITHUB_OUTPUT"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ${{ steps.validate.outputs.artifact }}
+          path: ${{ runner.temp }}/npm-publish/pack/${{ steps.pack.outputs.tarball_name }}
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Summary
         if: always()
@@ -415,24 +418,31 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           PKG: ${{ steps.guard.outputs.package_name }}
           VERSION: ${{ steps.guard.outputs.package_version }}
-          PUBLISHED: ${{ steps.publish.outputs.published }}
           REASON_VALIDATE: ${{ steps.validate.outputs.failure_reason }}
           REASON_WORKDIR: ${{ steps.workdir.outputs.failure_reason }}
           REASON_INSTALL: ${{ steps.install.outputs.failure_reason }}
           REASON_BUILD: ${{ steps.build.outputs.failure_reason }}
           REASON_GUARD: ${{ steps.guard.outputs.failure_reason }}
           REASON_PACK: ${{ steps.pack.outputs.failure_reason }}
-          REASON_PUBLISH: ${{ steps.publish.outputs.failure_reason }}
         run: |
-          reason="${REASON_VALIDATE:-${REASON_WORKDIR:-${REASON_INSTALL:-${REASON_BUILD:-${REASON_GUARD:-${REASON_PACK:-${REASON_PUBLISH:-}}}}}}}"
+          reason="${REASON_VALIDATE:-${REASON_WORKDIR:-${REASON_INSTALL:-${REASON_BUILD:-${REASON_GUARD:-${REASON_PACK:-}}}}}}"
           npm_version="$(npm --version 2>/dev/null || echo unknown)"
           node_version="$(node --version 2>/dev/null || echo unknown)"
+          # Alles, was aus Eingaben oder dem Paket stammt, kommt nur im
+          # harmlosen Zeichensatz in die Zusammenfassung (Backticks, Pipes und
+          # Zeilenumbrueche werden zu `?`), wie die Dateiliste unten.
+          clean() { printf '%s' "$1" | tr -c 'A-Za-z0-9._/@:+-' '?'; }
+          WORKDIR="$(clean "$WORKDIR")"
+          REGISTRY="$(clean "$REGISTRY")"
+          PKG="$(clean "${PKG:-}")"
+          VERSION="$(clean "${VERSION:-}")"
+          reason="$(clean "$reason")"
           if [[ -n "$reason" ]]; then
             result="✗ ${reason}"
-          elif [[ "$PUBLISHED" == "true" ]]; then
-            result="✓ published ${PKG}@${VERSION}"
           elif [[ "$DRY_RUN" == "true" && -f "$NPM_STATE/pack.json" ]]; then
             result="✓ dry run: ${PKG}@${VERSION} packed, nothing published"
+          elif [[ -f "$NPM_STATE/pack.json" ]]; then
+            result="✓ ${PKG}@${VERSION} packed and verified, publish follows"
           else
             result="✗ job did not finish"
           fi
@@ -475,6 +485,226 @@ jobs:
 
       # Zuletzt, auch nach einem Fehlschlag: npm-Zustand und die .npmrc mit
       # dem Token-Platzhalter vom Runner entfernen.
+      - name: Remove npm state
+        if: always()
+        working-directory: ${{ github.workspace }}
+        env:
+          NPM_STATE: ${{ runner.temp }}/npm-publish
+        run: rm -rf "$NPM_STATE"
+
+  publish:
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      packages: write
+    outputs:
+      failure_reason: ${{ steps.verify.outputs.failure_reason || steps.publish.outputs.failure_reason }}
+      published: ${{ steps.publish.outputs.published }}
+    steps:
+      # Siehe oben: leeres runs_on faellt nicht von selbst auf.
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      # Hier wird NICHTS ausgecheckt: kein Code und keine .npmrc des Aufrufers
+      # im Job, der das Token traegt. Das Artefakt ist Eingabe, kein
+      # Vertrauensanker; es wird im Schritt Verify tarball erneut geprueft.
+      - name: Download tarball
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/npm-publish/in
+
+      # Eigener npm-Zustand: leere Benutzer- und globale Konfiguration, Cache
+      # unter $RUNNER_TEMP, alles am Ende entfernt. node_version wurde im
+      # Job build validiert.
+      - name: Isolate npm state for publish
+        working-directory: ${{ github.workspace }}
+        env:
+          NPM_STATE: ${{ runner.temp }}/npm-publish
+        run: |
+          set -euo pipefail
+          mkdir -p "$NPM_STATE/cache"
+          : > "$NPM_STATE/empty-user.npmrc"
+          : > "$NPM_STATE/empty-global.npmrc"
+          {
+            echo "NPM_CONFIG_USERCONFIG=${NPM_STATE}/empty-user.npmrc"
+            echo "NPM_CONFIG_GLOBALCONFIG=${NPM_STATE}/empty-global.npmrc"
+            echo "NPM_CONFIG_CACHE=${NPM_STATE}/cache"
+          } >> "$GITHUB_ENV"
+
+      - name: Setup Node for publish
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node_version }}
+          package-manager-cache: false
+
+      # Dieselben Sperren wie im Job build, aber gegen das, was wirklich
+      # hochgeladen wird: Name und SHA-256 des Tarballs wie im Build-Job, dann
+      # das Manifest AUS dem Tarball (`package/package.json`). Die wirksame
+      # npm-Konfiguration wird in einem Verzeichnis ohne Projektdateien
+      # geprueft (Umgebung, Benutzer- und globale Datei).
+      - name: Verify tarball
+        id: verify
+        working-directory: ${{ runner.temp }}/npm-publish
+        env:
+          NPM_STATE: ${{ runner.temp }}/npm-publish
+          WANT_NAME: ${{ needs.build.outputs.tarball_name }}
+          WANT_SHA: ${{ needs.build.outputs.tarball_sha256 }}
+          REGISTRY: ${{ inputs.registry }}
+          EXPECTED: ${{ inputs.expected_version }}
+          REPOSITORY: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          NODE_AUTH_TOKEN: placeholder-not-a-token
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/npm-publish/publish.npmrc
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "failure_reason=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$2" >&2
+            exit 1
+          }
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+          norm() { local v; v="$(lower "$1")"; printf '%s' "${v%/}"; }
+          want="$(norm "$REGISTRY")"
+
+          shopt -s nullglob
+          files=("$NPM_STATE/in"/*)
+          if [[ "${#files[@]}" -ne 1 || "$(basename "${files[0]}")" != "$WANT_NAME" ]]; then
+            fail artifact_mismatch "downloaded artifact does not hold exactly ${WANT_NAME}"
+          fi
+          tarball="${files[0]}"
+          got="$(sha256sum "$tarball" | cut -d' ' -f1)"
+          if [[ "$got" != "$WANT_SHA" ]]; then
+            fail artifact_mismatch "sha256 of the downloaded tarball (${got}) differs from the build job (${WANT_SHA})"
+          fi
+
+          # Manifest aus dem Tarball: genau das, was die Registry bekommt.
+          manifest="$NPM_STATE/manifest.json"
+          tar -xOzf "$tarball" package/package.json > "$manifest" 2>/dev/null \
+            || fail package_invalid "the tarball has no package/package.json"
+          jq -e 'type == "object"' "$manifest" >/dev/null 2>&1 \
+            || fail package_invalid "package/package.json in the tarball is not a valid JSON object"
+
+          name="$(jq -r '.name | if type == "string" then . else "" end' "$manifest")"
+          version="$(jq -r '.version | if type == "string" then . else "" end' "$manifest")"
+          if [[ ! "$name" =~ ^@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$ ]]; then
+            fail package_invalid "package name must be scoped (@owner/name), got: ${name}"
+          fi
+          scope="${name%%/*}"
+          if [[ "$scope" != "@$(lower "$OWNER")" ]]; then
+            fail package_invalid "package scope ${scope} is not the repository owner @$(lower "$OWNER"); GitHub Packages would reject it"
+          fi
+          if [[ "$version" != "${EXPECTED#v}" ]]; then
+            fail version_mismatch "tarball version '${version}' does not match expected_version '${EXPECTED#v}'"
+          fi
+          access="$(jq -r '(.publishConfig // {}) | if type == "object" then (.access // "") else "" end' "$manifest")"
+          case "$(lower "$access")" in
+            ""|restricted) ;;
+            *) fail public_access "tarball publishConfig.access is '${access}'; the package must stay private (restricted)" ;;
+          esac
+          regs="$(jq -r '(.publishConfig // {}) | if type == "object" then to_entries[] | select(.key | test("registry")) | .value | tostring else empty end' "$manifest")"
+          while IFS= read -r r; do
+            [[ -z "$r" ]] && continue
+            if [[ "$(norm "$r")" != "$want" ]]; then
+              fail public_registry "tarball publishConfig points at another registry: ${r}"
+            fi
+          done <<<"$regs"
+          repo_lc="$(lower "$REPOSITORY")"
+          repo_re="${repo_lc//./\\.}"
+          repo_url="$(jq -r '.repository | if type == "string" then . elif type == "object" then (.url // "") else "" end' "$manifest")"
+          repo_url="$(lower "$repo_url")"
+          repo_re_full="^((git\\+)?(https|ssh|git)://([^@/]+@)?github\\.com[/:]|git@github\\.com:|github:)?${repo_re}(\\.git)?/?\$"
+          if [[ ! "$repo_url" =~ $repo_re_full ]]; then
+            fail repository_mismatch "tarball repository '${repo_url}' is not ${REPOSITORY}; the package must be bound to the calling repository"
+          fi
+
+          umask 077
+          {
+            echo "registry=${want}/"
+            echo "${scope}:registry=${want}/"
+            # Das Token steht NICHT hier: npm ersetzt den Platzhalter beim
+            # Laden aus der Umgebung.
+            # shellcheck disable=SC2016
+            echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}'
+          } > "$NPM_CONFIG_USERCONFIG"
+          eff_reg="$(npm config get registry)" || fail registry_override "npm config get registry failed"
+          eff_scope="$(npm config get "${scope}:registry")" || fail registry_override "npm config get ${scope}:registry failed"
+          eff_access="$(npm config get access)" || fail registry_override "npm config get access failed"
+          if [[ "$(norm "$eff_reg")" != "$want" ]]; then
+            fail registry_override "effective npm registry is '${eff_reg}' (the environment overrides it), expected ${want}"
+          fi
+          if [[ "$(norm "$eff_scope")" != "$want" ]]; then
+            fail registry_override "effective ${scope}:registry is '${eff_scope}' (the environment overrides it), expected ${want}"
+          fi
+          case "$(lower "$eff_access")" in
+            null|undefined|""|restricted) ;;
+            *) fail public_access "effective npm access is '${eff_access}' (the environment sets it); the package must stay private" ;;
+          esac
+          echo "tarball=${tarball}" >> "$GITHUB_OUTPUT"
+
+      # Einziger Schritt mit dem Token. Die Benutzer-.npmrc liegt unter
+      # $RUNNER_TEMP, enthaelt das Token nur als Platzhalter und bindet es an
+      # den Host npm.pkg.github.com. `--ignore-scripts`: der Tarball bringt
+      # keine Lebenszyklus-Skripte zum Laufen.
+      - name: Publish
+        id: publish
+        working-directory: ${{ runner.temp }}/npm-publish
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/npm-publish/publish.npmrc
+          TARBALL: ${{ steps.verify.outputs.tarball }}
+          REGISTRY: ${{ inputs.registry }}
+        run: |
+          set -euo pipefail
+          reg="$(printf '%s' "$REGISTRY" | tr '[:upper:]' '[:lower:]')"
+          reg="${reg%/}"
+          if ! npm publish "$TARBALL" --ignore-scripts --registry "$reg" </dev/null; then
+            echo "failure_reason=publish_failed" >> "$GITHUB_OUTPUT"
+            echo "::error::npm publish failed" >&2
+            exit 1
+          fi
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        working-directory: ${{ github.workspace }}
+        env:
+          PKG: ${{ needs.build.outputs.package_name }}
+          VERSION: ${{ needs.build.outputs.package_version }}
+          PUBLISHED: ${{ steps.publish.outputs.published }}
+          REASON_VERIFY: ${{ steps.verify.outputs.failure_reason }}
+          REASON_PUBLISH: ${{ steps.publish.outputs.failure_reason }}
+        run: |
+          clean() { printf '%s' "$1" | tr -c 'A-Za-z0-9._/@:+-' '?'; }
+          reason="$(clean "${REASON_VERIFY:-${REASON_PUBLISH:-}}")"
+          PKG="$(clean "$PKG")"
+          VERSION="$(clean "$VERSION")"
+          if [[ -n "$reason" ]]; then
+            result="✗ ${reason}"
+          elif [[ "$PUBLISHED" == "true" ]]; then
+            result="✓ published ${PKG}@${VERSION}"
+          else
+            result="✗ publish did not finish"
+          fi
+          {
+            echo ""
+            echo "### npm-publish publish"
+            echo ""
+            echo "**Result:** ${result}"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
       - name: Remove npm state
         if: always()
         working-directory: ${{ github.workspace }}

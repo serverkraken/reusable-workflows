@@ -321,3 +321,134 @@ reason() { sed -n 's/^failure_reason=//p' "$GITHUB_OUTPUT"; }
   [ "$status" -ne 0 ]
   [ "$(reason)" = "package_invalid" ]
 }
+
+# ----- Job publish: Verify tarball -----
+# Der Job publish checkt nichts aus und prueft das Artefakt des Build-Jobs
+# erneut: SHA-256 und das Manifest AUS dem Tarball. Diese Tests bauen echte
+# Tarballs aus den Fixtures und manipulieren sie wie ein veraendertes Artefakt.
+
+# make_tarball <fixture> [jq-Ausdruck fuer package/package.json]
+# Setzt WANT_NAME und WANT_SHA passend zum fertigen Tarball (so wie der
+# Build-Job sie meldet) und legt ihn nach $NPM_STATE/in.
+make_tarball() {
+  local src="$TMP/tb-src" ; rm -rf "$src"; mkdir -p "$src"
+  cp -R "$FIXTURES/$1/." "$src/"
+  ( cd "$src" && npm pack --ignore-scripts --pack-destination "$TMP/tb-out" >/dev/null 2>&1 ) || ( mkdir -p "$TMP/tb-out" && cd "$src" && mkdir -p dist && echo x > dist/index.js && npm pack --ignore-scripts --pack-destination "$TMP/tb-out" >/dev/null )
+  local tgz; tgz="$(ls "$TMP"/tb-out/*.tgz)"
+  if [ -n "${2:-}" ]; then
+    local x="$TMP/tb-x"; rm -rf "$x"; mkdir -p "$x"
+    tar -xzf "$tgz" -C "$x"
+    jq "$2" "$x/package/package.json" > "$x/p.json" && mv "$x/p.json" "$x/package/package.json"
+    rm "$tgz"; tar -czf "$tgz" -C "$x" package
+  fi
+  mkdir -p "$NPM_STATE/in"; rm -f "$NPM_STATE"/in/*
+  cp "$tgz" "$NPM_STATE/in/"
+  WANT_NAME="$(basename "$tgz")"
+  WANT_SHA="$(sha256sum "$tgz" | cut -d' ' -f1)"
+  rm -rf "$TMP/tb-out"
+  export WANT_NAME WANT_SHA
+}
+
+verify_setup() {
+  export NPM_STATE="$RUNNER_TEMP/npm-publish"
+  mkdir -p "$NPM_STATE"
+  extract_step "Verify tarball" > "$TMP/verify.sh"
+  cd "$NPM_STATE"
+}
+
+@test "publish: the step could be extracted at all" {
+  verify_setup
+  [ "$(wc -l < "$TMP/verify.sh")" -gt 50 ]
+  grep -q 'artifact_mismatch' "$TMP/verify.sh"
+}
+
+@test "publish: an untouched tarball passes and names the file to publish" {
+  verify_setup
+  make_tarball npm-publish
+  run bash "$TMP/verify.sh"
+  [ "$status" -eq 0 ]
+  grep -q "^tarball=$NPM_STATE/in/$WANT_NAME\$" "$GITHUB_OUTPUT"
+}
+
+@test "publish: a tarball whose content differs from the build job's sha256 is artifact_mismatch" {
+  verify_setup
+  make_tarball npm-publish
+  printf 'tampered' >> "$NPM_STATE/in/$WANT_NAME"
+  run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]
+  [ "$(reason)" = "artifact_mismatch" ]
+}
+
+@test "publish: another file name, a second file or no file is artifact_mismatch" {
+  verify_setup
+  make_tarball npm-publish
+  WANT_NAME=other.tgz run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "artifact_mismatch" ]
+  : > "$GITHUB_OUTPUT"
+  : > "$NPM_STATE/in/extra.tgz"
+  run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "artifact_mismatch" ]
+  : > "$GITHUB_OUTPUT"
+  rm -f "$NPM_STATE"/in/*
+  run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "artifact_mismatch" ]
+}
+
+@test "publish: a manifest swapped inside the tarball is caught even when the sha matches (build job lied or was bypassed)" {
+  verify_setup
+  # sha passt zum manipulierten Tarball: nur die Manifest-Pruefung kann ihn ablehnen
+  make_tarball npm-publish '.publishConfig = {"access": "public"}'
+  run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "public_access" ]
+  : > "$GITHUB_OUTPUT"
+  make_tarball npm-publish '.publishConfig = {"registry": "https://registry.npmjs.org/"}'
+  run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "public_registry" ]
+  : > "$GITHUB_OUTPUT"
+  make_tarball npm-publish '.version = "9.9.9"'
+  run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "version_mismatch" ]
+  : > "$GITHUB_OUTPUT"
+  make_tarball npm-publish '.repository = "serverkraken/anderes-repo"'
+  run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "repository_mismatch" ]
+  : > "$GITHUB_OUTPUT"
+  make_tarball npm-publish '.name = "@fremd/paket"'
+  run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "package_invalid" ]
+}
+
+@test "publish: a tarball without package/package.json is package_invalid" {
+  verify_setup
+  mkdir -p "$TMP/leer/x" && echo hi > "$TMP/leer/x/a"
+  tar -czf "$TMP/leer.tgz" -C "$TMP/leer" x
+  mkdir -p "$NPM_STATE/in"; cp "$TMP/leer.tgz" "$NPM_STATE/in/leer.tgz"
+  WANT_NAME=leer.tgz WANT_SHA="$(sha256sum "$TMP/leer.tgz" | cut -d' ' -f1)" run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "package_invalid" ]
+}
+
+@test "publish: an environment override of the registry is registry_override (no project files in this job)" {
+  verify_setup
+  make_tarball npm-publish
+  NPM_CONFIG_REGISTRY=https://registry.npmjs.org/ run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "registry_override" ]
+  : > "$GITHUB_OUTPUT"
+  NPM_CONFIG_ACCESS=public run bash "$TMP/verify.sh"
+  [ "$status" -ne 0 ]; [ "$(reason)" = "public_access" ]
+}
+
+# ----- Summary: Werte aus Eingaben und Paket werden gesaeubert -----
+
+@test "summary: registry, working dir, package and version are reduced to a safe character set" {
+  extract_step "Summary" > "$TMP/summary.sh"
+  export NPM_STATE="$RUNNER_TEMP/npm-publish" GITHUB_STEP_SUMMARY="$TMP/summary.md"
+  : > "$GITHUB_STEP_SUMMARY"
+  cd "$TMP"
+  WORKDIR='a`b|c' REGISTRY=$'https://x\n## injected `$(id)`' DRY_RUN=true \
+    PKG='@o/p`|x' VERSION='1.0.0`|' REASON_VALIDATE='bad`reason' run bash "$TMP/summary.sh"
+  [ "$status" -eq 0 ]
+  ! grep -q '`[^`]*[`|$(][^`]*`.*injected' "$GITHUB_STEP_SUMMARY"
+  ! grep -q '^## injected' "$GITHUB_STEP_SUMMARY"
+  ! grep -q 'a`b' "$GITHUB_STEP_SUMMARY"
+  grep -q 'Working dir:\*\* `a?b?c`' "$GITHUB_STEP_SUMMARY"
+}
