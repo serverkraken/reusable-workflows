@@ -412,6 +412,27 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ---
 
+### `npm-publish.yml`
+
+Baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **ausschließlich** nach GitHub Packages (`https://npm.pkg.github.com`). Eine andere Registry, `access: public` (in `package.json` oder in der wirksamen npm-Konfiguration), eine andere Registry in `publishConfig` oder in einer `.npmrc` und ein `repository`, das nicht das aufrufende Repo ist, machen den Job rot, bevor etwas hochgeladen wird. Aufrufer brauchen `permissions: { contents: read, packages: write }`; Secrets sind nicht nötig (das Token ist der `github.token` des Laufs).
+
+| Kind | Name | Type | Required | Default | Description |
+|------|------|------|----------|---------|-------------|
+| input | `working_directory` | string | no | `'.'` | Directory (relative to the repository root) that holds package.json and package-lock.json. |
+| input | `node_version` | string | yes | — | Node version for `actions/setup-node`, e.g. `22` or `22.11.0`. Required; no default, so a caller always chooses the toolchain. |
+| input | `build_script` | string | no | `'build'` | Name of the npm script that builds the package (`npm run <build_script>`). |
+| input | `expected_version` | string | yes | — | Version the release must carry, with or without a leading `v` (`v1.2.3` and `1.2.3` are the same). `version` in package.json must equal it, or the job fails before anything is published. Required; an empty value is an ERROR, not a pass. |
+| input | `registry` | string | no | `'https://npm.pkg.github.com'` | Target registry. Only `https://npm.pkg.github.com` is accepted; any other value is an ERROR (the package must never become public). |
+| input | `dry_run` | boolean | no | `false` | When true, only run `npm pack` and list the tarball files in the summary; nothing is published and no token reaches npm. |
+| input | `runs_on` | string | no | `'["self-hosted","Linux"]'` | JSON-encoded array of runner labels. |
+| input | `timeout_minutes` | number | no | `15` | Job timeout in minutes. |
+| output | `failure_reason` | — | — | — | Why the job failed: `invalid_input`, `invalid_registry`, `invalid_working_directory`, `install_failed`, `build_failed`, `package_invalid`, `version_mismatch`, `public_access`, `public_registry`, `registry_override`, `repository_mismatch`, `pack_failed` or `publish_failed`. Empty when the job passed (or died before the checks ran). |
+| output | `package_name` | — | — | — | Name from package.json (e.g. `@owner/pkg`). Empty when the guard step never ran. |
+| output | `package_version` | — | — | — | Version from package.json. Empty when the guard step never ran. |
+| output | `published` | — | — | — | `true` when `npm publish` succeeded; `false` for a dry run. Empty when the job failed before. |
+
+---
+
 ### `osm-extract.yml`
 
 Schneidet aus einem datierten OSM-Stand (Geofabrik-URL oder PBF im aufrufenden Repo) einen Bbox-Ausschnitt und veröffentlicht ihn als OCI-Artefakt nach `ghcr.io/<owner>/<artifact_name>:<YYMMDD>`; Ausgabe ist der Manifest-Digest. Das Artefakt hat genau einen Layer `ausschnitt.osm.pbf` (`application/vnd.serverkraken.osm-extract.pbf`, Artefakttyp `application/vnd.serverkraken.osm-extract.v1`); der PBF-Header trägt Bbox und `osmosis_replication_timestamp`. Der Cron steht im Aufrufer. Aufrufer brauchen `secrets: inherit` und `permissions: { contents: read, packages: write }`.

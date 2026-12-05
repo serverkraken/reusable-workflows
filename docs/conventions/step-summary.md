@@ -40,6 +40,7 @@ No emoji. Only the glyphs above.
 | `docker-build`, `docker-build-multi` | Tags; digest; platforms; sign/attest/SBOM status |
 | `helm-publish` | Chart name; version; OCI ref; digest |
 | `mise-run` | Working dir; table `\| Task \| Status \|` (passed, failed, skipped) plus the last lines of each task's output |
+| `npm-publish` | Working dir; registry; table `\| Package \| Version \| Mode \|`; file list of the tarball (`\| File \| Bytes \|`, max 200 rows, file names reduced to a safe character set) |
 | `osm-extract` | Artifact ref; digest; source and data timestamp; bbox; object counts; extract size |
 | `semantic-release` | Old → new version; bump type; release URL (or "no release" if idle) |
 | `goreleaser` | Tag; artifact count; release URL |

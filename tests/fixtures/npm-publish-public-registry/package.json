@@ -1,0 +1,19 @@
+{
+  "name": "@serverkraken/npm-publish-fixture",
+  "version": "1.2.3",
+  "description": "Fixture fuer npm-publish.yml (wird nie veroeffentlicht)",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/serverkraken/reusable-workflows.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
+  }
+}

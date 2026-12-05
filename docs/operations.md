@@ -1274,3 +1274,36 @@ jobs:
 - Die Tasks lesen kein stdin (`</dev/null`), und die Namen werden vorab eingelesen; `passed_count` nennt die Zahl bestandener Tasks, damit ein Aufrufer prüfen kann, dass keiner übersprungen wurde.
 - Das Atom führt Code des aufrufenden Repos aus (seine Tasks, seine mise-Konfiguration). Es gehört deshalb in Workflows, die nur Repo-eigene oder geprüfte Branches bauen; Fork-PRs bekommen ohnehin nur ein lesendes Token ohne Secrets.
 - Runner-Standard ist der self-hosted Pool `["self-hosted","Linux","X64"]` (wie `lint-go`/`test-go`); überschreibbar über `runs_on`.
+
+## 14. npm-Pakete nach GitHub Packages
+
+Das Atom `npm-publish.yml` baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **nur** nach GitHub Packages der Org (`https://npm.pkg.github.com`). Es veröffentlicht nie nach npmjs.org. Vertrag: [`contracts.md`](contracts.md#npm-publishyml).
+
+### Aufruf
+
+```yaml
+jobs:
+  npm:
+    needs: release          # Aufruf des Atoms semantic-release
+    if: needs.release.outputs.release_created == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: serverkraken/reusable-workflows/.github/workflows/npm-publish.yml@v4
+    with:
+      working_directory: sdk/typescript
+      node_version: '22'
+      expected_version: ${{ needs.release.outputs.tag_name }}   # mit oder ohne v
+```
+
+Zum Trockenlauf (`dry_run: true`) gelten dieselben Rechte; der Lauf packt nur und listet die Dateien des Tarballs in der Zusammenfassung.
+
+### Verhalten
+
+- Ablauf: Eingaben prüfen (vor jedem Checkout), Checkout (`persist-credentials: false`), `actions/setup-node` ohne Cache und ohne `registry-url`, `npm ci --ignore-scripts`, `npm run <build_script>`, Prüfung des Veröffentlichungsziels, `npm pack --ignore-scripts`, bei `dry_run: false` `npm publish <Tarball> --ignore-scripts`. Der veröffentlichte Tarball ist derselbe, dessen Dateiliste die Zusammenfassung zeigt.
+- **Nichts wird öffentlich.** Rot (und nichts hochgeladen) wird der Lauf bei: `registry` ungleich `https://npm.pkg.github.com` (`invalid_registry`, vor dem Checkout), `publishConfig.access` oder wirksamem `access` ungleich `restricted` (`public_access`), einer Registry in `publishConfig` (`public_registry`) oder in der wirksamen npm-Konfiguration (`.npmrc` des Projekts, Umgebung; `registry_override`), einem Paketnamen ohne Scope oder mit fremdem Scope (`package_invalid`) und einem `repository` in `package.json`, das nicht das aufrufende Repo ist (`repository_mismatch`; so bleibt das Paket an das Repo gebunden und erbt dessen Sichtbarkeit). Geprüft wird nach dem Build, denn der Build ist Code des Aufrufers.
+- Die Version in `package.json` muss `expected_version` entsprechen (`version_mismatch`). Eine bereits veröffentlichte Version lehnt die Registry ab (`publish_failed`); es gibt kein Überschreiben.
+- Rechte: `permissions: {}` auf Workflow-Ebene, im Job `contents: read` und `packages: write`; keine Secrets. Der `github.token` steht **nur** im Schritt `Publish` in der Umgebung und nur als `NODE_AUTH_TOKEN`; Installation, Build, Prüfung und Packen sehen ihn nicht. Die Benutzer-`.npmrc` unter `$RUNNER_TEMP` enthält den Platzhalter `${NODE_AUTH_TOKEN}` statt des Tokens und bindet ihn an den Host `npm.pkg.github.com`.
+- Zustand: Benutzer- und globale npm-Konfiguration sind leere Dateien unter `$RUNNER_TEMP/npm-publish`, der npm-Cache liegt dort ebenfalls, alles wird am Ende entfernt. Eine `~/.npmrc` des Runners ist für Build und Skripte des Aufrufers nicht sichtbar, und nichts bleibt für den nächsten Lauf liegen.
+- Abhängigkeiten kommen aus der Standard-Registry; ein Paket, das Abhängigkeiten aus GitHub Packages braucht, ist hier nicht vorgesehen (das Token erreicht `npm ci` nicht).
+- Das Atom führt Code des aufrufenden Repos aus (sein Build-Skript). Es gehört in Workflows, die nur Repo-eigene oder geprüfte Stände bauen, typisch nach einem Release.

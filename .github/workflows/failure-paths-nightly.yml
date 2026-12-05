@@ -736,6 +736,137 @@ jobs:
           fi
           echo "mise-run: fehlgeschlagener Task, leere Liste, ungueltiger Name und ungueltiges Verzeichnis je aus der beabsichtigten Pruefung abgelehnt"
 
+  # ----- npm-publish: fail-paths -----
+  # Alle mit dry_run: true: Selbst wenn eine Sperre kaputt waere, wuerde nichts
+  # veroeffentlicht; der Job wuerde dann gruen und die Zusicherung unten rot.
+  # Jeder Fall muss an SEINER Pruefung scheitern (failure_reason), nicht an
+  # irgendetwas anderem.
+  # Die Registry ist npmjs.org: abgelehnt vor dem Checkout.
+  test-npm-publish-public-registry:
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/npm-publish
+      node_version: '22'
+      expected_version: v1.2.3
+      dry_run: true
+      registry: https://registry.npmjs.org
+
+  # publishConfig.access public.
+  test-npm-publish-public-access:
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/npm-publish-public-access
+      node_version: '22'
+      expected_version: v1.2.3
+      dry_run: true
+
+  # publishConfig.registry zeigt auf npmjs.org.
+  test-npm-publish-public-registry-config:
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/npm-publish-public-registry
+      node_version: '22'
+      expected_version: v1.2.3
+      dry_run: true
+
+  # Eine .npmrc im Paket legt den Scope auf npmjs.org.
+  test-npm-publish-npmrc-override:
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/npm-publish-npmrc-override
+      node_version: '22'
+      expected_version: v1.2.3
+      dry_run: true
+
+  # repository zeigt auf ein anderes Repo.
+  test-npm-publish-wrong-repo:
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/npm-publish-wrong-repo
+      node_version: '22'
+      expected_version: v1.2.3
+      dry_run: true
+
+  # package.json traegt 1.2.3, erwartet wird 9.9.9.
+  test-npm-publish-wrong-version:
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/npm-publish
+      node_version: '22'
+      expected_version: v9.9.9
+      dry_run: true
+
+  # Das Build-Skript existiert nicht.
+  test-npm-publish-no-build:
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/npm-publish
+      node_version: '22'
+      expected_version: v1.2.3
+      dry_run: true
+      build_script: gibt-es-nicht
+
+  assert-npm-publish-rejections:
+    needs:
+      - test-npm-publish-public-registry
+      - test-npm-publish-public-access
+      - test-npm-publish-public-registry-config
+      - test-npm-publish-npmrc-override
+      - test-npm-publish-wrong-repo
+      - test-npm-publish-wrong-version
+      - test-npm-publish-no-build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert each failure came from its own check
+        env:
+          PUBLIC_REGISTRY_RESULT: ${{ needs.test-npm-publish-public-registry.result }}
+          PUBLIC_REGISTRY_REASON: ${{ needs.test-npm-publish-public-registry.outputs.failure_reason }}
+          PUBLIC_ACCESS_RESULT: ${{ needs.test-npm-publish-public-access.result }}
+          PUBLIC_ACCESS_REASON: ${{ needs.test-npm-publish-public-access.outputs.failure_reason }}
+          PUBLIC_REGISTRY_CONFIG_RESULT: ${{ needs.test-npm-publish-public-registry-config.result }}
+          PUBLIC_REGISTRY_CONFIG_REASON: ${{ needs.test-npm-publish-public-registry-config.outputs.failure_reason }}
+          NPMRC_OVERRIDE_RESULT: ${{ needs.test-npm-publish-npmrc-override.result }}
+          NPMRC_OVERRIDE_REASON: ${{ needs.test-npm-publish-npmrc-override.outputs.failure_reason }}
+          WRONG_REPO_RESULT: ${{ needs.test-npm-publish-wrong-repo.result }}
+          WRONG_REPO_REASON: ${{ needs.test-npm-publish-wrong-repo.outputs.failure_reason }}
+          WRONG_VERSION_RESULT: ${{ needs.test-npm-publish-wrong-version.result }}
+          WRONG_VERSION_REASON: ${{ needs.test-npm-publish-wrong-version.outputs.failure_reason }}
+          NO_BUILD_RESULT: ${{ needs.test-npm-publish-no-build.result }}
+          NO_BUILD_REASON: ${{ needs.test-npm-publish-no-build.outputs.failure_reason }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            local name="$1" result="$2" reason="$3" want_reason="$4"
+            if [[ "$result" != "failure" ]]; then
+              echo "::error::npm-publish-${name}: expected the job to fail, got: ${result}" >&2
+              fail=1
+            fi
+            if [[ "$reason" != "$want_reason" ]]; then
+              echo "::error::npm-publish-${name}: failure_reason='${reason}', erwartet '${want_reason}' — der Job ist an etwas anderem gescheitert als an der beabsichtigten Pruefung" >&2
+              fail=1
+            fi
+          }
+          check public-registry "$PUBLIC_REGISTRY_RESULT" "$PUBLIC_REGISTRY_REASON" invalid_registry
+          check public-access "$PUBLIC_ACCESS_RESULT" "$PUBLIC_ACCESS_REASON" public_access
+          check public-registry-config "$PUBLIC_REGISTRY_CONFIG_RESULT" "$PUBLIC_REGISTRY_CONFIG_REASON" public_registry
+          check npmrc-override "$NPMRC_OVERRIDE_RESULT" "$NPMRC_OVERRIDE_REASON" registry_override
+          check wrong-repo "$WRONG_REPO_RESULT" "$WRONG_REPO_REASON" repository_mismatch
+          check wrong-version "$WRONG_VERSION_RESULT" "$WRONG_VERSION_REASON" version_mismatch
+          check no-build "$NO_BUILD_RESULT" "$NO_BUILD_REASON" build_failed
+          if [[ "$fail" != "0" ]]; then
+            exit 1
+          fi
+          echo "npm-publish: oeffentliche Registry, access public, Registry in publishConfig und .npmrc, fremdes Repo, falsche Version und fehlendes Build-Skript je aus der beabsichtigten Pruefung abgelehnt"
+
   # ----- cleanup-images: fail-path -----
   # Empty runs_on array forces atom-level input-validation failure (matrix
   # evaluation requires non-empty input).
@@ -1708,6 +1839,7 @@ jobs:
       - assert-test-bats-rejections
       - assert-crowdsec-test-fail
       - assert-mise-run-rejections
+      - assert-npm-publish-rejections
       - assert-cleanup-images-fail
       - assert-docker-build-multi-fail
       - assert-goreleaser-fail

@@ -731,6 +731,38 @@ jobs:
             exit 1
           fi
 
+  # ----- npm-publish: Trockenlauf gegen ein Fixture-Paket. Veroeffentlicht wird
+  #       hier nie; `dry_run` packt nur. Die Fehlerpfade (oeffentliche Registry,
+  #       access public, falsche Version, ...) laufen in failure-paths-nightly.yml
+  #       und als bats-Test (tests/shell/npm-publish-guard.bats). -----
+  test-npm-publish:
+    uses: ./.github/workflows/npm-publish.yml
+    with:
+      # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/npm-publish
+      node_version: '22'
+      # Mit fuehrendem v, wie ein Release-Tag es liefert.
+      expected_version: v1.2.3
+      dry_run: true
+
+  assert-npm-publish:
+    needs: test-npm-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the dry run packed the fixture and published nothing
+        env:
+          NAME: ${{ needs.test-npm-publish.outputs.package_name }}
+          VERSION: ${{ needs.test-npm-publish.outputs.package_version }}
+          PUBLISHED: ${{ needs.test-npm-publish.outputs.published }}
+          REASON: ${{ needs.test-npm-publish.outputs.failure_reason }}
+        run: |
+          if [[ "$NAME" != "@serverkraken/npm-publish-fixture" || "$VERSION" != "1.2.3" || "$PUBLISHED" != "false" || -n "$REASON" ]]; then
+            echo "::error::npm-publish: name='${NAME}' version='${VERSION}' published='${PUBLISHED}' failure_reason='${REASON}' (erwartet @serverkraken/npm-publish-fixture, 1.2.3, false, leer)" >&2
+            exit 1
+          fi
+
   # ----- osm-extract: Fixture aus dem Repo, echter Push in ein Wegwerf-Paket je Lauf.
   #       Kein externer Download im PR-Pfad; den prueft failure-paths-nightly. -----
   #
@@ -1651,6 +1683,8 @@ jobs:
       - assert-helm-publish-real
       - test-mise-run
       - assert-mise-run
+      - test-npm-publish
+      - assert-npm-publish
       - test-osm-extract
       - test-osm-extract-again
       - assert-osm-extract
