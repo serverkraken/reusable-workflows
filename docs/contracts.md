@@ -76,7 +76,7 @@ not an error, and a red weekly cron there would train people to ignore it.
 
 Spielt Beispiel-Logs durch die CrowdSec-Parser und -Szenarien des Aufrufers und prüft, welche Szenarien feuern. Je Probe `<name>.log` liegt eine `<name>.expect` daneben: ein Szenarioname je Zeile, der feuern muss (Reihenfolge egal), oder eine leere Datei für „nichts feuert“; leere Zeilen und Zeilen mit `#` am Anfang zählen nicht. Verglichen werden die in `bucket-dump.yaml` übergelaufenen Szenarien, nicht die Entscheidungen (die verfallen relativ zur Ereigniszeit). Alles läuft in einem `docker run --rm --network none` mit dem gepinnten CrowdSec-Image; es wird nichts aus dem Hub installiert (`syslog-logs`, `dateparse-enrich` und `whitelists` bringt das Image mit). Ein Verzeichnis ohne `.log` und eine Probe ohne `.expect` sind Fehler, kein grüner Lauf. Der Workflow braucht keine Secrets und keinen Katalog-Checkout; der Checkout des Aufruferrepos läuft mit `persist-credentials: false`.
 
-Der Standard-Runner ist `["self-hosted","low-performance"]` (nie `["self-hosted","Linux"]` allein, das trifft auch ARM-Runner). Das Image wird per Tag und Digest gepinnt; Renovate im Aufruferrepo pflegt einen überschriebenen Wert.
+Der Standard-Runner ist `["self-hosted","low-performance"]` (nie `["self-hosted","Linux"]` allein, das trifft auch ARM-Runner). Das Image wird per Tag und Digest gepinnt; Den Katalog-Default pflegt Renovate über den Marker am Input (Tag und Digest ziehen gemeinsam nach); einen überschriebenen Wert pflegt der Aufrufer selbst.
 
 **Fork-PRs führen Aufrufer-Code auf eigenen Runnern aus.** Der Aufrufer schließt sie am Job aus:
 

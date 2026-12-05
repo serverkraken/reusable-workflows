@@ -56,6 +56,7 @@ on:
           parsers filter on via `evt.Line.Labels.type`).
         required: true
         type: string
+      # renovate: datasource=docker depName=docker.io/crowdsecurity/crowdsec
       crowdsec_image:
         description: >-
           CrowdSec image the samples run in, pinned by tag AND digest. The
@@ -234,8 +235,11 @@ jobs:
               for f in /samples/*.log; do
                 n="$(basename "$f" .log)"
                 if crowdsec -c /etc/crowdsec/config.yaml -dsn "file://${f}" -type "$LOG_TYPE" -dump-data "/out/${n}" > "/out/${n}.crowdsec.log" 2>&1 \
-                   && [ -f "/out/${n}/bucket-dump.yaml" ]; then
-                  yq ".[].Overflow.Alert.scenario" "/out/${n}/bucket-dump.yaml" | sort -u > "/out/${n}.fired"
+                   && [ -f "/out/${n}/bucket-dump.yaml" ] \
+                   && yq ".[].Overflow.Alert.scenario" "/out/${n}/bucket-dump.yaml" > "/out/${n}.raw"; then
+                  # yq-Fehler zaehlen (kein Pipe: sonst wird "yq kaputt" zu
+                  # "nichts feuert"); LC_ALL=C wie beim Vergleich auf dem Host.
+                  LC_ALL=C sort -u "/out/${n}.raw" > "/out/${n}.fired"
                 else
                   echo failed > "/out/${n}.crowdsec-failed"
                 fi
@@ -261,7 +265,7 @@ jobs:
               printf '%s|%s|%s|%s\n' "$name" "crowdsec failed" "-" "-" >> "$results"
               continue
             fi
-            expected="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SAMPLES_DIR}/${name}.expect" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sort -u || true)"
+            expected="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SAMPLES_DIR}/${name}.expect" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u || true)"
             fired="$(grep -v '^$' "${out_dir}/${name}.fired" || true)"
             if [[ "$expected" == "$fired" ]]; then
               printf '%s|%s|%s|%s\n' "$name" "ok" "${fired//$'\n'/, }" "${expected//$'\n'/, }" >> "$results"
