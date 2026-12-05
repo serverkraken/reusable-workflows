@@ -167,3 +167,12 @@ teardown() { rm -rf "$TESTDIR"; }
   [ "$status" -eq 0 ]
   [ "$(grep -c -- "--username octocat --password-stdin" "$ARGLOG")" -eq 2 ]
 }
+
+@test "an unreadable repository visibility aborts instead of passing" {
+  for v in null '' maybe; do
+    REPO_PRIVATE="$v" run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"could not read repository visibility"* ]]
+    [ ! -s "$GITHUB_OUTPUT" ]
+  done
+}

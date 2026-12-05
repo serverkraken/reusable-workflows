@@ -184,6 +184,7 @@ jobs:
           private-key: ${{ secrets.release_please_app_private_key }}
           owner: serverkraken
           repositories: reusable-workflows
+          permission-contents: read
       - name: Resolve catalog ref
         id: catalog-ref
         env:

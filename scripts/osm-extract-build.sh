@@ -34,7 +34,8 @@ OUT="$WORK_DIR/art/ausschnitt.osm.pbf"
 mkdir -p "$WORK_DIR/art"
 
 osm() {
-  docker run --rm --user "$(id -u):$(id -g)" --entrypoint osmium \
+  docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+    --user "$(id -u):$(id -g)" --entrypoint osmium \
     -v "$WORK_DIR:/work" "$OSMIUM_IMAGE" "$@"
 }
 

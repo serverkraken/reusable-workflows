@@ -214,3 +214,52 @@ out_has() { grep -qxF "$1" "$GITHUB_OUTPUT"; }
   [ "$status" -eq 1 ]
   [ ! -s "$GITHUB_OUTPUT" ]
 }
+
+@test "rejects a source_path with a newline that would inject an output" {
+  nl=$'fx/x\nimage=evil\n.osm.pbf'
+  mkdir -p fx
+  : > "$nl"
+  SOURCE_URL='' SOURCE_PATH="$nl" run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"source_path"* ]]
+  refute_grep -q 'image=evil' "$GITHUB_OUTPUT"
+}
+
+@test "rejects a source_path with spaces or shell metacharacters" {
+  for n in 'fx/a b.osm.pbf' 'fx/a;b.osm.pbf' 'fx/$x.osm.pbf'; do
+    : > "$n"
+    SOURCE_URL='' SOURCE_PATH="$n" run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"source_path"* ]]
+  done
+}
+
+@test "rejects a source_path that starts with a dash" {
+  : > ./-x.osm.pbf
+  SOURCE_URL='' SOURCE_PATH=-x.osm.pbf run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"source_path"* ]]
+}
+
+@test "rejects a bbox with a trailing separator, five values or a newline" {
+  for b in '7,43,8,44,' '7,43,8,44,5' $'6.66,50.90,6.68,50.95\nimage=evil' '7.4,43.7,7.5,43.8 ' '6,66,50.9,6.68,x'; do
+    BBOX="$b" run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"bbox must be W,S,E,N"* ]]
+  done
+  refute_grep -q 'image=evil' "$GITHUB_OUTPUT"
+}
+
+@test "rejects a source_url with userinfo, brackets or braces" {
+  for u in 'https://user@h/x-{date}.osm.pbf' 'https://h/[a-z]-{date}.osm.pbf' 'https://h/{a,b}-{date}.osm.pbf' 'https://h/x-{date}.osm.pbf}'; do
+    SOURCE_URL="$u" run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"source_url must not contain"* ]]
+  done
+}
+
+@test "rejects a source_url with a newline" {
+  SOURCE_URL=$'https://h/x-{date}.osm.pbf\nimage=evil' run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  refute_grep -q 'image=evil' "$GITHUB_OUTPUT"
+}

@@ -138,3 +138,12 @@ out_get() { grep "^$1=" "$GITHUB_OUTPUT" | head -1 | cut -d= -f2-; }
   [ "$status" -eq 1 ]
   [ ! -s "$GITHUB_OUTPUT" ]
 }
+
+@test "every osmium container runs without network, capabilities or privilege escalation" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  total="$(grep -c '^docker run' "$ARGLOG")"
+  [ "$(grep -c -- '--network none' "$ARGLOG")" -eq "$total" ]
+  [ "$(grep -c -- '--cap-drop ALL' "$ARGLOG")" -eq "$total" ]
+  [ "$(grep -c -- '--security-opt no-new-privileges' "$ARGLOG")" -eq "$total" ]
+}

@@ -25,6 +25,7 @@ setup() {
   cat > "$BINDIR/curl" <<'EOF'
 #!/usr/bin/env bash
 echo "curl $*" >> "$ARGLOG"
+all="$*"
 out=""; url=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -35,6 +36,10 @@ while [[ $# -gt 0 ]]; do
     *) url="$1"; shift ;;
   esac
 done
+if [[ "$all" == *"--head"* ]]; then
+  printf '%s' "${HEAD_CODE:-200}"
+  exit "${CURL_HEAD_EXIT:-0}"
+fi
 if [[ "$url" == *.md5 ]]; then
   printf '%s\n' "${MD5_BODY:-}" > "$out"
   printf '%s' "${MD5_CODE:-200}"
@@ -81,8 +86,11 @@ out_has() { grep -qxF "$1" "$GITHUB_OUTPUT"; }
   [ "$status" -eq 0 ]
   grep -q -- "--proto =https" "$ARGLOG"
   grep -q -- "--proto-redir =https" "$ARGLOG"
-  grep -q -- "--max-filesize 4294967296" "$ARGLOG"
-  grep -q -- "--retry 5" "$ARGLOG"
+  dl="$(grep '^curl' "$ARGLOG" | grep -v -e '\.md5' -e '--head')"
+  [[ "$dl" == *" --max-filesize 4294967296 "* ]]
+  [[ "$dl" == *" --retry-all-errors "* ]]
+  [[ "$dl" == *" --retry 5 "* ]]
+  [[ "$dl" == *" --globoff "* ]]
   grep -q -- "--speed-limit 10240" "$ARGLOG"
   grep -q -- "$URL" "$ARGLOG"
 }
@@ -90,8 +98,8 @@ out_has() { grep -qxF "$1" "$GITHUB_OUTPUT"; }
 @test "does not follow a redirect to http" {
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  # beide Abrufe (PBF und .md5) tragen die Sperre
-  [ "$(grep -c -- "--proto-redir =https" "$ARGLOG")" -eq 2 ]
+  # alle drei Abrufe (HEAD, PBF, .md5) tragen die Sperre
+  [ "$(grep -c -- "--proto-redir =https" "$ARGLOG")" -eq 3 ]
 }
 
 @test "repository file is copied without any network call" {
@@ -206,5 +214,62 @@ out_has() { grep -qxF "$1" "$GITHUB_OUTPUT"; }
 @test "osmium runs as the calling user, read-only on the source" {
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  grep -q -- "docker run --rm --user $(id -u):$(id -g) --entrypoint osmium -v $WORK_DIR:/in:ro $OSMIUM_IMAGE fileinfo -g header.option.osmosis_replication_timestamp /in/source.osm.pbf" "$ARGLOG"
+  grep -q -- "docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user $(id -u):$(id -g) --entrypoint osmium -v $WORK_DIR:/in:ro $OSMIUM_IMAGE fileinfo -g header.option.osmosis_replication_timestamp /in/source.osm.pbf" "$ARGLOG"
+}
+
+@test "a 404 on the HEAD probe fails at once, before any download or retry" {
+  HEAD_CODE=404 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"source not found"* ]]
+  [[ "$output" == *"YY0101"* ]]
+  refute_grep -q -e '--retry' "$ARGLOG"
+  [ ! -e "$WORK_DIR/source.osm.pbf" ]
+}
+
+@test "a non-404 HEAD answer does not block the download" {
+  HEAD_CODE=405 run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "every curl call turns off URL globbing" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^curl' "$ARGLOG")" -eq 3 ]
+  [ "$(grep '^curl' "$ARGLOG" | grep -c -- '--globoff')" -eq 3 ]
+}
+
+@test "the md5 request is bounded in size and time" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  md5="$(grep '^curl' "$ARGLOG" | grep '\.md5')"
+  [[ "$md5" == *" --max-filesize 4096 "* ]]
+  [[ "$md5" == *" --max-time 60 "* ]]
+}
+
+@test "without source_sha256 the notice says only the server's own md5 was checked" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::notice::"*"only the md5 from the same server"* ]]
+}
+
+@test "with source_sha256 there is no such notice" {
+  SOURCE_SHA256="$PBF_SHA256" run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"only the md5 from the same server"* ]]
+}
+
+@test "osmium runs without network, capabilities or privilege escalation" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  d="$(grep '^docker' "$ARGLOG")"
+  [[ "$d" == *"--network none"* ]]
+  [[ "$d" == *"--cap-drop ALL"* ]]
+  [[ "$d" == *"--security-opt no-new-privileges"* ]]
+}
+
+@test "a source_path starting with a dash is copied as a file, not as an option" {
+  mkdir -p "$TESTDIR/d" && cd "$TESTDIR/d" && printf 'dash' > ./-x.osm.pbf
+  URL='' SOURCE_PATH=-x.osm.pbf run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$WORK_DIR/source.osm.pbf")" = "dash" ]
 }

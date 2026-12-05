@@ -35,8 +35,16 @@ if [[ -n "$URL" ]]; then
   # Obergrenze 4 GiB (Deutschland ist rund 4 GB; ein groesserer Bestand ist ein
   # Fehler, kein Auftrag). Haengt der Transfer, bricht --speed-limit ab; die
   # Wiederholung schluckt kurze Ausfaelle des Spiegels. Umleitungen nur auf https.
+  # Vorab-Probe: ein abgelaufener Stand scheitert sofort und klar, statt erst
+  # nach den Wiederholungen von --retry-all-errors (die auch 404 erneut versuchen).
+  head_code="$(curl -sSIL --head --globoff --proto '=https' --proto-redir '=https' \
+    --max-time 60 -o /dev/null -w '%{http_code}' "$URL" || true)"
+  if [[ "$head_code" == "404" ]]; then
+    fail "source not found: ${URL} — Geofabrik keeps monthly snapshots for about three months; yearly snapshots (YY0101) stay"
+  fi
+
   rc=0
-  curl -fSL --proto '=https' --proto-redir '=https' \
+  curl -fSL --globoff --proto '=https' --proto-redir '=https' \
     --max-filesize 4294967296 \
     --retry 5 --retry-all-errors --retry-delay 15 \
     --speed-limit 10240 --speed-time 120 \
@@ -49,7 +57,8 @@ if [[ -n "$URL" ]]; then
   esac
 
   # .md5 gibt es bei Geofabrik erst fuer Dateien ab 2026; 404 ist daher kein Fehler.
-  code="$(curl -sSL --proto '=https' --proto-redir '=https' \
+  code="$(curl -sSL --globoff --proto '=https' --proto-redir '=https' \
+    --max-filesize 4096 --max-time 60 \
     -o "$WORK_DIR/source.md5" -w '%{http_code}' "${URL}.md5")" \
     || fail "could not fetch ${URL}.md5"
   case "$code" in
@@ -72,7 +81,11 @@ if [[ -n "$URL" ]]; then
       ;;
   esac
 else
-  cp "$SOURCE_PATH" "$SRC"
+  cp -- "$SOURCE_PATH" "$SRC"
+fi
+
+if [[ -n "$URL" && -z "$SOURCE_SHA256" ]]; then
+  echo "::notice::source_sha256 not set: only the md5 from the same server was checked (no independent pin)"
 fi
 
 got_sha="$(sha256sum "$SRC" | awk '{ print $1 }')"
@@ -83,7 +96,8 @@ echo "source sha256: ${got_sha}"
 
 # Datenstand aus dem Header. osmium laeuft als Container unter dem Benutzer des
 # Runners, die Quelle ist nur lesend eingehaengt.
-ts="$(docker run --rm --user "$(id -u):$(id -g)" --entrypoint osmium \
+ts="$(docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+  --user "$(id -u):$(id -g)" --entrypoint osmium \
   -v "$WORK_DIR:/in:ro" "$OSMIUM_IMAGE" \
   fileinfo -g header.option.osmosis_replication_timestamp /in/source.osm.pbf)" \
   || fail "could not read the header of the source with osmium"

@@ -370,7 +370,7 @@ Schneidet aus einem datierten OSM-Stand (Geofabrik-URL oder PBF im aufrufenden R
 
 Die Annotationen des Manifests enthalten keine Image-Digests (und keine Lauf-ID, keinen Commit, keine Uhrzeit): Ein Renovate-Bump der Werkzeug-Images soll den Digest des Artefakts nicht ändern, und die `osmium`-Version steht im Header der PBF (`generator`). Gleiche Quelle, Bbox und `osmium`-Version ergeben dieselben Bytes und damit denselben Digest.
 
-Die Sichtbarkeit des Pakets erbt vom verknüpften Repo (Annotation `org.opencontainers.image.source`). Ist das aufrufende Repo privat, bricht das Atom ab, sobald das Paket nicht privat ist; bei einem öffentlichen Repo meldet es nur einen Hinweis.
+Die Sichtbarkeit des Pakets erbt vom verknüpften Repo (Annotation `org.opencontainers.image.source`). Ist das aufrufende Repo privat, bricht das Atom ab, sobald das Paket nicht privat ist; bei einem öffentlichen Repo meldet es nur einen Hinweis. Die Abfrage nutzt `/orgs/<owner>/…` und unterstützt nur Org-Pakete (User-Accounts nicht). `source_path` darf nur `A-Z a-z 0-9 . _ / -` enthalten; `source_url` darf außer `{date}` kein `@`, `[`, `]`, `{`, `}` enthalten.
 
 | Kind | Name | Type | Required | Default | Description |
 |------|------|------|----------|---------|-------------|

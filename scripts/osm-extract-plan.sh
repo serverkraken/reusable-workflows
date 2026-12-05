@@ -53,9 +53,17 @@ if [[ -n "$SOURCE_URL" ]]; then
   [[ "$SOURCE_URL" == https://* ]] || fail "source_url must start with https://"
   [[ "$SOURCE_URL" != *[[:space:]]* ]] || fail "source_url must not contain whitespace"
   [[ "$SOURCE_URL" == *"{date}"* ]] || fail "source_url must contain {date} (replaced by data_date)"
+  # Ausser dem Platzhalter keine Zeichen, die curl als Glob oder Userinfo liest.
+  rest="${SOURCE_URL//\{date\}/}"
+  [[ "$rest" != *[@\[\]{}]* ]] || fail "source_url must not contain @, [, ], { or } (besides the {date} placeholder)"
   url="${SOURCE_URL//\{date\}/$DATA_DATE}"
   source_label="$url"
 else
+  # Enge Zeichenmenge: der Wert landet in $GITHUB_OUTPUT (source_label) und als
+  # Argument von cp. Zeilenumbruch, Leerzeichen und fuehrender Strich scheiden aus.
+  if [[ ! "$SOURCE_PATH" =~ ^[A-Za-z0-9._/-]+$ || "$SOURCE_PATH" == -* ]]; then
+    fail "source_path may only contain A-Z a-z 0-9 . _ / - and must not start with -"
+  fi
   # Syntaktisch: absolut oder ein ..-Segment gilt als ausserhalb.
   if [[ "$SOURCE_PATH" == /* || "$SOURCE_PATH" =~ (^|/)\.\.(/|$) ]]; then
     fail "source_path must stay inside the repository: ${SOURCE_PATH}"
@@ -79,12 +87,13 @@ if [[ ! "$SOURCE_SHA256" =~ ^([0-9a-f]{64})?$ ]]; then
 fi
 
 # --- Bbox -----------------------------------------------------------------------
-num='^-?[0-9]+(\.[0-9]+)?$'
-commas="${BBOX//[^,]/}"
-IFS=, read -r west south east north _ <<< "$BBOX"
-if [[ ${#commas} -ne 3 || ! "$west" =~ $num || ! "$south" =~ $num || ! "$east" =~ $num || ! "$north" =~ $num ]]; then
+# Der GANZE Wert muss passen: `read` liest nur die erste Zeile, ein Rest nach
+# einem Zeilenumbruch wuerde sonst unbemerkt in Ausgabe und Annotation landen.
+n='-?[0-9]+(\.[0-9]+)?'
+if [[ ! "$BBOX" =~ ^${n},${n},${n},${n}$ ]]; then
   fail "bbox must be W,S,E,N in decimal degrees, got: ${BBOX}"
 fi
+IFS=, read -r west south east north <<< "$BBOX"
 lt() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a < b) }'; }
 abs_le() { awk -v a="$1" -v b="$2" 'BEGIN { if (a < 0) a = -a; exit !(a <= b) }'; }
 if ! abs_le "$south" 90 || ! abs_le "$north" 90; then

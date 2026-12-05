@@ -1232,6 +1232,8 @@ Das Arbeitsverzeichnis liegt unter `$RUNNER_TEMP` und wird am Ende entfernt. Auf
 ### Voraussetzungen
 
 - Aufrufer: `secrets: inherit` und `permissions: { contents: read, packages: write }`. Das Paket legt das aufrufende Repo mit seinem `GITHUB_TOKEN` beim ersten Push selbst an; dafür ist keine Freigabe nötig.
+- Die Sichtbarkeitsprüfung fragt `/orgs/<owner>/packages/…` ab und unterstützt damit nur Pakete von Organisationen; für ein Repo in einem User-Account bricht das Atom bei einem privaten Repo ab („could not read package visibility").
+- Download: die Quelle wird vorab per HEAD geprüft (404 scheitert sofort), `curl` läuft ohne URL-Globbing, die md5-Datei ist auf 4 KiB und 60 s begrenzt. Ohne `source_sha256` prüft das Atom nur die md5 desselben Servers und sagt das als Hinweis; für einen unabhängigen Pin `source_sha256` setzen. Die osmium-Container laufen ohne Netz, ohne Capabilities und ohne Rechte-Erweiterung.
 - Beide Werkzeug-Images (`ghcr.io/serverkraken/openstreetmap-overpass`, `ghcr.io/oras-project/oras`) sind öffentlich; es gibt keinen Registry-Login für den Pull.
 - Das neue Paket erbt die Sichtbarkeit des Repos, das über die Annotation `org.opencontainers.image.source` verknüpft wird. Ist das Repo privat, ist das Paket privat; das Atom bricht ab, wenn das nicht stimmt. Ein weiteres Repo, das das Artefakt lesen soll (z. B. ein Aufrufer in einem anderen Repo), braucht Lesezugriff in den Package-Settings des Pakets (Actions-Zugriff **read**); das richtet ein Mensch nach dem ersten Push ein und nur, wenn er fehlt.
 
