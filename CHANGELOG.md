@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.36.0](https://github.com/serverkraken/reusable-workflows/compare/v4.35.1...v4.36.0) (2026-12-05)
+
+
+### Features
+
+* **osm-extract:** Atom baut gepinnten OSM-Ausschnitt als OCI-Artefakt ([#471](https://github.com/serverkraken/reusable-workflows/issues/471)) ([985369a](https://github.com/serverkraken/reusable-workflows/commit/985369a8d2eac0678ee75f9b752620e3bf28a39e))
+
 ## [4.35.1](https://github.com/serverkraken/reusable-workflows/compare/v4.35.0...v4.35.1) (2026-12-03)
 
 
