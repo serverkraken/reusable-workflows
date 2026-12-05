@@ -230,6 +230,7 @@ jobs:
               continue
             fi
             echo "::group::mise run ${task}"
+            echo "DBG loop: $(command -v mise || echo none) task=[${task}] i=${i}"; type -a mise || true; ls -la "${RUNNER_TEMP}/mise/data/bin/mise" || true
             mise run "$task" </dev/null 2>&1 | tee "$out/$i.log"
             rc=${PIPESTATUS[0]}
             echo "::endgroup::"
