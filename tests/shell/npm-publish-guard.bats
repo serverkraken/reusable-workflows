@@ -82,6 +82,23 @@ reason() { sed -n 's/^failure_reason=//p' "$GITHUB_OUTPUT"; }
 
 # ----- Validate inputs -----
 
+@test "isolate: the env it exports lets npm run (user and global config are different files)" {
+  # Der Fehler, den erst der erste echte Lauf zeigte: dieselbe Datei als
+  # Benutzer- und globale Konfiguration lehnt npm mit "double-loading config"
+  # ab.
+  extract_step "Isolate npm state" > "$TMP/isolate.sh"
+  export NPM_STATE="$RUNNER_TEMP/npm-publish" GITHUB_ENV="$TMP/env"
+  : > "$GITHUB_ENV"
+  cd "$TMP"
+  run bash "$TMP/isolate.sh"
+  [ "$status" -eq 0 ]
+  package npm-publish
+  while IFS='=' read -r k v; do export "$k=$v"; done < "$GITHUB_ENV"
+  [ "$NPM_CONFIG_USERCONFIG" != "$NPM_CONFIG_GLOBALCONFIG" ]
+  run npm ci --ignore-scripts
+  [ "$status" -eq 0 ]
+}
+
 @test "validate: the default registry passes, also with slash, upper case and a leading v on the version" {
   cd "$TMP"
   run bash "$TMP/validate.sh"

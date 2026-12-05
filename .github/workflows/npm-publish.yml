@@ -200,10 +200,13 @@ jobs:
           set -euo pipefail
           rm -rf "$NPM_STATE"
           mkdir -p "$NPM_STATE/cache"
-          : > "$NPM_STATE/empty.npmrc"
+          # Zwei verschiedene Dateien: npm lehnt dieselbe Datei als Benutzer-
+          # und als globale Konfiguration ab ("double-loading config").
+          : > "$NPM_STATE/empty-user.npmrc"
+          : > "$NPM_STATE/empty-global.npmrc"
           {
-            echo "NPM_CONFIG_USERCONFIG=${NPM_STATE}/empty.npmrc"
-            echo "NPM_CONFIG_GLOBALCONFIG=${NPM_STATE}/empty.npmrc"
+            echo "NPM_CONFIG_USERCONFIG=${NPM_STATE}/empty-user.npmrc"
+            echo "NPM_CONFIG_GLOBALCONFIG=${NPM_STATE}/empty-global.npmrc"
             echo "NPM_CONFIG_CACHE=${NPM_STATE}/cache"
           } >> "$GITHUB_ENV"
 
