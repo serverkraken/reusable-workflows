@@ -21,6 +21,18 @@ run = "echo marker-gelaufen"
 description = "origin/main ist da (fetch_depth: 0)"
 run = "git rev-parse --verify --quiet origin/main"
 
+[tasks.isoliert]
+description = "XDG-Verzeichnisse liegen unter RUNNER_TEMP/mise (sigstore-js schreibt sonst nach HOME)"
+run = """
+for v in XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_CONFIG_HOME; do
+  case "${!v:-}" in
+    "$RUNNER_TEMP"/mise/*) echo "$v ok" ;;
+    *) echo "$v=${!v:-<leer>} liegt nicht unter $RUNNER_TEMP/mise" >&2; exit 1 ;;
+  esac
+done
+"""
+shell = "bash -c"
+
 [tasks.kaputt]
 description = "schlaegt fehl (nur failure-paths-nightly)"
 run = "echo kaputt-ausgabe; exit 7"

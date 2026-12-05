@@ -714,7 +714,7 @@ jobs:
       working_directory: tests/fixtures/mise-run
       # `liest` verbraucht stdin; `marker` danach belegt, dass die Schleife
       # weiterlaeuft (passed_count unten).
-      tasks: '["ok","liest","marker","ok:zwei","basis"]'
+      tasks: '["ok","liest","marker","ok:zwei","basis","isoliert"]'
 
   assert-mise-run:
     needs: test-mise-run
@@ -726,8 +726,8 @@ jobs:
           PASSED: ${{ needs.test-mise-run.outputs.passed_count }}
           FAILED: ${{ needs.test-mise-run.outputs.failed_task }}
         run: |
-          if [[ "$PASSED" != "5" || -n "$FAILED" ]]; then
-            echo "::error::mise-run: passed_count='${PASSED}' (erwartet 5), failed_task='${FAILED}' — eine Aufgabe lief nicht" >&2
+          if [[ "$PASSED" != "6" || -n "$FAILED" ]]; then
+            echo "::error::mise-run: passed_count='${PASSED}' (erwartet 6), failed_task='${FAILED}' — eine Aufgabe lief nicht" >&2
             exit 1
           fi
 
