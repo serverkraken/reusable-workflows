@@ -763,6 +763,37 @@ jobs:
             exit 1
           fi
 
+  # ----- python-wheel: Fixture baut zu einem Wheel; die Version des Tags
+  #       (1.2.3) muss im Dateinamen stehen. Hochgeladen wird hier nie: `dry_run`
+  #       (und ein Release gibt es fuer das Fixture nicht). Der Upload-Job laeuft
+  #       damit nicht; Fehlerpfade in failure-paths-nightly.yml und im bats-Test
+  #       tests/shell/python-wheel-verify.bats. -----
+  test-python-wheel:
+    uses: ./.github/workflows/python-wheel.yml
+    with:
+      # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/python-wheel
+      tag_name: v1.2.3
+      dry_run: true
+
+  assert-python-wheel:
+    needs: test-python-wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the wheel was built with the tag version and not uploaded
+        env:
+          NAME: ${{ needs.test-python-wheel.outputs.wheel_name }}
+          VERSION: ${{ needs.test-python-wheel.outputs.wheel_version }}
+          UPLOADED: ${{ needs.test-python-wheel.outputs.uploaded }}
+          REASON: ${{ needs.test-python-wheel.outputs.failure_reason }}
+        run: |
+          if [[ "$NAME" != "sk_wheel_fixture-1.2.3-py3-none-any.whl" || "$VERSION" != "1.2.3" || -n "$UPLOADED" || -n "$REASON" ]]; then
+            echo "::error::python-wheel: name='${NAME}' version='${VERSION}' uploaded='${UPLOADED}' failure_reason='${REASON}' (erwartet sk_wheel_fixture-1.2.3-py3-none-any.whl, 1.2.3, leer, leer)" >&2
+            exit 1
+          fi
+
   # ----- osm-extract: Fixture aus dem Repo, echter Push in ein Wegwerf-Paket je Lauf.
   #       Kein externer Download im PR-Pfad; den prueft failure-paths-nightly. -----
   #
@@ -1685,6 +1716,8 @@ jobs:
       - assert-mise-run
       - test-npm-publish
       - assert-npm-publish
+      - test-python-wheel
+      - assert-python-wheel
       - test-osm-extract
       - test-osm-extract-again
       - assert-osm-extract

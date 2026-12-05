@@ -1,0 +1,10 @@
+[project]
+name = "sk-wheel-fixture"
+version = "1.2.3"
+description = "Fixture fuer python-wheel.yml (wird nie veroeffentlicht)"
+requires-python = ">=3.10"
+license = "LicenseRef-Proprietary"
+
+[build-system]
+requires = ["uv_build>=0.9.0,<1"]
+build-backend = "uv_build"

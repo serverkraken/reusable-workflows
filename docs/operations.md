@@ -1278,6 +1278,9 @@ jobs:
 ## 14. npm-Pakete nach GitHub Packages
 
 Das Atom `npm-publish.yml` baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **nur** nach GitHub Packages der Org (`https://npm.pkg.github.com`). Es veröffentlicht nie nach npmjs.org. Vertrag: [`contracts.md`](contracts.md#npm-publishyml).
+## 15. Python-Wheel als Release-Asset
+
+Das Atom `python-wheel.yml` baut ein Python-Paket des aufrufenden Repos mit `uv build --wheel` und hängt das Wheel als Asset an ein **bestehendes** GitHub-Release. Es gibt kein PyPI: das Wheel erscheint nur am Release des (privaten) Repos und erbt dessen Sichtbarkeit. Vertrag: [`contracts.md`](contracts.md#python-wheelyml).
 
 ### Aufruf
 
@@ -1307,3 +1310,22 @@ Zum Trockenlauf (`dry_run: true`) gelten dieselben Rechte; der Lauf packt nur un
 - Zustand: Benutzer- und globale npm-Konfiguration sind leere Dateien unter `$RUNNER_TEMP/npm-publish`, der npm-Cache liegt dort ebenfalls, alles wird am Ende entfernt. Eine `~/.npmrc` des Runners ist für Build und Skripte des Aufrufers nicht sichtbar, und nichts bleibt für den nächsten Lauf liegen.
 - Abhängigkeiten kommen aus der Standard-Registry; ein Paket, das Abhängigkeiten aus GitHub Packages braucht, ist hier nicht vorgesehen (das Token existiert im Build-Job nicht).
 - Das Atom führt Code des aufrufenden Repos aus (sein Build-Skript). Es gehört in Workflows, die nur Repo-eigene oder geprüfte Stände bauen, typisch nach einem Release.
+  wheel:
+    needs: release          # Aufruf des Atoms semantic-release
+    if: needs.release.outputs.release_created == 'true'
+    permissions:
+      contents: write       # nur der Job `upload` des Atoms nutzt es
+    uses: serverkraken/reusable-workflows/.github/workflows/python-wheel.yml@v4
+    with:
+      working_directory: sdk/python
+      tag_name: ${{ needs.release.outputs.tag_name }}
+```
+
+Ohne `tag_name` baut und prüft der Lauf nur (für die PR-CI); mit `dry_run: true` auch mit `tag_name`.
+
+### Verhalten
+
+- Zwei Jobs. `build` hat nur `contents: read`, führt den Build-Backend-Code des Aufrufers aus und hat kein Token in der Umgebung. `upload` hat `contents: write`, checkt nichts aus und führt keinen Code des Aufrufers aus; er lädt das Wheel als Workflow-Artefakt (1 Tag Aufbewahrung), prüft Name und SHA-256 gegen die Angaben des Build-Jobs und lädt es hoch. Wegen der Prüfung der Rechte durch GitHub muss der Aufrufer `contents: write` auch bei `dry_run` gewähren; der Schreibzugriff existiert trotzdem nur im Job `upload`.
+- Ablauf `build`: Eingaben prüfen (vor dem Checkout), Checkout (`persist-credentials: false`), `astral-sh/setup-uv` (gleicher Pin wie `setup-python-deps`, ohne Action-Cache), `uv build --wheel`. Es muss genau ein `.whl` entstehen, dessen Dateiname (PEP 427) die Version von `tag_name` trägt (`version_mismatch`). Nur stabile Versionen `X.Y.Z`: ein Wheel trägt die PEP-440-Form, nicht die SemVer-Form eines Prerelease-Tags.
+- Der Upload läuft **ohne `--clobber`**: ein zweites Hochladen desselben Wheels schlägt fehl (`upload_failed`) und fällt auf. Davor muss das Release existieren (`release_missing`), danach prüft eine Rückprobe, dass das Asset am Release hängt.
+- Zustand: uv-Cache, Python-Installationen und Werkzeuge liegen unter `$RUNNER_TEMP/python-wheel` und werden am Ende entfernt; `UV_LINK_MODE=copy` umgeht den reflink-Fehler von uv auf dem arm64-Pool.
