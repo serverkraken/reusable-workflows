@@ -150,6 +150,11 @@ jobs:
     needs: [release-please]
     if: {{ $gate }}
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@{{ $pin }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
     {{- $ctx := $ctxPath }}{{ if (index $df "context") }}{{ $ctx = index $df "context" }}{{ end }}
     {{- if ne $ctx "." }}

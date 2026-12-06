@@ -23,6 +23,11 @@ jobs:
     needs: [release-please]
     if: needs.release-please.outputs.release_created == 'true'
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v2
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
       dockerfile: "Dockerfile"
       image_name: "repo"
@@ -47,6 +52,11 @@ jobs:
     needs: [release-please]
     if: needs.release-please.outputs.release_created == 'true'
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v2
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
       dockerfile: "Dockerfile.worker"
       image_name: "custom-worker"

@@ -47,6 +47,11 @@ jobs:
     # 2026-08-25 war auf GitHub-Runnern unsichtbar, weil deren /tmp je Job
     # frisch ist, und ging deshalb bis in ein Adopter-Release durch.
     uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     secrets: inherit
     with:
       tag: ''
@@ -78,6 +83,11 @@ jobs:
   # Faehigkeit gebaut wurde (agent-image), und bleibt hier bewusst ungelistet.
   test-docker-build-secret:
     uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     secrets: inherit
     with:
       tag: ''
@@ -113,6 +123,11 @@ jobs:
   # Signaturkette hat in test-docker-build ihre eigene Abdeckung.
   test-docker-build-single-platform:
     uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     secrets: inherit
     with:
       tag: ''
@@ -333,6 +348,11 @@ jobs:
   # ----- trivy-image failure path: CVE fixture must have findings -----
   test-docker-build-cve:
     uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     secrets: inherit
     with:
       tag: ''

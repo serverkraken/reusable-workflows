@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "catalog_version": "v2",
+  "rendered_against": "v2",
+  "files": {
+    ".github/workflows/ci.yml": "sha256:2f78afcb3994f6b7c6ec745c34d834c84df8fa378e93455da79e6c4a3a240afd",
+    ".github/workflows/release.yml": "sha256:20a3fcfc434d65b7c169ba6dd35122e2d9c5fdc070fd30afe143a467a0ea22cd",
+    ".github/workflows/prerelease.yml": "sha256:5496bf872c9029adb5dc59e5b8af15b8b714e6b0fb315e8bbf783058ffbdd81b",
+    ".github/workflows/cleanup.yml": "sha256:43f599b4827f8fdeceaae67d7b7db1174d0cc68b5f482a24364b75990edec0db",
+    "release-please-config.json": "sha256:8f778f4c911fc97e2d5e97aec7b12186d1503b2f7703a14657864598dbb10472",
+    ".release-please-manifest.json": "sha256:b9c66e0126774ab9fa34536f15972438356e7035724a2c0f0ca3b125967e6399",
+    ".github/workflows/prerelease-on-push.yml": "sha256:1c93a80117cf66f21713e06705f7fb1448acb20ea331c37e30cbc61151f6fa31"
+  }
+}
