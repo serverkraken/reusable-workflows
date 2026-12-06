@@ -867,6 +867,78 @@ jobs:
           fi
           echo "npm-publish: oeffentliche Registry, access public, Registry in publishConfig und .npmrc, fremdes Repo, falsche Version und fehlendes Build-Skript je aus der beabsichtigten Pruefung abgelehnt"
 
+  # ----- python-wheel: fail-paths -----
+  # Alle mit dry_run: true: nichts wird hochgeladen, auch wenn eine Sperre
+  # kaputt waere (dann wuerde der Job gruen und die Zusicherung rot). Jeder
+  # Fall muss an SEINER Pruefung scheitern (failure_reason). Der Upload-Job
+  # (release_missing, upload_failed, Re-Run-No-op) braucht ein echtes Release
+  # und laeuft hier nicht; er ist in tests/shell/python-wheel-verify.bats mit
+  # einem gh-Stub abgedeckt.
+  # Das Wheel traegt 1.2.3, der Tag sagt 9.9.9.
+  test-python-wheel-wrong-version:
+    uses: ./.github/workflows/python-wheel.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/python-wheel
+      tag_name: v9.9.9
+      dry_run: true
+
+  # Das Paketverzeichnis fehlt: uv build scheitert.
+  test-python-wheel-build-fail:
+    uses: ./.github/workflows/python-wheel.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/python-wheel-broken
+      tag_name: v1.2.3
+      dry_run: true
+
+  # Ein Prerelease-Tag wird vor jedem Checkout abgelehnt.
+  test-python-wheel-bad-tag:
+    uses: ./.github/workflows/python-wheel.yml
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/python-wheel
+      tag_name: v1.2.3-rc.1
+      dry_run: true
+
+  assert-python-wheel-rejections:
+    needs:
+      - test-python-wheel-wrong-version
+      - test-python-wheel-build-fail
+      - test-python-wheel-bad-tag
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert each failure came from its own check
+        env:
+          WRONG_VERSION_RESULT: ${{ needs.test-python-wheel-wrong-version.result }}
+          WRONG_VERSION_REASON: ${{ needs.test-python-wheel-wrong-version.outputs.failure_reason }}
+          BUILD_FAIL_RESULT: ${{ needs.test-python-wheel-build-fail.result }}
+          BUILD_FAIL_REASON: ${{ needs.test-python-wheel-build-fail.outputs.failure_reason }}
+          BAD_TAG_RESULT: ${{ needs.test-python-wheel-bad-tag.result }}
+          BAD_TAG_REASON: ${{ needs.test-python-wheel-bad-tag.outputs.failure_reason }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            local name="$1" result="$2" reason="$3" want_reason="$4"
+            if [[ "$result" != "failure" ]]; then
+              echo "::error::python-wheel-${name}: expected the job to fail, got: ${result}" >&2
+              fail=1
+            fi
+            if [[ "$reason" != "$want_reason" ]]; then
+              echo "::error::python-wheel-${name}: failure_reason='${reason}', erwartet '${want_reason}' — der Job ist an etwas anderem gescheitert als an der beabsichtigten Pruefung" >&2
+              fail=1
+            fi
+          }
+          check wrong-version "$WRONG_VERSION_RESULT" "$WRONG_VERSION_REASON" version_mismatch
+          check build-fail "$BUILD_FAIL_RESULT" "$BUILD_FAIL_REASON" build_failed
+          check bad-tag "$BAD_TAG_RESULT" "$BAD_TAG_REASON" invalid_input
+          if [[ "$fail" != "0" ]]; then
+            exit 1
+          fi
+          echo "python-wheel: falsche Version, fehlschlagender Build und Prerelease-Tag je aus der beabsichtigten Pruefung abgelehnt"
+
   # ----- cleanup-images: fail-path -----
   # Empty runs_on array forces atom-level input-validation failure (matrix
   # evaluation requires non-empty input).
@@ -1840,6 +1912,7 @@ jobs:
       - assert-crowdsec-test-fail
       - assert-mise-run-rejections
       - assert-npm-publish-rejections
+      - assert-python-wheel-rejections
       - assert-cleanup-images-fail
       - assert-docker-build-multi-fail
       - assert-goreleaser-fail

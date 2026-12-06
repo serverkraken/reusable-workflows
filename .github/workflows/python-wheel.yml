@@ -1,0 +1,461 @@
+# .github/workflows/python-wheel.yml
+# Reusable workflow: ein Python-Paket des aufrufenden Repos mit uv zu einem
+# Wheel bauen und es als Asset an ein bestehendes GitHub-Release haengen. Kein
+# PyPI: das Wheel erscheint nur am Release des (privaten) Repos.
+#
+# Zwei Jobs, damit der Schreibzugriff nie neben dem Build-Code des Aufrufers
+# liegt:
+#   build   (contents: read)   baut, prueft Dateiname und Version, reicht das
+#                              Wheel als Workflow-Artefakt weiter
+#   upload  (contents: write)  fuehrt keinen Code des Aufrufers aus, prueft das
+#                              Artefakt erneut und laedt es hoch; laeuft nur
+#                              mit tag_name und ohne dry_run
+# GitHub prueft die Rechte eines Aufrufers fuer die ganze Datei, auch wenn der
+# Job uebersprungen wird: Aufrufer gewaehren `contents: write` immer, der
+# Schreibzugriff selbst existiert aber nur im Job `upload`.
+#
+# Stability surface (workflow_call contract — breaking changes = major bump):
+#   inputs:  working_directory, tag_name, dry_run, runs_on, timeout_minutes
+#   outputs: failure_reason, wheel_name, wheel_version, uploaded
+#
+# Summary convention: docs/conventions/step-summary.md
+name: python-wheel
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: 'Directory (relative to the repository root) that holds the pyproject.toml of the package.'
+        required: false
+        type: string
+        default: '.'
+      tag_name:
+        description: >-
+          EXACT name of the existing release tag the wheel is attached to,
+          e.g. `v1.0.0`. It is used verbatim for the release lookup and the
+          upload; nothing is guessed (`1.0.0` does not find a release `v1.0.0`).
+          Only stable `X.Y.Z` is accepted, with or without a leading `v`. The
+          wheel file name must carry the same version (without the `v`), or the
+          job fails. Empty = build and verify only, nothing is uploaded.
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: >-
+          When true, build and verify the wheel but never upload it, even with
+          a tag_name.
+        required: false
+        type: boolean
+        default: false
+      runs_on:
+        description: 'JSON-encoded array of runner labels.'
+        required: false
+        type: string
+        default: '["self-hosted","Linux"]'
+      timeout_minutes:
+        description: 'Job timeout in minutes.'
+        required: false
+        type: number
+        default: 15
+    outputs:
+      failure_reason:
+        description: >-
+          Why the run failed: `invalid_input`, `invalid_working_directory`,
+          `build_failed`, `wheel_invalid`, `version_mismatch`,
+          `release_missing`, `artifact_mismatch` or `upload_failed`. Empty when
+          the run passed (or died before the checks ran).
+        value: ${{ jobs.upload.outputs.failure_reason || jobs.build.outputs.failure_reason }}
+      wheel_name:
+        description: 'File name of the built wheel. Empty when the build job did not get that far.'
+        value: ${{ jobs.build.outputs.wheel_name }}
+      wheel_version:
+        description: 'Version carried by the wheel file name. Empty when the build job did not get that far.'
+        value: ${{ jobs.build.outputs.wheel_version }}
+      uploaded:
+        description: '`true` when the wheel was uploaded to the release. Empty otherwise (no tag_name, dry run or failure).'
+        value: ${{ jobs.upload.outputs.uploaded }}
+
+permissions: {}
+
+concurrency:
+  # Kein cancel-in-progress: ein abgebrochener Upload laesst ein halbes Asset.
+  group: python-wheel-${{ github.workflow }}-${{ github.ref }}-${{ inputs.working_directory }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: read
+    outputs:
+      failure_reason: ${{ steps.validate.outputs.failure_reason || steps.workdir.outputs.failure_reason || steps.build.outputs.failure_reason || steps.verify.outputs.failure_reason }}
+      wheel_name: ${{ steps.verify.outputs.wheel_name }}
+      wheel_version: ${{ steps.verify.outputs.wheel_version }}
+      wheel_sha256: ${{ steps.verify.outputs.wheel_sha256 }}
+      artifact: ${{ steps.validate.outputs.artifact }}
+    steps:
+      # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
+      # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
+      # arbeiten. `fromJSON` oben faengt nur KAPUTTES JSON ab — `[]` ist
+      # gueltiges JSON und kommt hier an.
+      # Hintergrund und der gemessene Lauf: tests/conventions/check-runs-on-guard.py
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      # Eingaben pruefen, BEVOR ausgecheckt wird; nichts per `${{ }}` im
+      # Skripttext. Nur stabile Versionen: ein Wheel traegt die PEP-440-Form
+      # (`1.0.0rc1`), nicht die SemVer-Form des Tags (`1.0.0-rc.1`).
+      - name: Validate inputs
+        id: validate
+        working-directory: ${{ github.workspace }}
+        env:
+          TAG: ${{ inputs.tag_name }}
+          WORKDIR: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "failure_reason=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$2" >&2
+            exit 1
+          }
+          if [[ -n "$TAG" && ! "${TAG#v}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            fail invalid_input "tag_name must be a stable version X.Y.Z with or without a leading v (or empty), got: ${TAG}"
+          fi
+          if [[ -z "$WORKDIR" || ! "$WORKDIR" =~ ^[A-Za-z0-9._/-]+$ || "$WORKDIR" == /* || "/$WORKDIR/" == *"/../"* ]]; then
+            fail invalid_working_directory "working_directory must be a relative path inside the repository (letters, digits, . _ / -; no ..), got: ${WORKDIR}"
+          fi
+          # Name des Artefakts: eindeutig je Aufruf im selben Lauf.
+          echo "artifact=python-wheel-${WORKDIR//[^A-Za-z0-9]/_}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+
+      - name: Check working directory
+        id: workdir
+        working-directory: ${{ github.workspace }}
+        env:
+          WORKDIR: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          resolved="$(realpath -e -- "$WORKDIR" 2>/dev/null || true)"
+          if [[ -z "$resolved" || ! -d "$WORKDIR" || ( "$resolved" != "$GITHUB_WORKSPACE" && "$resolved" != "$GITHUB_WORKSPACE"/* ) ]]; then
+            echo "failure_reason=invalid_working_directory" >> "$GITHUB_OUTPUT"
+            echo "::error::working_directory '${WORKDIR}' is not a directory inside the checkout" >&2
+            exit 1
+          fi
+
+      # Kein Zustand ueber Jobs hinweg: Cache, Python-Installationen und
+      # Werkzeuge von uv liegen unter $RUNNER_TEMP und werden am Ende entfernt.
+      # `UV_LINK_MODE=copy` umgeht den reflink/CoW-EAGAIN-Fehler von uv auf dem
+      # arm64-Pool (siehe self-ci.yml, lint-python-uv-happy).
+      - name: Isolate uv state
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          state="${RUNNER_TEMP}/python-wheel"
+          rm -rf "$state"
+          mkdir -p "$state/dist"
+          {
+            echo "UV_CACHE_DIR=${state}/cache"
+            echo "UV_PYTHON_INSTALL_DIR=${state}/python"
+            echo "UV_TOOL_DIR=${state}/tools"
+            echo "UV_LINK_MODE=copy"
+          } >> "$GITHUB_ENV"
+
+      # Derselbe Pin wie in actions/setup-python-deps. Kein Action-Cache: ein
+      # von einem PR beschreibbarer Cache waere ein Einfallstor fuer vergiftete
+      # Pakete in spaeteren Laeufen.
+      - name: Setup uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          enable-cache: false
+
+      # Nur das Wheel, kein sdist. Der Build-Backend-Code des Aufrufers laeuft
+      # hier, in einem Job ohne Schreibrechte und ohne Token in der Umgebung.
+      - name: Build wheel
+        id: build
+        working-directory: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          if ! uv build --wheel --out-dir "${RUNNER_TEMP}/python-wheel/dist" </dev/null; then
+            echo "failure_reason=build_failed" >> "$GITHUB_OUTPUT"
+            echo "::error::uv build --wheel failed" >&2
+            exit 1
+          fi
+
+      # Genau ein Wheel; Name und Version aus dem Dateinamen
+      # (`<name>-<version>-<python>-<abi>-<plattform>.whl`, PEP 427). Traegt
+      # tag_name eine Version, muss das Wheel dieselbe tragen.
+      - name: Verify wheel
+        id: verify
+        working-directory: ${{ github.workspace }}
+        env:
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "failure_reason=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$2" >&2
+            exit 1
+          }
+          dist="${RUNNER_TEMP}/python-wheel/dist"
+          shopt -s nullglob
+          wheels=("$dist"/*)
+          if [[ "${#wheels[@]}" -ne 1 || "${wheels[0]}" != *.whl ]]; then
+            fail wheel_invalid "expected exactly one .whl in the build output, found ${#wheels[@]} file(s)"
+          fi
+          name="$(basename "${wheels[0]}")"
+          if [[ ! "$name" =~ ^[A-Za-z0-9_.]+-([0-9][A-Za-z0-9.!+_]*)-[A-Za-z0-9_.]+-[A-Za-z0-9_.]+-[A-Za-z0-9_.]+\.whl$ ]]; then
+            fail wheel_invalid "wheel file name does not follow PEP 427: ${name}"
+          fi
+          version="${BASH_REMATCH[1]}"
+          if [[ -n "$TAG" && "$version" != "${TAG#v}" ]]; then
+            fail version_mismatch "wheel ${name} carries version ${version}, tag_name says ${TAG#v}"
+          fi
+          sha="$(sha256sum "${wheels[0]}" | cut -d' ' -f1)"
+          {
+            echo "wheel_name=${name}"
+            echo "wheel_version=${version}"
+            echo "wheel_sha256=${sha}"
+            echo "wheel_bytes=$(wc -c < "${wheels[0]}" | tr -d ' ')"
+          } >> "$GITHUB_OUTPUT"
+
+      # Nur wenn es einen Release gibt und kein Trockenlauf ist.
+      - name: Hand over wheel to the upload job
+        if: ${{ inputs.tag_name != '' && !inputs.dry_run }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ${{ steps.validate.outputs.artifact }}
+          path: ${{ runner.temp }}/python-wheel/dist/*.whl
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Summary
+        if: always()
+        working-directory: ${{ github.workspace }}
+        env:
+          WORKDIR: ${{ inputs.working_directory }}
+          TAG: ${{ inputs.tag_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          WHEEL: ${{ steps.verify.outputs.wheel_name }}
+          VERSION: ${{ steps.verify.outputs.wheel_version }}
+          SHA: ${{ steps.verify.outputs.wheel_sha256 }}
+          BYTES: ${{ steps.verify.outputs.wheel_bytes }}
+          REASON_VALIDATE: ${{ steps.validate.outputs.failure_reason }}
+          REASON_WORKDIR: ${{ steps.workdir.outputs.failure_reason }}
+          REASON_BUILD: ${{ steps.build.outputs.failure_reason }}
+          REASON_VERIFY: ${{ steps.verify.outputs.failure_reason }}
+        run: |
+          reason="${REASON_VALIDATE:-${REASON_WORKDIR:-${REASON_BUILD:-${REASON_VERIFY:-}}}}"
+          uv_version="$(uv --version 2>/dev/null | cut -d' ' -f2 || true)"
+          if [[ -n "$reason" ]]; then
+            result="✗ ${reason}"
+          elif [[ -n "$WHEEL" && -z "$TAG" ]]; then
+            result="✓ wheel built and verified (no tag_name, nothing uploaded)"
+          elif [[ -n "$WHEEL" && "$DRY_RUN" == "true" ]]; then
+            result="✓ dry run: wheel built and verified, nothing uploaded"
+          elif [[ -n "$WHEEL" ]]; then
+            result="✓ wheel built and verified, upload follows"
+          else
+            result="✗ job did not finish"
+          fi
+          {
+            echo "## python-wheel"
+            echo ""
+            echo "**Tool:** uv ${uv_version:-unknown}"
+            echo "**Working dir:** \`${WORKDIR}\`"
+            echo "**Result:** ${result}"
+            if [[ -n "${WHEEL:-}" ]]; then
+              echo ""
+              echo "| Field | Value |"
+              echo "|---|---|"
+              echo "| Wheel | \`${WHEEL}\` |"
+              echo "| Version | \`${VERSION}\` |"
+              echo "| Size | ${BYTES} bytes |"
+              echo "| SHA-256 | \`${SHA}\` |"
+              echo "| Tag | \`${TAG:-none}\` |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Remove uv state
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: rm -rf "${RUNNER_TEMP}/python-wheel"
+
+  upload:
+    needs: build
+    if: ${{ inputs.tag_name != '' && !inputs.dry_run }}
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: write
+    outputs:
+      failure_reason: ${{ steps.fetch.outputs.failure_reason || steps.release.outputs.failure_reason || steps.upload.outputs.failure_reason }}
+      uploaded: ${{ steps.upload.outputs.uploaded }}
+    steps:
+      # Siehe oben: leeres runs_on faellt nicht von selbst auf.
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      - name: Download wheel
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/python-wheel/in
+
+      # Das Artefakt ist Eingabe, kein Vertrauensanker: Name und Pruefsumme
+      # muessen die des Build-Jobs sein, und es ist genau eine Datei. Hier
+      # laeuft kein Code des Aufrufers und es wird nichts ausgecheckt.
+      - name: Verify downloaded wheel
+        id: fetch
+        working-directory: ${{ github.workspace }}
+        env:
+          WANT_NAME: ${{ needs.build.outputs.wheel_name }}
+          WANT_SHA: ${{ needs.build.outputs.wheel_sha256 }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "failure_reason=$1" >> "$GITHUB_OUTPUT"
+            echo "::error::$2" >&2
+            exit 1
+          }
+          shopt -s nullglob
+          files=("${RUNNER_TEMP}/python-wheel/in"/*)
+          if [[ "${#files[@]}" -ne 1 || "$(basename "${files[0]}")" != "$WANT_NAME" ]]; then
+            fail artifact_mismatch "downloaded artifact does not hold exactly ${WANT_NAME}"
+          fi
+          got="$(sha256sum "${files[0]}" | cut -d' ' -f1)"
+          if [[ "$got" != "$WANT_SHA" ]]; then
+            fail artifact_mismatch "sha256 of the downloaded wheel (${got}) differs from the build job (${WANT_SHA})"
+          fi
+
+      # Das Release muss es geben (es entsteht vor diesem Atom, etwa durch
+      # semantic-release); ohne Release gibt `gh release upload` nur einen
+      # unklaren Fehler.
+      - name: Check release exists
+        id: release
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" --repo "$REPO" --json tagName --jq .tagName </dev/null >/dev/null; then
+            echo "failure_reason=release_missing" >> "$GITHUB_OUTPUT"
+            echo "::error::no release ${TAG} in ${REPO} to attach the wheel to" >&2
+            exit 1
+          fi
+
+      # Bewusst OHNE `--clobber`: ein Asset wird nie ueberschrieben.
+      #   - Existiert ein Asset gleichen Namens mit GLEICHEM sha256 (Feld
+      #     `digest` der Release-API), ist das eine Wiederholung nach einem
+      #     fruehen Fehlschlag: No-op mit Hinweis, gruen.
+      #   - Existiert es mit anderem oder unbekanntem Digest, ist der Lauf rot.
+      # Nach dem Upload eine Rueckprobe am Release statt Vertrauen in den
+      # Exit-Code. Der Tag-Name wird woertlich benutzt.
+      - name: Upload wheel to release
+        id: upload
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+          REPO: ${{ github.repository }}
+          WANT_NAME: ${{ needs.build.outputs.wheel_name }}
+          WANT_SHA: ${{ needs.build.outputs.wheel_sha256 }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "failure_reason=upload_failed" >> "$GITHUB_OUTPUT"
+            echo "::error::$1" >&2
+            exit 1
+          }
+          read_assets() {
+            gh api "repos/${REPO}/releases/tags/${TAG}" --jq '.assets' </dev/null
+          }
+          asset() {  # JSON des Assets mit dem Namen des Wheels, leer wenn keins
+            jq -c --arg n "$WANT_NAME" '[.[] | select(.name == $n)] | first // empty' <<<"$1"
+          }
+          assets="$(read_assets)" || fail "could not read the assets of ${TAG}"
+          existing="$(asset "$assets")"
+          if [[ -n "$existing" ]]; then
+            digest="$(jq -r '.digest // ""' <<<"$existing")"
+            if [[ "$digest" == "sha256:${WANT_SHA}" ]]; then
+              echo "::notice::${WANT_NAME} is already attached to ${TAG} with the same sha256; nothing to upload (re-run)"
+              echo "uploaded=true" >> "$GITHUB_OUTPUT"
+              echo "already_present=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            fail "${WANT_NAME} already exists on ${TAG} with digest '${digest:-unknown}', not sha256:${WANT_SHA}; assets are never overwritten"
+          fi
+          wheel="${RUNNER_TEMP}/python-wheel/in/${WANT_NAME}"
+          gh release upload "$TAG" "$wheel" --repo "$REPO" </dev/null \
+            || fail "gh release upload ${WANT_NAME} to ${TAG} failed"
+          assets="$(read_assets)" || fail "could not read back the assets of ${TAG}"
+          after="$(asset "$assets")"
+          if [[ -z "$after" ]]; then
+            fail "${WANT_NAME} is not among the assets of ${TAG} after the upload"
+          fi
+          digest="$(jq -r '.digest // ""' <<<"$after")"
+          if [[ -n "$digest" && "$digest" != "sha256:${WANT_SHA}" ]]; then
+            fail "${WANT_NAME} on ${TAG} has digest ${digest} after the upload, expected sha256:${WANT_SHA}"
+          fi
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        working-directory: ${{ github.workspace }}
+        env:
+          WHEEL: ${{ needs.build.outputs.wheel_name }}
+          TAG: ${{ inputs.tag_name }}
+          REPO: ${{ github.repository }}
+          UPLOADED: ${{ steps.upload.outputs.uploaded }}
+          PRESENT: ${{ steps.upload.outputs.already_present }}
+          REASON_FETCH: ${{ steps.fetch.outputs.failure_reason }}
+          REASON_RELEASE: ${{ steps.release.outputs.failure_reason }}
+          REASON_UPLOAD: ${{ steps.upload.outputs.failure_reason }}
+        run: |
+          reason="${REASON_FETCH:-${REASON_RELEASE:-${REASON_UPLOAD:-}}}"
+          if [[ -n "$reason" ]]; then
+            result="✗ ${reason}"
+          elif [[ "$PRESENT" == "true" ]]; then
+            result="✓ ${WHEEL} was already attached to ${TAG} with the same sha256 (no-op)"
+          elif [[ "$UPLOADED" == "true" ]]; then
+            result="✓ uploaded ${WHEEL} to ${TAG}"
+          else
+            result="✗ upload did not finish"
+          fi
+          {
+            echo ""
+            echo "### python-wheel upload"
+            echo ""
+            echo "**Result:** ${result}"
+            echo ""
+            echo "Release: https://github.com/${REPO}/releases/tag/${TAG}"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Remove wheel
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: rm -rf "${RUNNER_TEMP}/python-wheel"
