@@ -26,9 +26,25 @@ on:
           When true, run release-please without creating/updating a release PR,
           creating a GitHub release, or moving floating major/minor tags.
           Used by integration tests; production callers leave at false.
+          With submodule_tag_prefixes the go.mod checks still run (against the
+          checked-out HEAD), but no submodule tag is created.
         required: false
         type: boolean
         default: false
+      submodule_tag_prefixes:
+        description: |
+          JSON array of repository-relative directories holding a Go submodule
+          (e.g. `["sdk/go"]`). After a release, for each prefix the atom checks
+          that `<prefix>/go.mod` exists in the release commit and holds no
+          `replace` directive (else the job fails, before any tag is created),
+          then tags the same commit `<prefix>/<tag_name>` (e.g.
+          `sdk/go/v1.0.0`) and pushes it. Go resolves a submodule only through
+          such a tag. Existing tags on another commit are an error, never moved.
+          Each entry matches `^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$` (no `..`),
+          at most 10. Default `[]` = no submodule tags.
+        required: false
+        type: string
+        default: '[]'
     outputs:
       release_created:
         value: ${{ jobs.release.outputs.release_created }}
@@ -44,6 +60,9 @@ on:
       releases:
         description: 'JSON object path → {tag_name, version, major, minor} for every released path ("{}" when none).'
         value: ${{ jobs.release.outputs.releases }}
+      submodule_tags:
+        description: 'JSON array of the submodule tags created or verified in this run, e.g. `["sdk/go/v1.0.0"]` ("[]" when none, also in a dry run).'
+        value: ${{ jobs.release.outputs.submodule_tags }}
     secrets:
       release_please_app_client_id:
         required: true
@@ -76,6 +95,7 @@ jobs:
       minor_tag: ${{ steps.float.outputs.minor_tag }}
       paths_released: ${{ steps.paths.outputs.paths_released }}
       releases: ${{ steps.paths.outputs.releases }}
+      submodule_tags: ${{ steps.submodule.outputs.submodule_tags || '[]' }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -100,6 +120,27 @@ jobs:
             exit 1
           fi
 
+      # Die Liste der Untermodul-Praefixe pruefen, BEVOR ein Release entsteht:
+      # ein Fehler hier darf nicht erst nach Release und Tag auffallen. Der
+      # Wert kommt nie per `${{ }}` in den Skripttext, sondern ueber `env:`.
+      - name: Validate submodule_tag_prefixes
+        working-directory: ${{ github.workspace }}
+        env:
+          PREFIXES: ${{ inputs.submodule_tag_prefixes }}
+        run: |
+          set -euo pipefail
+          # Relative Verzeichnisse aus Buchstaben, Ziffern, `.`, `_`, `-`;
+          # kein fuehrender `/` oder `-`, kein `..`-Segment, keine Duplikate.
+          if ! jq -e '
+                type == "array" and length <= 10
+                and all(.[]; type == "string"
+                             and test("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
+                             and (split("/") | all(.[]; . != "." and . != ".." and (startswith("-") | not))))
+                and (length == (unique | length))
+              ' >/dev/null 2>&1 <<<"$PREFIXES"; then
+            echo "::error::submodule_tag_prefixes must be a JSON array (max 10, no duplicates) of relative directories matching ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\$ without ./.. segments, got: ${PREFIXES}" >&2
+            exit 1
+          fi
 
       - name: Mint GitHub App installation token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
@@ -112,6 +153,72 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
           fetch-depth: 0
+
+      # Dieselben Pruefungen schon VOR release-please, gegen den ausgecheckten
+      # HEAD (bei einem Release-Merge ist das der Release-Commit): ohne
+      # gueltiges Untermodul entsteht gar kein Release und kein Float-Tag. Die
+      # Pruefung nach dem Release (Schritt "Tag Go submodules") bleibt, denn
+      # zwischen Laufbeginn und Release kann ein weiterer Commit landen.
+      # Folge: Eine verletzte Regel (replace, falsche module-Zeile) macht jeden
+      # Lauf auf dem Default-Branch rot, bis sie behoben ist.
+      - name: Pre-check Go submodules
+        if: inputs.submodule_tag_prefixes != '[]'
+        env:
+          PREFIXES: ${{ inputs.submodule_tag_prefixes }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1" >&2
+            exit 1
+          }
+          # --- check_prefix: identisch im Schritt "Pre-check Go submodules" und in
+          # "Tag Go submodules" (tests/shell/semantic-release-submodule-tags.bats
+          # prueft, dass beide Fassungen gleich sind).
+          # check_prefix <commit> <praefix> <major oder leer>
+          check_prefix() {
+            local commit="$1" p="$2" major="$3" entry mode mod base n
+            entry="$(git ls-tree "$commit" -- "${p}/go.mod" </dev/null)"
+            if [[ -z "$entry" ]]; then
+              fail "${p}/go.mod does not exist in ${commit}"
+            fi
+            mode="${entry%% *}"
+            if [[ "$mode" != "100644" && "$mode" != "100755" ]]; then
+              fail "${p}/go.mod is not a regular file in ${commit} (mode ${mode})"
+            fi
+            if git show "${commit}:${p}/go.mod" </dev/null | grep -Eq '^[[:space:]]*replace([[:space:]]|\()'; then
+              fail "${p}/go.mod contains a replace directive; a published submodule must not have one (Go ignores it for consumers and it leaks a local path)"
+            fi
+            # Die module-Zeile muss auf den Pfad im Repo enden (ab Major 2 mit
+            # /vN), sonst findet Go das Tag <praefix>/vX.Y.Z nicht.
+            mod="$(git show "${commit}:${p}/go.mod" </dev/null | sed -n -E 's/^[[:space:]]*module[[:space:]]+"?([^"[:space:]]+)"?.*/\1/p' | head -n1)"
+            if [[ -z "$mod" ]]; then
+              fail "${p}/go.mod has no module line"
+            fi
+            if [[ -n "$major" ]]; then
+              if (( major >= 2 )); then
+                [[ "$mod" == */"${p}/v${major}" ]] \
+                  || fail "module path '${mod}' in ${p}/go.mod must end in /${p}/v${major} for a v${major} release"
+              else
+                [[ "$mod" == */"${p}" ]] \
+                  || fail "module path '${mod}' in ${p}/go.mod must end in /${p} for a v${major} release"
+              fi
+            else
+              base="$mod"
+              if [[ "$mod" =~ /v([0-9]+)$ ]] && (( BASH_REMATCH[1] >= 2 )); then
+                n="${BASH_REMATCH[1]}"
+                base="${mod%/v"$n"}"
+              fi
+              [[ "$base" == */"${p}" ]] \
+                || fail "module path '${mod}' in ${p}/go.mod must end in /${p} (or /${p}/vN for N >= 2)"
+            fi
+          }
+
+          target="$(git rev-parse HEAD)"
+          mapfile -t prefixes < <(jq -r '.[]' <<<"$PREFIXES")
+          for p in ${prefixes[@]+"${prefixes[@]}"}; do
+            check_prefix "$target" "$p" ""
+            echo "ok: ${p}/go.mod present, no replace, module path fits (HEAD ${target})"
+          done
 
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         id: release
@@ -212,6 +319,136 @@ jobs:
             echo "minor_tag=$MINOR_TAG"
           } >> "$GITHUB_OUTPUT"
 
+      # Go findet ein Untermodul nur ueber ein Tag `<verzeichnis>/vX.Y.Z` auf dem
+      # Commit, der `<verzeichnis>/go.mod` traegt. Das Ziel ist wie beim
+      # Float-Schritt der Release-Commit (aus dem Release-Tag, NICHT der
+      # ausgecheckte HEAD).
+      #
+      # Erst werden ALLE Praefixe geprueft, dann getaggt: ein Fehler beim
+      # zweiten Praefix laesst kein halbes Ergebnis zurueck. Ein `replace` im
+      # go.mod des Untermoduls haette fuer Verbraucher keine Wirkung (Go wertet
+      # `replace` nur im Hauptmodul aus) und verraete einen lokalen Pfad.
+      #
+      # Die Tags sind Versionen und werden NIE verschoben (kein `--force`):
+      # existiert ein Tag auf demselben Commit, ist der Schritt ein No-op fuer
+      # dieses Tag (Wiederholung); auf einem anderen Commit ist es ein Fehler.
+      #
+      # Im Trockenlauf wird nur geprueft (gegen HEAD) und nichts getaggt.
+      #
+      # Grenze: nach einem Fehlschlag laeuft ein erneuter Lauf desselben
+      # Commits mit `release_created=false` und ueberspringt den Schritt; die
+      # Fehlermeldung nennt dann die Befehle fuer das Nachholen von Hand.
+      - name: Tag Go submodules
+        id: submodule
+        if: |
+          inputs.submodule_tag_prefixes != '[]' &&
+          (inputs.dry_run == true || steps.release.outputs.release_created == 'true')
+        env:
+          PREFIXES: ${{ inputs.submodule_tag_prefixes }}
+          NEW_TAG: ${{ steps.release.outputs.tag_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1" >&2
+            exit 1
+          }
+          if [[ "$DRY_RUN" == "true" ]]; then
+            target="$(git rev-parse HEAD)"
+            echo "Dry run: checking go.mod files at HEAD ${target}, no tags will be created"
+          else
+            if [[ ! "$NEW_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              fail "release tag '${NEW_TAG}' is not vX.Y.Z; refusing to derive submodule tags from it"
+            fi
+            git fetch --no-tags --force origin \
+              "refs/tags/${NEW_TAG}:refs/tags/${NEW_TAG}" 2>/dev/null || true
+            if ! target=$(git rev-list -n1 "$NEW_TAG" 2>/dev/null) || [[ -z "$target" ]]; then
+              fail "release tag ${NEW_TAG} not found — refusing to guess a target"
+            fi
+          fi
+
+          # Namen vorab einlesen: nichts in den Schleifen liest von stdin.
+          mapfile -t prefixes < <(jq -r '.[]' <<<"$PREFIXES")
+
+          # --- check_prefix: identisch im Schritt "Pre-check Go submodules" und in
+          # "Tag Go submodules" (tests/shell/semantic-release-submodule-tags.bats
+          # prueft, dass beide Fassungen gleich sind).
+          # check_prefix <commit> <praefix> <major oder leer>
+          check_prefix() {
+            local commit="$1" p="$2" major="$3" entry mode mod base n
+            entry="$(git ls-tree "$commit" -- "${p}/go.mod" </dev/null)"
+            if [[ -z "$entry" ]]; then
+              fail "${p}/go.mod does not exist in ${commit}"
+            fi
+            mode="${entry%% *}"
+            if [[ "$mode" != "100644" && "$mode" != "100755" ]]; then
+              fail "${p}/go.mod is not a regular file in ${commit} (mode ${mode})"
+            fi
+            if git show "${commit}:${p}/go.mod" </dev/null | grep -Eq '^[[:space:]]*replace([[:space:]]|\()'; then
+              fail "${p}/go.mod contains a replace directive; a published submodule must not have one (Go ignores it for consumers and it leaks a local path)"
+            fi
+            # Die module-Zeile muss auf den Pfad im Repo enden (ab Major 2 mit
+            # /vN), sonst findet Go das Tag <praefix>/vX.Y.Z nicht.
+            mod="$(git show "${commit}:${p}/go.mod" </dev/null | sed -n -E 's/^[[:space:]]*module[[:space:]]+"?([^"[:space:]]+)"?.*/\1/p' | head -n1)"
+            if [[ -z "$mod" ]]; then
+              fail "${p}/go.mod has no module line"
+            fi
+            if [[ -n "$major" ]]; then
+              if (( major >= 2 )); then
+                [[ "$mod" == */"${p}/v${major}" ]] \
+                  || fail "module path '${mod}' in ${p}/go.mod must end in /${p}/v${major} for a v${major} release"
+              else
+                [[ "$mod" == */"${p}" ]] \
+                  || fail "module path '${mod}' in ${p}/go.mod must end in /${p} for a v${major} release"
+              fi
+            else
+              base="$mod"
+              if [[ "$mod" =~ /v([0-9]+)$ ]] && (( BASH_REMATCH[1] >= 2 )); then
+                n="${BASH_REMATCH[1]}"
+                base="${mod%/v"$n"}"
+              fi
+              [[ "$base" == */"${p}" ]] \
+                || fail "module path '${mod}' in ${p}/go.mod must end in /${p} (or /${p}/vN for N >= 2)"
+            fi
+          }
+
+          # Phase 1: pruefen, nichts veraendern.
+          major="${NEW_TAG#v}"
+          major="${major%%.*}"
+          [[ "$DRY_RUN" == "true" ]] && major=""
+          for p in ${prefixes[@]+"${prefixes[@]}"}; do
+            check_prefix "$target" "$p" "$major"
+            echo "ok: ${p}/go.mod present, no replace, module path fits"
+          done
+
+          # Phase 2: taggen, pushen, zurueckpruefen.
+          created=()
+          if [[ "$DRY_RUN" != "true" ]]; then
+            for p in ${prefixes[@]+"${prefixes[@]}"}; do
+              sub="${p}/${NEW_TAG}"
+              remote="$(git ls-remote --tags origin "refs/tags/${sub}" </dev/null | cut -f1)"
+              if [[ -n "$remote" ]]; then
+                if [[ "$remote" != "$target" ]]; then
+                  fail "tag ${sub} already exists at ${remote}, not at the release commit ${target}; tags are never moved. Resolve by hand."
+                fi
+                echo "tag ${sub} already at ${target}"
+              else
+                git tag "$sub" "$target"
+                if ! git push origin "refs/tags/${sub}" </dev/null; then
+                  fail "pushing ${sub} failed. After fixing the cause: git tag ${sub} ${target} && git push origin refs/tags/${sub}"
+                fi
+              fi
+              # Rueckprobe statt Vertrauen, wie beim Float-Schritt.
+              git fetch --no-tags --force origin "refs/tags/${sub}:refs/tags/${sub}" </dev/null 2>/dev/null || true
+              got="$(git rev-list -n1 "$sub")"
+              if [[ "$got" != "$target" ]]; then
+                fail "${sub} points at ${got}, expected ${target}"
+              fi
+              created+=("$sub")
+            done
+          fi
+          echo "submodule_tags=$(jq -cn '$ARGS.positional' --args ${created[@]+"${created[@]}"})" >> "$GITHUB_OUTPUT"
+
       - name: Summary
         if: inputs.dry_run == false
         env:
@@ -224,6 +461,7 @@ jobs:
           HTML_URL: ${{ steps.release.outputs.html_url }}
           MAJ: ${{ steps.float.outputs.major_tag }}
           MIN: ${{ steps.float.outputs.minor_tag }}
+          SUBTAGS: ${{ steps.submodule.outputs.submodule_tags }}
           REPO: ${{ github.repository }}
         run: |
           # Alle Release-Tags des Laufs, Wurzel- und Unterpakete. Faellt auf TAG
@@ -292,5 +530,6 @@ jobs:
             echo "|---|---|"
             echo "| New version | \`${tags:-none}\` |"
             echo "| Floating tags | ${float_cell} |"
+            echo "| Submodule tags | $(jq -r 'if length == 0 then "—" else map("`" + . + "`") | join(" · ") end' <<<"${SUBTAGS:-[]}" 2>/dev/null || echo "—") |"
             echo "| Release URL | ${url_cell} |"
           } >> "$GITHUB_STEP_SUMMARY" || true

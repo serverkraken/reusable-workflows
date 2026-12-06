@@ -939,6 +939,36 @@ jobs:
           fi
           echo "python-wheel: falsche Version, fehlschlagender Build und Prerelease-Tag je aus der beabsichtigten Pruefung abgelehnt"
 
+  # ----- semantic-release: submodule_tag_prefixes fail-paths -----
+  # Trockenlauf: ein replace im go.mod des Untermoduls macht den Job rot, bevor
+  # irgendein Tag entsteht. Die Eingabe-Validierung (`..`, absolute Pfade, ...)
+  # ist in tests/shell/semantic-release-submodule-tags.bats abgedeckt; dass der
+  # Lauf an SEINER Pruefung scheitert, belegt der gruene Gegenpol
+  # der vorhandene Trockenlauf test-semantic-release-dry-run in integration.yml
+  # (gleiche Eingabe mit dem Fixture ohne replace).
+  test-semantic-release-submodule-replace:
+    uses: ./.github/workflows/semantic-release.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      dry_run: true
+      submodule_tag_prefixes: '["tests/fixtures/semantic-release-submodule/replace"]'
+
+  assert-semantic-release-submodule-replace:
+    needs: test-semantic-release-submodule-replace
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert the replace directive made the run fail
+        env:
+          RESULT: ${{ needs.test-semantic-release-submodule-replace.result }}
+        run: |
+          if [[ "$RESULT" != "failure" ]]; then
+            echo "::error::semantic-release mit replace im go.mod: erwartet failure, erhalten: ${RESULT}" >&2
+            exit 1
+          fi
+          echo "semantic-release: replace im go.mod des Untermoduls abgelehnt"
+
   # ----- cleanup-images: fail-path -----
   # Empty runs_on array forces atom-level input-validation failure (matrix
   # evaluation requires non-empty input).
@@ -1913,6 +1943,7 @@ jobs:
       - assert-mise-run-rejections
       - assert-npm-publish-rejections
       - assert-python-wheel-rejections
+      - assert-semantic-release-submodule-replace
       - assert-cleanup-images-fail
       - assert-docker-build-multi-fail
       - assert-goreleaser-fail

@@ -1336,3 +1336,32 @@ Ohne `tag_name` baut und prüft der Lauf nur (für die PR-CI); mit `dry_run: tru
 - `tag_name` ist der **exakte** Name des bestehenden Release-Tags (`v1.0.0`) und wird wörtlich für Release-Suche und Upload benutzt; es wird nichts geraten (`1.0.0` findet kein Release `v1.0.0`, `release_missing`). Der Versionsvergleich mit dem Wheel-Dateinamen lässt ein führendes `v` weg.
 - Der Upload läuft **ohne `--clobber`**: ein Asset wird nie überschrieben. Existiert ein Asset gleichen Namens mit **gleichem sha256** (Feld `digest` der Release-API), ist das eine Wiederholung nach einem frühen Fehlschlag: der Lauf ist ein grüner No-op mit Hinweis (`uploaded=true`, nichts hochgeladen). Anderer oder unbekannter Digest, ein fehlgeschlagener Upload und ein fehlendes Asset in der Rückprobe sind `upload_failed`; ohne Release ist es `release_missing`.
 - Zustand: uv-Cache, Python-Installationen und Werkzeuge liegen unter `$RUNNER_TEMP/python-wheel` und werden am Ende entfernt; `UV_LINK_MODE=copy` umgeht den reflink-Fehler von uv auf dem arm64-Pool.
+
+## 16. Go-Untermodule taggen (`submodule_tag_prefixes`)
+
+Ein Go-Modul in einem Unterverzeichnis (etwa `sdk/go` mit eigener `go.mod`) wird von Go nur über ein Tag `<verzeichnis>/vX.Y.Z` gefunden, das auf den Commit mit `<verzeichnis>/go.mod` zeigt. Das Atom `semantic-release.yml` setzt dieses Tag nach einem erzeugten Release auf denselben Commit wie das Release-Tag. Vertrag: [`contracts.md`](contracts.md#semantic-releaseyml).
+
+### Aufruf
+
+```yaml
+jobs:
+  release:
+    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v4
+    secrets: inherit
+    with:
+      submodule_tag_prefixes: '["sdk/go"]'
+```
+
+Die Ausgabe `submodule_tags` nennt die gesetzten Tags (`["sdk/go/v1.0.0"]`).
+
+### Verhalten
+
+- Die Liste wird **vor** dem Release geprüft (Muster `^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`, kein `..`, keine Duplikate, höchstens 10); eine fehlerhafte Eingabe fällt so nicht erst nach Release und Tag auf.
+- Das Ziel ist der Release-Commit, ermittelt aus dem Release-Tag (nicht der ausgecheckte HEAD), wie beim Float-Schritt. Der Schritt läuft nach dem Float-Schritt und stört `v1`/`v1.0` nicht.
+- Die Prüfung läuft **zweimal**: im Schritt `Pre-check Go submodules` gegen den ausgecheckten HEAD **vor** release-please (ohne gültiges Untermodul entsteht kein Release und kein Float-Tag; Folge: eine verletzte Regel macht jeden Lauf auf dem Default-Branch rot, bis sie behoben ist) und nach dem Release gegen den Release-Commit (zwischen Laufbeginn und Release kann ein weiterer Commit landen). Beide Schritte tragen denselben Text der Funktion `check_prefix` (ein bats-Test prüft die Gleichheit).
+- Geprüft wird je Präfix: `<präfix>/go.mod` existiert als normale Datei, enthält kein `replace` (Go wertet `replace` nur im Hauptmodul aus; im Untermodul verriete es einen lokalen Pfad) und seine `module`-Zeile endet auf `/<präfix>`, ab Major 2 auf `/<präfix>/vN` (N aus `tag_name`; vor dem Release, ohne Tag, ist `/vN` mit N ≥ 2 erlaubt). Sonst findet Go das Tag nicht. Erst werden **alle** Präfixe geprüft, dann getaggt (kein halbes Ergebnis).
+- Die Tags sind Versionen und werden nie verschoben (kein `--force`): ein vorhandenes Tag auf demselben Commit ist ein No-op, auf einem anderen Commit ein Fehler. Nach dem Push folgt eine Rückprobe wie beim Float-Schritt. Prerelease-Tags (`v1.0.0-rc.1`) werden mitgetaggt.
+- Das Tag wird mit dem vorhandenen App-Token des Atoms gepusht; es braucht keine weiteren Secrets oder Rechte.
+- Mit `dry_run: true` laufen nur die `go.mod`-Prüfungen (gegen den ausgecheckten HEAD); es entsteht kein Tag.
+- **Grenze:** Scheitert der Schritt nach dem Release (etwa beim Push), überspringt ein erneuter Lauf desselben Commits ihn, weil `release_created` dann `false` ist. Die Fehlermeldung nennt die Befehle zum Nachholen von Hand (`git tag <präfix>/vX.Y.Z <commit> && git push origin refs/tags/<präfix>/vX.Y.Z`).
+- Verbraucher brauchen für ein privates Repo `GOPRIVATE=github.com/<org>/*` und Zugriff auf das Repo.

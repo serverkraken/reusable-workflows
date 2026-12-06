@@ -1358,6 +1358,14 @@ jobs:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
       runs_on: '["ubuntu-latest"]'
       dry_run: true
+      # Untermodul-Tags: der Trockenlauf prueft nur das go.mod des Fixtures
+      # (vorhanden, kein replace, gegen HEAD) und taggt nichts. Das echte Taggen
+      # deckt tests/shell/semantic-release-submodule-tags.bats ab; ein Release
+      # laesst sich in der PR-CI nicht ausloesen. Der Fehlerpfad (replace) steht
+      # in failure-paths-nightly.yml. Kein eigener Aufruf des Atoms: seine
+      # concurrency-Gruppe ist je Ref gleich, ein dritter wartender Aufruf im
+      # selben Lauf bricht einen der anderen ab.
+      submodule_tag_prefixes: '["tests/fixtures/semantic-release-submodule/ok"]'
 
   assert-semantic-release-outputs:
     needs: test-semantic-release-dry-run
@@ -1370,6 +1378,7 @@ jobs:
           RELEASES: ${{ needs.test-semantic-release-dry-run.outputs.releases }}
           CREATED: ${{ needs.test-semantic-release-dry-run.outputs.release_created }}
           TAG: ${{ needs.test-semantic-release-dry-run.outputs.tag_name }}
+          SUBMODULE_TAGS: ${{ needs.test-semantic-release-dry-run.outputs.submodule_tags }}
         run: |
           set -euo pipefail
 
@@ -1386,6 +1395,12 @@ jobs:
           # Releasebares an" ist ein voellig gueltiger Zustand. Geprueft wird
           # deshalb die INVARIANTE zwischen dem Boolean und den Listen — die
           # gilt in beiden Zustaenden und ist in beiden verletzbar.
+          # Ein Trockenlauf legt nie ein Untermodul-Tag an (die Pruefung der
+          # go.mod des Fixtures lief, sonst waere der Job rot).
+          if [[ "$SUBMODULE_TAGS" != "[]" ]]; then
+            echo "::error::semantic-release dry run: submodule_tags='${SUBMODULE_TAGS}' (erwartet [])" >&2
+            exit 1
+          fi
           jq -e 'type == "array"' <<< "$PATHS" > /dev/null
           jq -e 'type == "object"' <<< "$RELEASES" > /dev/null
           # every released path has a map entry and vice versa

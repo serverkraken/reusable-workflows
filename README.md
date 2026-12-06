@@ -113,7 +113,7 @@ jobs:
 | Atom                         | Zweck                                                          |
 |------------------------------|----------------------------------------------------------------|
 | `release.yml`                | Orchestrator: release-please → Build → Sign/Attest/SBOM → Scan |
-| `semantic-release.yml`       | release-please + wandernde Major-/Minor-Tags                   |
+| `semantic-release.yml`       | release-please + wandernde Major-/Minor-Tags; optional Tags für Go-Untermodule (`submodule_tag_prefixes`) |
 | `docker-build.yml`           | Multi-Arch-Build + Cosign + Attestation + SBOM                 |
 | `docker-build-multi.yml`     | Matrix über mehrere Dockerfiles pro Repo                       |
 | `goreleaser.yml`             | goreleaser-Wrapper für CLI-Binary-Releases                     |

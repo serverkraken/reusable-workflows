@@ -43,7 +43,7 @@ No emoji. Only the glyphs above.
 | `npm-publish` | Working dir; registry; table `\| Package \| Version \| Mode \|`; file list of the tarball (`\| File \| Bytes \|`, max 200 rows, file names reduced to a safe character set) |
 | `python-wheel` | Working dir; table `\| Field \| Value \|` (wheel, version, size, SHA-256, tag); after an upload a `### python-wheel upload` block with result and release URL |
 | `osm-extract` | Artifact ref; digest; source and data timestamp; bbox; object counts; extract size |
-| `semantic-release` | Old → new version; bump type; release URL (or "no release" if idle) |
+| `semantic-release` | Old → new version; bump type; floating tags; submodule tags (`—` when none); release URL (or "no release" if idle) |
 | `goreleaser` | Tag; artifact count; release URL |
 | `cleanup-images` | Table `\| Rule \| Kept \| Deleted \|` |
 | `onboard`, `onboard-sweep`, `drift-check` | Current body stays as-is; only the `## <atom>` header is prepended |

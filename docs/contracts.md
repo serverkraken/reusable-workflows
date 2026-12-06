@@ -548,6 +548,7 @@ category, and two artifacts of the same name are equally ambiguous.
 | input   | `release_please_config`         | string  | no       | `'release-please-config.json'`            | Path to release-please config |
 | input   | `release_please_manifest`       | string  | no       | `'.release-please-manifest.json'`         | Path to release-please manifest |
 | input   | `dry_run`                       | boolean | no       | `false`                                   | When true, run release-please without creating PRs/releases or moving floating tags (integration-test use only) |
+| input   | `submodule_tag_prefixes`        | string  | no       | `'[]'`                                    | JSON array of Go submodule directories (e.g. `'["sdk/go"]'`). Per prefix: `<prefix>/go.mod` must exist as a regular file, hold no `replace`, and its `module` line must end in `/<prefix>` (from major 2 on `/<prefix>/vN`, N from `tag_name`). Checked against HEAD **before** release-please runs (no release or floating tag without a valid submodule; a violation turns every run on the default branch red) and again against the release commit. Then `<prefix>/<tag_name>` (e.g. `sdk/go/v1.0.0`) is tagged on the release commit and pushed with the App token, with a read-back. Tags are never moved; an existing tag on another commit is an error. Entries match `^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$` (no `..`), max 10. With `dry_run` only the checks run, against HEAD. |
 | secret  | `release_please_app_client_id`  | —       | **yes**  | —                                         | GitHub App Client ID (e.g. `Iv23li…`) |
 | secret  | `release_please_app_private_key`| —       | **yes**  | —                                         | PEM-formatted App private key |
 | output  | `release_created`               | string  | —        | —                                         | `'true'` when a release was created |
@@ -556,6 +557,7 @@ category, and two artifacts of the same name are equally ambiguous.
 | output  | `minor_tag`                     | string  | —        | —                                         | e.g. `'v1.2'` |
 | output  | `paths_released`                | string  | —        | —                                         | JSON array of released package paths, e.g. `'["."]'`; `'[]'` when idle |
 | output  | `releases`                      | string  | —        | —                                         | JSON object `{"<path>":{"tag_name","version","major","minor"}}`; `'{}'` when idle |
+| output  | `submodule_tags`                | string  | —        | —                                         | JSON array of the submodule tags created or verified in this run, e.g. `'["sdk/go/v1.0.0"]'`; `'[]'` when none (also in a dry run) |
 
 ---
 
