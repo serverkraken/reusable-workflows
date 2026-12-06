@@ -2,7 +2,7 @@ apiVersion: arena.serverkraken.io/package/v1
 kind: Package
 identity:
   game: katalogtest
-  version: "0.0.1"
+  version: "0.0.1" # x-release-please-version
   workloadKind: GameServer
 compatibility:
   architectures:
@@ -54,3 +54,11 @@ data:
   format:
     family: katalogtest-state
     version: "1"
+capabilities:
+  - STATUS
+session:
+  kind: Round
+  emptyWhen: noConnections
+  terms:
+    team: Team
+    score: Frags

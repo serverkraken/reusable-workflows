@@ -3,7 +3,9 @@
 #
 # check: prueft das Manifest-Template gegen Tag und Paketidentitaet und schreibt version=<X.Y.Z>.
 # fill:  prueft wie check, ersetzt dann die Platzhalter <GAME_DIGEST> und <ADAPTER_DIGEST>
-#        textuell durch die Digests und prueft das Ergebnis.
+#        textuell durch die Digests und prueft das Ergebnis. OUT entsteht erst, wenn alles stimmt.
+#
+# Nur auf das Template anwenden, nie auf ein bereits gefuelltes Manifest.
 #
 # Eingabe (Umgebung):
 #   PACKAGE_API       muss 1 sein
@@ -11,7 +13,7 @@
 #   TAG               Release-Tag vX.Y.Z
 #   GAME              erwartetes identity.game
 #   PREFIX            ghcr.io/<owner>/<...>, Praefix von game- und adapter-Image
-#   YQ_IMAGE          Image mit yq (Standard unten, per Digest gepinnt)
+#   YQ_IMAGE          Image mit yq, name:tag@sha256:<64 hex> (Eingabe yq_image aus package.yml)
 #   GITHUB_OUTPUT     Ausgabedatei (nur check)
 #   GAME_DIGEST, ADAPTER_DIGEST   nur fill: je sha256:<64 hex>
 #   OUT               nur fill: Zieldatei
@@ -19,7 +21,8 @@
 # Tests:   tests/shell/package-manifest.bats
 #
 # Das Manifest wird genau einmal per yq in JSON gewandelt; alles Weitere prueft jq.
-# fill ersetzt textuell mit sed, damit die Datei nicht neu serialisiert wird.
+# fill ersetzt textuell mit sed. Die Nachpruefung ist daher textuell: sie erkennt
+# Platzhalter und Digests, aber keine Escape-Schreibweisen.
 set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 1; }
@@ -30,9 +33,7 @@ fail() { echo "::error::$*" >&2; exit 1; }
 : "${TAG:?TAG is required}"
 : "${GAME:?GAME is required}"
 : "${PREFIX:?PREFIX is required}"
-
-# renovate: datasource=docker depName=mikefarah/yq
-YQ_IMAGE="${YQ_IMAGE:-mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2}"
+: "${YQ_IMAGE:?YQ_IMAGE is required}"
 
 tag_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 digest_re='^sha256:[0-9a-f]{64}$'
@@ -53,7 +54,9 @@ validate() {
   local mdir mbase json game_ref adapter_ref
   mdir="$(cd "$(dirname "$MANIFEST")" && pwd)"
   mbase="$(basename "$MANIFEST")"
-  json="$(docker run --rm -v "$mdir:/in:ro" -w /in "$YQ_IMAGE" -o=json '.' "$mbase")" \
+  # Read-only, ohne Netz, ohne Capabilities: das fremde Image liest nur diese Datei.
+  json="$(docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+    -v "$mdir:/in:ro" -w /in "$YQ_IMAGE" -o=json '.' "$mbase")" \
     || fail "yq could not read $MANIFEST"
 
   [[ "$(jq -r '.identity.game' <<<"$json")" == "$GAME" ]] \
@@ -75,6 +78,7 @@ validate() {
 
 case "${1:-}" in
   check)
+    : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
     validate
     echo "version=${version}" >> "$GITHUB_OUTPUT"
     ;;
@@ -86,17 +90,22 @@ case "${1:-}" in
     [[ "$ADAPTER_DIGEST" =~ $digest_re ]] || fail "ADAPTER_DIGEST is not sha256:<64 hex>"
 
     validate
+
+    # Erst in eine Temp-Datei schreiben; OUT entsteht nur, wenn alle Pruefungen halten.
+    tmp_out="${OUT}.partial.$$"
     sed -e "s|<GAME_DIGEST>|${GAME_DIGEST}|g" \
         -e "s|<ADAPTER_DIGEST>|${ADAPTER_DIGEST}|g" \
-        "$MANIFEST" > "$OUT"
+        "$MANIFEST" > "$tmp_out"
 
-    filled="$(cat "$OUT")"
+    filled="$(cat "$tmp_out")"
     [[ "$filled" != *"<GAME_DIGEST>"* && "$filled" != *"<ADAPTER_DIGEST>"* ]] \
-      || fail "placeholder left in $OUT after fill"
+      || { rm -f "$tmp_out"; fail "placeholder left after fill"; }
     [[ "$(count_of "$filled" "game@${GAME_DIGEST}")" == 1 ]] \
-      || fail "game digest must appear exactly once in $OUT"
+      || { rm -f "$tmp_out"; fail "game digest must appear exactly once"; }
     [[ "$(count_of "$filled" "adapter@${ADAPTER_DIGEST}")" == 1 ]] \
-      || fail "adapter digest must appear exactly once in $OUT"
+      || { rm -f "$tmp_out"; fail "adapter digest must appear exactly once"; }
+
+    mv "$tmp_out" "$OUT"
     ;;
   *)
     fail "usage: package-manifest.sh check|fill"

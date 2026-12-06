@@ -13,5 +13,7 @@
     "defaults": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"cpu": "100m", "memory": "64Mi"}},
     "maximum": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}
   },
-  "data": {"mode": "data", "mountPath": "/data", "minSize": "1Gi", "format": {"family": "katalogtest-state", "version": "1"}}
+  "data": {"mode": "data", "mountPath": "/data", "minSize": "1Gi", "format": {"family": "katalogtest-state", "version": "1"}},
+  "capabilities": ["STATUS"],
+  "session": {"kind": "Round", "emptyWhen": "noConnections", "terms": {"team": "Team", "score": "Frags"}}
 }

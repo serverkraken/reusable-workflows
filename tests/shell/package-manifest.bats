@@ -1,8 +1,12 @@
 #!/usr/bin/env bats
 
-# Unit-Tests für scripts/package-manifest.sh. `docker` (yq) ist ein Stub: er gibt
-# die JSON-Fassung aus, die $YQ_JSON nennt. So braucht der Test kein yq, und
-# die CI hat keins. Die JSON-Fälle liegen unter fixtures/package-manifest/.
+# Unit-Tests für scripts/package-manifest.sh. `docker` (yq) ist ein Stub: er
+# protokolliert seine Argumente in $ARGLOG und gibt die JSON-Fassung aus, die
+# $YQ_JSON nennt. So braucht der Test kein yq, und die CI hat keins.
+#
+# fixtures/package-manifest/valid.json muss tests/fixtures/arena-package/
+# package.keyless.yaml entsprechen. Alle abweichenden Fälle entstehen per jq
+# aus valid.json, damit sich die beiden Quellen nicht auseinanderentwickeln.
 
 setup() {
   TESTDIR="$(mktemp -d)"
@@ -19,14 +23,13 @@ EOF
   export PATH="$BINDIR:$PATH" ARGLOG
 
   FIXTURES="$BATS_TEST_DIRNAME/fixtures/package-manifest"
-  MANIFEST="$BATS_TEST_DIRNAME/../fixtures/arena-package/package.keyless.yaml"
-  export MANIFEST
+  export MANIFEST="$BATS_TEST_DIRNAME/../fixtures/arena-package/package.keyless.yaml"
 
   export PACKAGE_API=1
   export TAG='v0.0.1'
   export GAME='katalogtest'
   export PREFIX='ghcr.io/serverkraken/reusable-workflows/test-package-keyless'
-  export YQ_IMAGE='mikefarah/yq:4.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000'
+  export YQ_IMAGE='mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2'
   export YQ_JSON="$FIXTURES/valid.json"
   export GITHUB_OUTPUT="$TESTDIR/out"; : > "$GITHUB_OUTPUT"
   export GAME_DIGEST="sha256:$(printf 'a%.0s' {1..64})"
@@ -40,59 +43,117 @@ teardown() {
   rm -rf "$TESTDIR"
 }
 
+# Leitet einen Fall aus valid.json ab: $1 = Name, $2 = jq-Filter.
+json_case() {
+  jq "$2" "$FIXTURES/valid.json" > "$TESTDIR/$1.json"
+  export YQ_JSON="$TESTDIR/$1.json"
+}
+
 @test "accepts the fixture for its tag" {
   run bash "$SCRIPT" check
   [ "$status" -eq 0 ]
   [[ "$(cat "$GITHUB_OUTPUT")" == *"version=0.0.1"* ]]
+  # Genau eine yq-Umwandlung, mit dem gepinnten Image und ohne Netz.
+  [ "$(wc -l < "$ARGLOG")" -eq 1 ]
+  [[ "$(cat "$ARGLOG")" == *"$YQ_IMAGE"* ]]
+  [[ "$(cat "$ARGLOG")" == *"--network none"* ]]
 }
 
 @test "refuses a version that is not the tag" {
   export TAG='v0.0.2'
   run bash "$SCRIPT" check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::"* ]]
+  [[ "$output" == *"::error::identity.version must be '0.0.2'"* ]]
 }
 
 @test "refuses another game" {
-  export YQ_JSON="$FIXTURES/other-game.json"
+  json_case other '.identity.game = "other"'
   run bash "$SCRIPT" check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::"* ]]
+  [[ "$output" == *"::error::identity.game must be 'katalogtest'"* ]]
 }
 
 @test "refuses a moving tag" {
   export TAG='v4'
+  json_case v4 '.identity.version = "4"'
   run bash "$SCRIPT" check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::"* ]]
+  [[ "$output" == *"::error::TAG 'v4' is not a plain release tag"* ]]
+  # Abbruch vor yq: die Tag-Regel läuft zuerst.
+  [ ! -s "$ARGLOG" ]
 }
 
 @test "refuses a prerelease tag" {
   export TAG='v0.0.1-rc1'
+  json_case rc '.identity.version = "0.0.1-rc1"'
   run bash "$SCRIPT" check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::"* ]]
+  [[ "$output" == *"::error::TAG 'v0.0.1-rc1' is not a plain release tag"* ]]
+  [ ! -s "$ARGLOG" ]
 }
 
 @test "refuses a foreign prefix" {
-  export YQ_JSON="$FIXTURES/foreign-prefix.json"
+  json_case prefix '.images[0].ref = "ghcr.io/evil/x/game@<GAME_DIGEST>"'
   run bash "$SCRIPT" check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::"* ]]
+  [[ "$output" == *"::error::images: server entry must be"* ]]
 }
 
 @test "refuses a third image" {
-  export YQ_JSON="$FIXTURES/third-image.json"
+  json_case third '.images += [{"name": "mod", "ref": "ghcr.io/serverkraken/reusable-workflows/test-package-keyless/mod@<GAME_DIGEST>", "role": "mod"}]'
   run bash "$SCRIPT" check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::"* ]]
+  [[ "$output" == *"::error::images must have exactly 2 entries"* ]]
 }
 
 @test "refuses a wrong image name" {
-  export YQ_JSON="$FIXTURES/wrong-image-name.json"
+  json_case name '.images[0].name = "game"'
   run bash "$SCRIPT" check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::"* ]]
+  [[ "$output" == *"::error::images: server entry must be"* ]]
+}
+
+@test "refuses a wrong image role" {
+  json_case role '.images[0].role = "adapter"'
+  run bash "$SCRIPT" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::images: server entry must be"* ]]
+}
+
+@test "refuses a wrong adapter entry" {
+  json_case adapter '.images[1].ref = "ghcr.io/evil/x/adapter@<ADAPTER_DIGEST>"'
+  run bash "$SCRIPT" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::images: adapter entry must be"* ]]
+}
+
+@test "refuses an adapter with the wrong role" {
+  json_case adapterrole '.images[1].role = "server"'
+  run bash "$SCRIPT" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::images: adapter entry must be"* ]]
+}
+
+@test "refuses an unknown package API" {
+  export PACKAGE_API=2
+  run bash "$SCRIPT" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::PACKAGE_API must be 1"* ]]
+}
+
+@test "refuses a missing YQ_IMAGE" {
+  unset YQ_IMAGE
+  run bash "$SCRIPT" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"YQ_IMAGE is required"* ]]
+  [ ! -s "$ARGLOG" ]
+}
+
+@test "refuses a missing GITHUB_OUTPUT" {
+  unset GITHUB_OUTPUT
+  run bash "$SCRIPT" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"GITHUB_OUTPUT is required"* ]]
 }
 
 @test "fill pins both digests and leaves no placeholder" {
@@ -110,13 +171,46 @@ teardown() {
   export GAME_DIGEST='sha256:not-a-digest'
   run bash "$SCRIPT" fill
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::"* ]]
-  [ ! -s "$OUT" ]
+  [[ "$output" == *"::error::GAME_DIGEST is not sha256:<64 hex>"* ]]
+  [ ! -e "$OUT" ]
 }
 
-@test "refuses an unknown package API" {
-  export PACKAGE_API=2
-  run bash "$SCRIPT" check
+@test "fill refuses a malformed adapter digest" {
+  export ADAPTER_DIGEST='sha256:ABCDEF'
+  run bash "$SCRIPT" fill
   [ "$status" -eq 1 ]
-  [[ "$output" == *"PACKAGE_API"* ]]
+  [[ "$output" == *"::error::ADAPTER_DIGEST is not sha256:<64 hex>"* ]]
+  [ ! -e "$OUT" ]
+}
+
+@test "fill refuses an invalid manifest before it writes anything" {
+  json_case other '.identity.game = "other"'
+  run bash "$SCRIPT" fill
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::identity.game must be 'katalogtest'"* ]]
+  [ ! -e "$OUT" ]
+}
+
+@test "fill refuses a duplicated placeholder" {
+  # Eine Kommentarzeile mit dem Platzhalter wird mitersetzt: die Zählprüfung
+  # muss das bemerken.
+  local dup="$TESTDIR/dup.yaml"
+  cp "$MANIFEST" "$dup"
+  printf '# game@<GAME_DIGEST>\n' >> "$dup"
+  export MANIFEST="$dup"
+  run bash "$SCRIPT" fill
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::game digest must appear exactly once"* ]]
+  [ ! -e "$OUT" ]
+}
+
+@test "fill refuses a duplicated adapter placeholder" {
+  local dup="$TESTDIR/dup.yaml"
+  cp "$MANIFEST" "$dup"
+  printf '# adapter@<ADAPTER_DIGEST>\n' >> "$dup"
+  export MANIFEST="$dup"
+  run bash "$SCRIPT" fill
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::adapter digest must appear exactly once"* ]]
+  [ ! -e "$OUT" ]
 }
