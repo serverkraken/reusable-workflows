@@ -61,6 +61,29 @@ oras_auth() {
     "$@" --username "$REGISTRY_USER" --password-stdin
 }
 
+# --- Sichtbarkeit vor dem Push --------------------------------------------------
+# Ein bestehendes Paket behaelt seine Sichtbarkeit beim Push. Ein oeffentliches Paket
+# eines privaten Repos wird deshalb vor dem Push abgelehnt. 404 heisst: neues Paket,
+# es erbt beim Anlegen die Sichtbarkeit des Repos und wird nach dem Push geprueft.
+repo_private="$(gh api "repos/${REPO}" --jq .private)" || fail "could not read repository visibility"
+[[ "$repo_private" == "true" || "$repo_private" == "false" ]] || fail "could not read repository visibility"
+owner_and_name="${REF#ghcr.io/}"
+owner="${owner_and_name%%/*}"
+pkg="${owner_and_name#*/}"
+enc="${pkg//\//%2F}"
+pkg_api="/orgs/${owner}/packages/container/${enc}"
+if [[ "$repo_private" == "true" ]]; then
+  errf="$(mktemp)"
+  trap 'rm -f "$errf"' EXIT
+  if vis="$(gh api "$pkg_api" --jq .visibility 2>"$errf")"; then
+    [[ "$vis" == "private" ]] || fail "package visibility is not private"
+  elif grep -q 'HTTP 404' "$errf"; then
+    : # neues Paket: wird nach dem Push geprueft
+  else
+    fail "could not read package visibility"
+  fi
+fi
+
 # --- Push -----------------------------------------------------------------------
 oras_auth push --artifact-type "$ARTIFACT_TYPE" \
   --annotation "org.opencontainers.image.source=https://github.com/${REPO}" \
@@ -87,22 +110,14 @@ jq -e --arg l "$LAYER_TYPE" --arg d "$file_digest" --argjson n "$file_size" \
 
 echo "published ${REF}:${TAG}@${digest}"
 
-# --- Sichtbarkeit ---------------------------------------------------------------
-# Ein Paket erbt beim ersten Push die Sichtbarkeit des verknuepften Repos
-# (Annotation image.source). Ein privates Repo muss ein privates Paket ergeben.
-# Ein oeffentliches Repo darf ein oeffentliches Paket haben.
-repo_private="$(gh api "repos/${REPO}" --jq .private)" || fail "could not read repository visibility"
+# --- Sichtbarkeit nach dem Push -------------------------------------------------
+# Ein neu angelegtes Paket erbt hier die Sichtbarkeit des privaten Repos (Annotation
+# image.source). Die Pruefung fängt auch einen Wettlauf zwischen Vorpruefung und Push.
 if [[ "$repo_private" == "false" ]]; then
   echo "::notice::package inherits public visibility from the public repository"
-elif [[ "$repo_private" == "true" ]]; then
-  owner_and_name="${REF#ghcr.io/}"
-  owner="${owner_and_name%%/*}"
-  pkg="${owner_and_name#*/}"
-  enc="${pkg//\//%2F}"
-  vis="$(gh api "/orgs/${owner}/packages/container/${enc}" --jq .visibility)" || fail "could not read package visibility"
-  [[ "$vis" == "private" ]] || fail "package visibility is not private"
 else
-  fail "could not read repository visibility"
+  vis="$(gh api "$pkg_api" --jq .visibility)" || fail "could not read package visibility"
+  [[ "$vis" == "private" ]] || fail "package visibility is not private"
 fi
 
 echo "digest=${digest}" >> "$GITHUB_OUTPUT"

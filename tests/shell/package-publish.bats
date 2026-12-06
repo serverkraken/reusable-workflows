@@ -35,7 +35,10 @@ EOF
 echo "gh $*" >> "$ARGLOG"
 case "$*" in
   *"/packages/container/"*)
-    [[ "${GH_PKG_EXIT:-0}" -eq 0 ]] || exit "$GH_PKG_EXIT"
+    # Aufrufzaehler: PKG_NEW=1 laesst den ersten Abruf mit 404 (neues Paket) scheitern.
+    n=$(cat "$PKGCOUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$PKGCOUNT"
+    if [[ "${PKG_NEW:-0}" == 1 && "$n" -eq 1 ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+    if [[ "${GH_PKG_EXIT:-0}" -ne 0 ]]; then echo "${PKG_STDERR:-}" >&2; exit "$GH_PKG_EXIT"; fi
     printf '%s\n' "${PKG_VIS-private}" ;;
   "api repos/"*)
     [[ "${GH_REPO_EXIT:-0}" -eq 0 ]] || exit "$GH_REPO_EXIT"
@@ -44,7 +47,8 @@ case "$*" in
 esac
 EOF
   chmod +x "$BINDIR/docker" "$BINDIR/gh"
-  export PATH="$BINDIR:$PATH" ARGLOG STDINLOG MANIFEST_FILE
+  PKGCOUNT="$TESTDIR/pkgcount"
+  export PATH="$BINDIR:$PATH" ARGLOG STDINLOG MANIFEST_FILE PKGCOUNT
 
   export WORK_DIR="$TESTDIR/work"
   mkdir -p "$WORK_DIR"
@@ -328,6 +332,39 @@ manifest_json() {
   GH_PKG_EXIT=1 run bash "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::could not read package visibility"* ]]
+}
+
+@test "refuses a public existing package of a private repository before the push" {
+  REPO_PRIVATE=true PKG_VIS=public run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::package visibility is not private"* ]]
+  refute_grep -q ' push ' "$ARGLOG"
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "pushes a new package of a private repository and checks it afterwards" {
+  PKG_NEW=1 PKG_VIS=private run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -q ' push ' "$ARGLOG"
+  grep -q '^digest=' "$GITHUB_OUTPUT"
+  [ "$(grep -c '/packages/container/' "$ARGLOG")" -eq 2 ]
+}
+
+@test "refuses a new package that turns out public after the push" {
+  PKG_NEW=1 PKG_VIS=public run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::package visibility is not private"* ]]
+  grep -q ' push ' "$ARGLOG"
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "an unreadable package visibility before the push aborts without push" {
+  GH_PKG_EXIT=1 PKG_STDERR="gh: Server Error (HTTP 500)" run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::could not read package visibility"* ]]
+  [[ "$output" != *"HTTP 500"* ]]
+  refute_grep -q ' push ' "$ARGLOG"
+  [ ! -s "$GITHUB_OUTPUT" ]
 }
 
 @test "url-encodes every slash of a nested package name" {
