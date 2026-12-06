@@ -1,6 +1,6 @@
 # Onboarding Status
 
-_Last updated by the onboarding workflow: 2026-12-06T22:12:17Z_
+_Last updated by the onboarding workflow: 2026-12-06T22:13:20Z_
 
 This document tracks which `serverkraken/*` repositories have been onboarded to the reusable-workflows catalog. The `onboard.yml` workflow updates rows for repos it touches. Run `scripts/seed-onboarding-status.sh` once to populate `not onboarded` rows for all org repos.
 
@@ -32,7 +32,7 @@ This document tracks which `serverkraken/*` repositories have been onboarded to 
 | serverkraken/smarthome-helm | 2026-10-29 | v4 | [PR](https://github.com/serverkraken/smarthome-helm/pull/8) | — | add-open, no-legacy | serverkraken/homelab-study |
 | serverkraken/smarthome-jukebox-go | 2026-12-06 | v4 | [PR](https://github.com/serverkraken/smarthome-jukebox-go/pull/81) | [PR](https://github.com/serverkraken/smarthome-jukebox-go/pull/82) | add-open, cleanup-open | — |
 | serverkraken/smarthome-jukebox | 2026-12-06 | v4 | [PR](https://github.com/serverkraken/smarthome-jukebox/pull/33) | — | add-open, no-legacy | — |
-| serverkraken/strassenfuchs-admin-dashboard | 2026-07-27 | v4 | [PR](https://github.com/serverkraken/strassenfuchs-admin-dashboard/pull/23) | [PR](https://github.com/serverkraken/strassenfuchs-admin-dashboard/pull/24) | add-open, cleanup-open | — |
+| serverkraken/strassenfuchs-admin-dashboard | 2026-12-06 | v4 | [PR](https://github.com/serverkraken/strassenfuchs-admin-dashboard/pull/47) | — | add-open, no-legacy | — |
 | serverkraken/strassenfuchs-map-station-generator | 2026-12-06 | v4 | [PR](https://github.com/serverkraken/strassenfuchs-map-station-generator/pull/25) | — | add-open, no-legacy | — |
 | serverkraken/strassenfuchs-tiles | 2026-12-06 | v4 | [PR](https://github.com/serverkraken/strassenfuchs-tiles/pull/13) | — | add-open, no-legacy | — |
 | serverkraken/strassenfuchs | 2026-06-08 | v4 | [PR](https://github.com/serverkraken/strassenfuchs/pull/28) | — | add-open, no-legacy | — |
