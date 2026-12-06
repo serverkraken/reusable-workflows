@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.39.0](https://github.com/serverkraken/reusable-workflows/compare/v4.38.0...v4.39.0) (2026-12-06)
+
+
+### Features
+
+* **npm-publish:** Atom veröffentlicht npm-Pakete nur nach GitHub Packages ([#477](https://github.com/serverkraken/reusable-workflows/issues/477)) ([465ee9a](https://github.com/serverkraken/reusable-workflows/commit/465ee9add6b3a544127b979991cf9a1797abcbe8))
+* **python-wheel:** Atom baut ein Wheel mit uv und hängt es an ein Release ([#478](https://github.com/serverkraken/reusable-workflows/issues/478)) ([aa06bc3](https://github.com/serverkraken/reusable-workflows/commit/aa06bc300b66ec7ed1580f60809b8ff506c21502))
+* **semantic-release:** Eingabe submodule_tag_prefixes taggt Go-Untermodule ([#479](https://github.com/serverkraken/reusable-workflows/issues/479)) ([2c2e174](https://github.com/serverkraken/reusable-workflows/commit/2c2e1747e900d44c6b06be9e31aaf22631b910fd))
+
+
+### Bug Fixes
+
+* **mise-run:** sigstore-Daten unter RUNNER_TEMP, Selbsttest auf self-hosted Runnern ([#480](https://github.com/serverkraken/reusable-workflows/issues/480)) ([97bce08](https://github.com/serverkraken/reusable-workflows/commit/97bce08dcdace05eee97c85f3e139f235406c799))
+
 ## [4.38.0](https://github.com/serverkraken/reusable-workflows/compare/v4.37.0...v4.38.0) (2026-12-05)
 
 
