@@ -186,6 +186,8 @@ jobs:
           # them, and delete the rest by id. Untagged objects are never touched
           # here — an orphaned layer costs storage, an unpullable release tag
           # costs an outage.
+          # Keine Fallback-Ausnahme hier: ein sha256-Signatur-Tag liegt nie auf dem
+          # Digest eines Release-Images, nur auf Signatur- oder Referrer-Manifesten.
           STABLE_IDS=$(jq -r --argjson keep "$KEEP" '
                 [ .[]
                   | select(.metadata.container.tags // [] | length > 0)

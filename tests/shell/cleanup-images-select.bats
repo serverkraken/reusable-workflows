@@ -239,10 +239,14 @@ kept() {
 }
 
 @test "fallback tags are deleted after the stable prune" {
-  local wf="$REPO_ROOT/.github/workflows/cleanup-images.yml" s f
-  s="$(rg -n 'name: Prune oldest stable' "$wf" | cut -d: -f1)"
-  f="$(rg -n 'name: Delete signature' "$wf" | cut -d: -f1)"
+  # grep statt rg: auf dem CI-Runner ist nur jq fuer bats installiert.
+  local wf="$REPO_ROOT/.github/workflows/cleanup-images.yml" s f if_line
+  s="$(grep -n 'name: Prune oldest stable' "$wf" | cut -d: -f1)"
+  f="$(grep -n 'name: Delete signature' "$wf" | cut -d: -f1)"
   [ -n "$s" ]
   [ -n "$f" ]
   [ "$f" -gt "$s" ]
+  # Der Schritt laeuft nur, wenn Fallback-IDs da sind, und nie mit always().
+  if_line="$(grep -A10 'name: Delete signature' "$wf" | grep -m1 'if:')"
+  [[ "$if_line" == *"if: steps.stale.outputs.fallback_ids != ''" ]]
 }
