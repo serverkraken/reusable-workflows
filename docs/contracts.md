@@ -430,6 +430,9 @@ Baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **ausschließlic
 | output | `package_name` | — | — | — | Name from package.json (e.g. `@owner/pkg`). Empty when the guard step never ran. |
 | output | `package_version` | — | — | — | Version from package.json. Empty when the guard step never ran. |
 | output | `published` | — | — | — | `true` when `npm publish` succeeded; `false` for a dry run. Empty when the job failed before. |
+
+---
+
 ### `python-wheel.yml`
 
 Baut ein Python-Paket des aufrufenden Repos mit `uv build --wheel` und hängt das Wheel als Asset an ein **bestehendes** GitHub-Release. Kein PyPI. Zwei Jobs: `build` (`contents: read`, führt den Build des Aufrufers aus) und `upload` (`contents: write`, führt keinen Code des Aufrufers aus, läuft nur mit `tag_name` und ohne `dry_run`). GitHub prüft die Rechte des Aufrufers für die ganze Datei, auch bei übersprungenem Job: Aufrufer gewähren `permissions: { contents: write }`. Secrets sind nicht nötig.

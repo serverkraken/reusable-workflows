@@ -1278,9 +1278,6 @@ jobs:
 ## 14. npm-Pakete nach GitHub Packages
 
 Das Atom `npm-publish.yml` baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **nur** nach GitHub Packages der Org (`https://npm.pkg.github.com`). Es veröffentlicht nie nach npmjs.org. Vertrag: [`contracts.md`](contracts.md#npm-publishyml).
-## 15. Python-Wheel als Release-Asset
-
-Das Atom `python-wheel.yml` baut ein Python-Paket des aufrufenden Repos mit `uv build --wheel` und hängt das Wheel als Asset an ein **bestehendes** GitHub-Release. Es gibt kein PyPI: das Wheel erscheint nur am Release des (privaten) Repos und erbt dessen Sichtbarkeit. Vertrag: [`contracts.md`](contracts.md#python-wheelyml).
 
 ### Aufruf
 
@@ -1310,6 +1307,15 @@ Zum Trockenlauf (`dry_run: true`) gelten dieselben Rechte; der Lauf packt nur un
 - Zustand: Benutzer- und globale npm-Konfiguration sind leere Dateien unter `$RUNNER_TEMP/npm-publish`, der npm-Cache liegt dort ebenfalls, alles wird am Ende entfernt. Eine `~/.npmrc` des Runners ist für Build und Skripte des Aufrufers nicht sichtbar, und nichts bleibt für den nächsten Lauf liegen.
 - Abhängigkeiten kommen aus der Standard-Registry; ein Paket, das Abhängigkeiten aus GitHub Packages braucht, ist hier nicht vorgesehen (das Token existiert im Build-Job nicht).
 - Das Atom führt Code des aufrufenden Repos aus (sein Build-Skript). Es gehört in Workflows, die nur Repo-eigene oder geprüfte Stände bauen, typisch nach einem Release.
+
+## 15. Python-Wheel als Release-Asset
+
+Das Atom `python-wheel.yml` baut ein Python-Paket des aufrufenden Repos mit `uv build --wheel` und hängt das Wheel als Asset an ein **bestehendes** GitHub-Release. Es gibt kein PyPI: das Wheel erscheint nur am Release des (privaten) Repos und erbt dessen Sichtbarkeit. Vertrag: [`contracts.md`](contracts.md#python-wheelyml).
+
+### Aufruf
+
+```yaml
+jobs:
   wheel:
     needs: release          # Aufruf des Atoms semantic-release
     if: needs.release.outputs.release_created == 'true'
