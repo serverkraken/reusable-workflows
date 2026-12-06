@@ -48,7 +48,7 @@ EOF
 
   export WORK_DIR="$TESTDIR/work"
   mkdir -p "$WORK_DIR"
-  : > "$WORK_DIR/package.yaml"
+  printf 'game: test\n' > "$WORK_DIR/package.yaml"
   export FILE="$WORK_DIR/package.yaml"
   export GITHUB_OUTPUT="$TESTDIR/out"; : > "$GITHUB_OUTPUT"
   export PACKAGE_API=1
@@ -61,19 +61,28 @@ EOF
   export GH_TOKEN='gh-token-value'
   SCRIPT="$BATS_TEST_DIRNAME/../../scripts/package-publish.sh"
   DIGEST_B="sha256:$(printf 'b%.0s' {1..64})"
-  LAYER_JSON='{"mediaType":"application/vnd.serverkraken.arena.manifest.v1+yaml","digest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","size":10}'
+  LAYER_MT='application/vnd.serverkraken.arena.manifest.v1+yaml'
+  FILE_SIZE="$(wc -c < "$FILE" | tr -d ' ')"
+  FILE_SHA="sha256:$(shasum -a 256 "$FILE" | cut -d' ' -f1)"
+  LAYER_JSON="$(layer_json "$LAYER_MT" "$FILE_SHA" "$FILE_SIZE")"
   manifest_json
 }
 teardown() { rm -rf "$TESTDIR"; }
 
+# Ein Layer-Eintrag im Manifest. Argumente: mediaType, digest, size.
+layer_json() {
+  printf '{"mediaType":"%s","digest":"%s","size":%s}' "$1" "$2" "$3"
+}
+
 # Schreibt das Manifest, das oras manifest fetch liefert. Argumente: mediaType,
-# artifactType, Layer-Liste (JSON, ohne Klammern). Ohne Argumente: gültiges Paket.
+# artifactType, Layer-Liste (JSON, ohne Klammern; leer ist erlaubt). Ohne Argumente:
+# gültiges Paket.
 manifest_json() {
   printf '{"schemaVersion":2,"mediaType":"%s","artifactType":"%s","config":{"mediaType":"application/vnd.oci.empty.v1+json","digest":"sha256:%s","size":2},"layers":[%s]}\n' \
     "${1:-application/vnd.oci.image.manifest.v1+json}" \
     "${2:-application/vnd.serverkraken.arena.package.v1}" \
     "$(printf 'e%.0s' {1..64})" \
-    "${3:-$LAYER_JSON}" > "$MANIFEST_FILE"
+    "${3-$LAYER_JSON}" > "$MANIFEST_FILE"
 }
 
 @test "pushes with the arena artifact type and the source annotation" {
@@ -86,6 +95,12 @@ manifest_json() {
   [ "$(grep ' push ' "$ARGLOG" | grep -o '[a-z.]*\.yaml:application/[a-z0-9.+-]*' | wc -l | tr -d ' ')" -eq 1 ]
 }
 
+@test "runs oras in the file directory as the calling user" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qF -- "docker run --rm -i --user $(id -u):$(id -g) -v $WORK_DIR:/workspace -w /workspace $ORAS_IMAGE push " "$ARGLOG"
+}
+
 @test "token reaches oras only on stdin" {
   REGISTRY_TOKEN=s3cr3t-token-value run bash "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -94,6 +109,12 @@ manifest_json() {
   grep -q -- "--password-stdin" "$ARGLOG"
   grep -q s3cr3t-token-value "$STDINLOG"
   refute_grep -q -e s3cr3t-token-value -e gh-token-value "$GITHUB_OUTPUT"
+}
+
+@test "an inherited xtrace does not print the token" {
+  REGISTRY_TOKEN=s3cr3t-token-value run bash -x "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"s3cr3t-token-value"* ]]
 }
 
 @test "every registry call logs in with the user and the stdin token" {
@@ -115,6 +136,67 @@ manifest_json() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::manifest must have exactly one manifest layer"* ]]
   [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a manifest without a manifest layer" {
+  manifest_json application/vnd.oci.image.manifest.v1+json application/vnd.serverkraken.arena.package.v1 ""
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::manifest must have exactly one manifest layer"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a manifest whose only layer has another type" {
+  manifest_json application/vnd.oci.image.manifest.v1+json application/vnd.serverkraken.arena.package.v1 \
+    "$(layer_json application/vnd.oci.image.layer.v1.tar "$FILE_SHA" "$FILE_SIZE")"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::manifest must have exactly one manifest layer"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "accepts an additional layer of another type" {
+  manifest_json application/vnd.oci.image.manifest.v1+json application/vnd.serverkraken.arena.package.v1 \
+    "$LAYER_JSON,$(layer_json application/vnd.oci.image.layer.v1.tar "$FILE_SHA" "$FILE_SIZE")"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -q '^digest=' "$GITHUB_OUTPUT"
+}
+
+@test "refuses a manifest layer with a wrong digest" {
+  manifest_json application/vnd.oci.image.manifest.v1+json application/vnd.serverkraken.arena.package.v1 \
+    "$(layer_json "$LAYER_MT" "sha256:$(printf 'd%.0s' {1..64})" "$FILE_SIZE")"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::manifest layer does not match the file"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a manifest layer with the right digest and a wrong size" {
+  manifest_json application/vnd.oci.image.manifest.v1+json application/vnd.serverkraken.arena.package.v1 \
+    "$(layer_json "$LAYER_MT" "$FILE_SHA" "$((FILE_SIZE + 1))")"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::manifest layer does not match the file"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a file above the manifest layer limit before any registry call" {
+  head -c 1048564 /dev/zero > "$FILE"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::FILE exceeds the manifest layer limit"* ]]
+  [ ! -s "$ARGLOG" ]
+}
+
+@test "accepts a file at the manifest layer limit" {
+  head -c 1048563 /dev/zero > "$FILE"
+  local digest
+  digest="sha256:$(shasum -a 256 "$FILE" | cut -d' ' -f1)"
+  manifest_json application/vnd.oci.image.manifest.v1+json application/vnd.serverkraken.arena.package.v1 \
+    "$(layer_json "$LAYER_MT" "$digest" 1048563)"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
 }
 
 @test "refuses a manifest that is not JSON" {
@@ -164,11 +246,31 @@ manifest_json() {
   [ ! -s "$GITHUB_OUTPUT" ]
 }
 
+@test "refuses a malformed registry digest" {
+  for d in "sha256:xyz" "sha512:$(printf 'a%.0s' {1..128})" "sha256:$(printf 'B%.0s' {1..64})"; do
+    : > "$ARGLOG"
+    RESOLVE_OUT="$d" run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::registry returned no digest"* ]]
+    refute_grep -q ' manifest fetch ' "$ARGLOG"
+    [ ! -s "$GITHUB_OUTPUT" ]
+  done
+}
+
 @test "refuses a public package of a private repository" {
   REPO_PRIVATE=true PKG_VIS=public run bash "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::package visibility is not private"* ]]
   [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a package that is not private in a private repository" {
+  for v in null '' internal; do
+    REPO_PRIVATE=true PKG_VIS="$v" run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::package visibility is not private"* ]]
+    [ ! -s "$GITHUB_OUTPUT" ]
+  done
 }
 
 @test "public repository allows a public package" {
@@ -228,8 +330,8 @@ manifest_json() {
   [[ "$output" == *"::error::could not read package visibility"* ]]
 }
 
-@test "url-encodes a nested package name" {
-  REF=ghcr.io/serverkraken/gen/osm-x run bash "$SCRIPT"
+@test "url-encodes every slash of a nested package name" {
+  REF=ghcr.io/serverkraken/gen/sub/osm-x run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  grep -q -- "/orgs/serverkraken/packages/container/gen%2Fosm-x" "$ARGLOG"
+  grep -q -- "/orgs/serverkraken/packages/container/gen%2Fsub%2Fosm-x" "$ARGLOG"
 }

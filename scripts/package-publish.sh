@@ -46,6 +46,14 @@ ARTIFACT_TYPE="application/vnd.serverkraken.arena.package.v1"
 LAYER_TYPE="application/vnd.serverkraken.arena.manifest.v1+yaml"
 MANIFEST_TYPE="application/vnd.oci.image.manifest.v1+json"
 digest_re='^sha256:[0-9a-f]{64}$'
+# Obergrenze eines Manifest-Layers beim Lesen: 1 MiB abzueglich des Schluesselplatzes.
+MAX_LAYER_BYTES=1048563
+
+# Groesse und Digest der Datei vor dem Push: die Selbstpruefung vergleicht dagegen.
+file_size="$(wc -c < "$FILE")"
+file_size="${file_size//[[:space:]]/}"
+[[ "$file_size" -le "$MAX_LAYER_BYTES" ]] || fail "FILE exceeds the manifest layer limit"
+file_digest="sha256:$(shasum -a 256 "$FILE" | cut -d' ' -f1)"
 
 oras_auth() {
   printf '%s' "$REGISTRY_TOKEN" | docker run --rm -i --user "$(id -u):$(id -g)" \
@@ -73,6 +81,9 @@ jq -e --arg a "$ARTIFACT_TYPE" '.artifactType == $a' <<<"$manifest" >/dev/null \
   || fail "manifest has the wrong artifactType"
 jq -e --arg l "$LAYER_TYPE" '[.layers[] | select(.mediaType == $l)] | length == 1' <<<"$manifest" >/dev/null \
   || fail "manifest must have exactly one manifest layer"
+jq -e --arg l "$LAYER_TYPE" --arg d "$file_digest" --argjson n "$file_size" \
+  '[.layers[] | select(.mediaType == $l)][0] | .digest == $d and .size == $n' <<<"$manifest" >/dev/null \
+  || fail "manifest layer does not match the file"
 
 echo "published ${REF}:${TAG}@${digest}"
 
