@@ -154,6 +154,14 @@ jobs:
       # bliebe ein Standard-Verzeichnis unter $HOME fuer den naechsten Lauf
       # (und fuer andere Repos) stehen. Alles unter $RUNNER_TEMP, das die
       # Zusammenfassung am Ende entfernt.
+      #
+      # Auch die XDG-Verzeichnisse: jdx/mise-action prueft die Signaturen mit
+      # sigstore-js, das nach $XDG_DATA_HOME bzw. ~/.local/share schreibt. Auf
+      # den self-hosted Runnern ist $HOME nicht beschreibbar (`EACCES: mkdir
+      # '/home/runner/.local/share/sigstore-js/...'`); auf GitHub-hosted
+      # Runnern faellt das nie auf. HOME selbst bleibt unangetastet. Die Werte
+      # sind feste Pfade unter $RUNNER_TEMP, nichts aus Eingaben.
+      # Gegenprobe: nightly-runner-parity.yml (selfhosted-mise-run).
       - name: Isolate mise state
         working-directory: ${{ github.workspace }}
         run: |
@@ -162,7 +170,12 @@ jobs:
             echo "MISE_DATA_DIR=${RUNNER_TEMP}/mise/data"
             echo "MISE_CACHE_DIR=${RUNNER_TEMP}/mise/cache"
             echo "MISE_STATE_DIR=${RUNNER_TEMP}/mise/state"
+            echo "XDG_DATA_HOME=${RUNNER_TEMP}/mise/xdg/data"
+            echo "XDG_CACHE_HOME=${RUNNER_TEMP}/mise/xdg/cache"
+            echo "XDG_STATE_HOME=${RUNNER_TEMP}/mise/xdg/state"
+            echo "XDG_CONFIG_HOME=${RUNNER_TEMP}/mise/xdg/config"
           } >> "$GITHUB_ENV"
+          mkdir -p "${RUNNER_TEMP}/mise/xdg"/{data,cache,state,config}
 
       # mise per gepinnter Action; `install: false`, damit Vertrauen und
       # Installation unten sichtbar in eigenen Schritten laufen. Kein

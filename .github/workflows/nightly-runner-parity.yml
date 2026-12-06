@@ -26,6 +26,9 @@ permissions:
   contents: read
   packages: write
   id-token: write
+  # docker-build.yml verlangt es; fehlt es hier, endet der Lauf als
+  # startup_failure, bevor ein Job startet (so seit Tagen auf main).
+  pull-requests: write
 
 concurrency:
   group: nightly-runner-parity
@@ -52,7 +55,7 @@ jobs:
     # Waechter genau die Haelfte dessen, wofuer es diesen Nightly gibt: ein
     # rotes e2e faerbte zwar den Lauf, tauchte aber in der Zusammenfassung
     # nicht auf — und die ist das, was morgens jemand liest.
-    needs: [selfhosted-docker-build, selfhosted-e2e-kind]
+    needs: [selfhosted-docker-build, selfhosted-e2e-kind, selfhosted-mise-run]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -63,6 +66,8 @@ jobs:
           IMG: ${{ needs.selfhosted-docker-build.outputs.image_ref }}
           DIGEST: ${{ needs.selfhosted-docker-build.outputs.digest }}
           E2E: ${{ needs.selfhosted-e2e-kind.result }}
+          MISE_RESULT: ${{ needs.selfhosted-mise-run.result }}
+          MISE_PASSED: ${{ needs.selfhosted-mise-run.outputs.passed_count }}
         run: |
           set -euo pipefail
           fail=0
@@ -88,6 +93,12 @@ jobs:
             echo "::error::e2e-kind on the self-hosted pool ended as '$E2E'"
             fail=1
           fi
+          # mise-run: sigstore-js schreibt nach $XDG_DATA_HOME; ist $HOME auf dem
+          # Runner nicht beschreibbar, bricht schon "Setup mise" ab.
+          if [[ "$MISE_RESULT" != "success" || "$MISE_PASSED" != "2" ]]; then
+            echo "::error::mise-run on the self-hosted pool ended as '$MISE_RESULT' (passed_count='${MISE_PASSED}', expected 2)"
+            fail=1
+          fi
           {
             echo "## nightly-runner-parity"
             echo ""
@@ -99,6 +110,7 @@ jobs:
             echo "| image_ref | \`${IMG:-<none>}\` |"
             echo "| digest | \`${DIGEST:-<none>}\` |"
             echo "| e2e-kind | \`${E2E}\` |"
+            echo "| mise-run | \`${MISE_RESULT}\` (passed ${MISE_PASSED:-<none>}) |"
           } >> "$GITHUB_STEP_SUMMARY" || true
           exit "$fail"
 
@@ -113,3 +125,12 @@ jobs:
     with:
       script: tests/fixtures/kind-smoke/e2e.sh
       timeout_minutes: 15
+
+  # mise-run auf dem Pool, den Adopter erben (Atom-Standard-runs_on). Der Fehler,
+  # den nur persistente Runner zeigen: $HOME ist dort nicht beschreibbar, und
+  # sigstore-js (jdx/mise-action) legt seine TUF-Daten unter $XDG_DATA_HOME an.
+  selfhosted-mise-run:
+    uses: ./.github/workflows/mise-run.yml
+    with:
+      working_directory: tests/fixtures/mise-run
+      tasks: '["ok","isoliert"]'
