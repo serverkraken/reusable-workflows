@@ -38,7 +38,7 @@ Freigegeben wie empfohlen; so sind sie im Design umgesetzt:
 | secret | `release_please_app_client_id`, `release_please_app_private_key` | – | ja | – | App-Token für den Katalog-Checkout |
 | secret | `sops_age_key` | – | nein | – | nur bei `signing: key` nötig; fehlt er, bricht `sign-key` mit Meldung ab |
 | secret | `dockerhub_username`, `dockerhub_token` | – | nein | – | wie `docker-build.yml` |
-| output | `package_ref` | string | – | – | Form legt Task 9 im Vertrag fest |
+| output | `package_ref` | string | – | – | Form legt die Implementierung im Vertrag (`docs/contracts.md`) fest |
 | output | `package_digest` | string | – | – | `sha256:…` des Paket-Manifests |
 | output | `game_image`, `adapter_image` | string | – | – | `ref@sha256:…` mit Index-Digest |
 | output | `signing` | string | – | – | der verwendete Modus |
@@ -86,7 +86,7 @@ Die Logik liegt in Skripten mit bats-Tests (Katalog-Konvention):
 
 **Ziel der Herkunft:** Die Skripte kommen vom selben Commit wie der aufgerufene `package.yml`, nie von einem beweglichen Tag. Der Inline-Schritt `catalog-ref` in `guard` bestimmt diesen Commit und gibt ihn als `catalog_sha` aus. Jeder Job mit Katalog-Checkout (`guard`, `plan`, `publish`, `sign-*`) checkt den Katalog genau dort aus und bricht ab, wenn `git -C .catalog rev-parse HEAD` davon abweicht. `sign-keyless` gleicht zusätzlich den OIDC-Claim `job_workflow_sha` mit `catalog_sha` ab, bevor cosign läuft.
 
-**Offen:** Ob der Runner den Commit des aufgerufenen Workflows liefert, ist noch nicht belegt. Die Kandidaten in Reihenfolge: (a) ein Kontextwert des Workflows (`job.workflow_sha`); (b) der Ref aus der Aufruferdatei: genau eine `uses:`-Zeile mit vollem Tag, zu seinem Commit aufgelöst; bei einem lokalen Self-CI-Aufruf `./…` nimmt (b) `github.sha`. Die Festlegung geschieht in Task 9, Step 0. Lässt sich keiner belegen, gilt der Fallback: Die Skripte wandern inline in `package.yml`, und bats prüft die `run`-Rümpfe aus der YAML. Dann entfällt der Katalog-Checkout der Skripte, der Abgleich `catalog_sha` und der Claim-Vergleich. Ob der Mechanismus am echten Lauf hält, bestätigt der Testlauf (Prüfpunkt P11); erst dort zeigt sich, ob der Fallback nachträglich nötig wird.
+**Offen:** Ob der Runner den Commit des aufgerufenen Workflows liefert, ist noch nicht belegt. Die Kandidaten: (a) ein Kontextwert des Workflows (`job.workflow_sha`); (b) der Ref aus der Aufruferdatei, aufgelöst zu seinem Commit; bei einem lokalen Self-CI-Aufruf `./…` der Wert `github.sha`. Lässt sich keiner belegen, bringt der Fallback die Skripte inline in `package.yml`. Die Einzelheiten folgen bei Bedarf. Ob der Mechanismus im ersten echten Paket-Lauf hält, zeigt sich dort.
 
 **Skript-Schnittstelle:** Jedes Skript verlangt `PACKAGE_API=1` und bricht ab, wenn die Variable fehlt oder ungleich `1` ist. Eine inkompatible Schnittstelle zwischen Workflow und Skripten fällt damit laut auf, statt still falsch zu laufen.
 
@@ -108,7 +108,7 @@ Die Logik liegt in Skripten mit bats-Tests (Katalog-Konvention):
 - **Signatur-Format:** cosign v3.1.4 `sign`; je Digest (Spiel, Adapter, Paket) ein Bundle mit `artifactType` `application/vnd.dev.sigstore.bundle.v0.3+json`. Das Bundle trägt DSSE mit `predicateType` `https://sigstore.dev/cosign/sign/v1` und genau einen RFC-3161-Zeitstempel, in beiden Modi. Die Signatur geht auf den Index-Digest, nie `--recursive`. Vor dem ersten `cosign sign` meldet sich cosign bei GHCR an (`./.catalog/actions/ghcr-login`).
   - **keyless:** zusätzlich ein Tlog-Eintrag (`tlogEntries` mindestens eins) und ein SCT im Zertifikat. Das SAN lautet `https://github.com/serverkraken/reusable-workflows/.github/workflows/package.yml@refs/tags/vX.Y.Z`.
   - **key:** ohne Rekor, `tlogEntries` leer, mit `--signing-config configs/sigstore/signing-config-key.json`. Die Signing-Config enthält nur einen TSA-Dienst (`https://timestamp.sigstore.dev/api/v1/timestamp`) und keinen Rekor. Der Schlüssel wird mit SOPS entschlüsselt, nur in eine Shell-Variable gelesen (`COSIGN_PRIVATE_KEY`, `COSIGN_PASSWORD` leer), mit `--key env://COSIGN_PRIVATE_KEY` verwendet und danach gelöscht. Es entsteht keine Schlüsseldatei.
-- **Referrer oder Fallback-Tag (offen):** Ob GHCR das Bundle als Referrer ablegt oder als Fallback-Tag `sha256-<hex>`, ist nicht belegt; GHCR hat keine Referrers-API oder sie ist unvollständig. Die ersten Integrationsläufe und der Testlauf klären das. Bleibt beides offen, gilt der Bundle-Nachweis unten als maßgeblich.
+- **Referrer oder Fallback-Tag (offen):** Ob GHCR das Bundle als Referrer ablegt oder als Fallback-Tag `sha256-<hex>`, ist nicht belegt. Die ersten Integrationsläufe klären das. Gefährlicher Fall: Die Referrers-Antwort ist leer (200 mit leerer Liste), und ein Fallback-Tag `sha256-<hex>` existiert. Der Katalog-Nachweis kann dann grün sein, während die Prüfkette der Abnehmer kein Bundle findet (`NoBundle`). Tritt der Fall auf, wird gestoppt; die Entscheidung trifft der Projektverantwortliche (Kern-ADR-0123).
 - **Bundle-Nachweis:** nach dem Signieren prüft das Skript je Subjekt mit `oras discover --artifact-type application/vnd.dev.sigstore.bundle.v0.3+json`, dass mindestens ein Bundle da ist. Fehlt eines, bricht es ab, weil ein `NoBundle` nicht rückgängig zu machen ist.
 
 ## Jobs im Einzelnen
@@ -141,7 +141,7 @@ Concurrency des Atoms: `package-${{ github.repository }}-${{ inputs.tag || githu
   - Bewegliche Tags setzt `sign`, wenn signiert oder attestiert wird; sonst setzt sie `merge`.
   - `sign` signiert, attestiert und setzt danach die beweglichen Tags, ohne Checkout des Aufrufer-Repos und ohne SBOM.
 
-Restrisiko bis Release B: Ein handgeschriebener Aufrufer ohne Jobblock bekommt in `sign` und `id-token-check` die breiten Rechte seines Workflows. Vor Release B wird jede Fundstelle von `docker-build.yml@` in den Default-Branches der Org geprüft. Jede Stelle muss einen Block tragen oder namentlich ausgenommen sein.
+Restrisiko bis Release B: Ein handgeschriebener Aufrufer ohne Jobblock bekommt in `sign` und `id-token-check` die breiten Rechte seines Workflows. Vor Release B wird jede Fundstelle von `docker-build.yml@` im Default-Branch jedes Org-Repos geprüft. Jede Fundstelle trägt im selben Job einen `permissions:`-Block. Die Liste (Repo, Datei, Job, Block ja/nein) geht in den PR. Erwartet wird, dass keine Fundstelle ohne Block bleibt. Ist die Liste nicht leer, gibt es kein Release B, außer ein Repo wird namentlich ausgenommen.
 
 ## Aufräumen (`cleanup-images.yml`)
 
@@ -155,7 +155,7 @@ Ein Tag `sha256-<hex>` (mit oder ohne `.sig`, `.att`, `.sbom`) bleibt, solange d
   - Öffentliches Repo (`keyless`): Rechte `contents: read`, `packages: write`, `pull-requests: write`, `id-token: write`; `secrets: inherit`.
   - Privates Repo (`key`): dieselben Rechte **ohne** `id-token`; explizite Secrets mit `sops_age_key: ${{ secrets.SOPS_AGE_KEY }}`.
   - Kommentar in der Vorlage: „Voller Tag ist Pflicht, nie SHA, nie `@v4`: das SAN der Signatur trägt diesen Ref (Kern-ADR-0123). Renovate hebt die Zeile auf den nächsten vollen Tag; der Drift-Vergleich ignoriert den Tag.“
-- **Besitz der Aufruferzeile:** Renovate hebt `package.yml@vX.Y.Z` auf den jeweils nächsten vollen Tag, nie SHA, ohne Automerge (Regel im Org-Preset). Der Drift-Vergleich ersetzt in dieser einen `uses:`-Zeile nur `@v\d+\.\d+\.\d+` auf beiden Seiten durch `@vX.Y.Z`. Ein Wechsel auf SHA, Branch oder `@v4` bleibt als Drift sichtbar, ebenso jede andere Änderung der Datei, etwa an `permissions:`.
+- **Besitz der Aufruferzeile:** Renovate hebt `package.yml@vX.Y.Z` auf den jeweils nächsten vollen Tag, nie SHA, ohne Automerge. Die Regel liegt außerhalb des Katalogs, im Renovate-Preset der Org: Manager `github-actions`, Paket `serverkraken/reusable-workflows`, Datei `.github/workflows/package.yml`, `pinDigests: false`, `automerge: false`, sonst nach der Automerge-Regel der Org. Der Drift-Vergleich ersetzt in dieser einen `uses:`-Zeile nur `@v\d+\.\d+\.\d+` auf beiden Seiten durch `@vX.Y.Z`. Ein Wechsel auf SHA, Branch oder `@v4` bleibt als Drift sichtbar, ebenso jede andere Änderung der Datei, etwa an `permissions:`.
 - Das Paket-Repo bekommt die `release-please-config.json` mit `extra-files` für das Manifest (`type: generic`). Ein reines Paket-Repo rendert kein `cleanup.yml`.
 - Bash-Onboarding sagt bei `workflows.package` laut ab; die Go-Engine übernimmt.
 
@@ -170,14 +170,12 @@ Beim Onboarding legt die Go-Engine in Repos mit `workflows.package` ein Ruleset 
 - **Go:** Parser, Komponentenerkennung, Renderer, Drift mit Tag-Maske (inklusive Gegenprobe: andere Änderungen bleiben sichtbar), Ruleset-Abgleich. Golden-Dateien unter `tests/fixtures/onboard/arena-package/`.
 - **Schlüssel-Fixture:** ein Wegwerf-age-Schlüssel als Katalog-Secret `PACKAGE_TEST_AGE_KEY`; der verschlüsselte Wegwerf-cosign-Schlüssel liegt als Fixture im Repo, der Klartext nie.
 - **Integration (Katalog-CI):** `test-package-keyless` mit `id-token` und `test-package-key` ohne `id-token`. Beide prüfen Bundles und Signaturen. Die Gegenprobe: `cosign verify` mit der Identität `docker-build.yml` am Spiel-Image muss scheitern, damit kein zweites SAN im Spiel-Image steht. `test-docker-build-no-id-token` belegt Stufe B.
-- **Fehlerpfade (nightly):** Versionsfehler; keyless ohne `id-token` (muss in `guard` abbrechen); Ref ohne vollen Tag; Signieren ohne `id-token` in `docker-build`.
+- **Fehlerpfade (nightly):** Versionsfehler; keyless ohne `id-token` (muss in `guard` abbrechen); Ref ohne vollen Tag (nur bei Mechanismus (b)); Signieren ohne `id-token` in `docker-build`.
 - **Herkunft:** Der Gegentest, der den Skript-Mechanismus belegt, ist Teil der Implementierung, nicht dieses Dokuments.
 
 ## Offene Punkte
 
 - **Mechanismus für den Katalog-Ref** (siehe „Skript-Herkunft“): nicht belegt, Fallback vorgesehen.
-- **Referrer oder Fallback-Tag auf GHCR** (siehe „Signatur-Format“): offen, klären die ersten Integrationsläufe. Gefährlicher Fall: Die Referrers-Antwort ist leer, der Fallback-Tag `sha256-<hex>` existiert. Dann muss der Bundle-Nachweis den Fallback finden und darf nicht auf `NoBundle` brechen.
+- **Referrer oder Fallback-Tag auf GHCR** (siehe „Signatur-Format“): offen; die Entscheidung bei Stopp trifft der Projektverantwortliche.
 - **Rulesets in privaten Repos:** ob die Org-Plan-Stufe Rulesets für private Repos erlaubt (mögliche 403). Das Onboarding soll in diesem Fall melden und nicht scheitern.
-- **Tor vor Release B:** Liste aller `docker-build.yml`-Aufrufe ohne Jobblock im Org-Bestand; Prüfmechanismus steht im Plan.
-- **Renovate-Regel** im Org-Preset für die Aufruferzeile (Konfiguration außerhalb des Katalogs).
-- **Form von `package_ref`:** legt Task 9 im Vertrag fest.
+- **Form von `package_ref`:** legt die Implementierung im Vertrag fest.
