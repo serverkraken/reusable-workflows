@@ -57,6 +57,9 @@ json_case() {
   [ "$(wc -l < "$ARGLOG")" -eq 1 ]
   [[ "$(cat "$ARGLOG")" == *"$YQ_IMAGE"* ]]
   [[ "$(cat "$ARGLOG")" == *"--network none"* ]]
+  [[ "$(cat "$ARGLOG")" == *"--cap-drop ALL"* ]]
+  [[ "$(cat "$ARGLOG")" == *"no-new-privileges"* ]]
+  [[ "$(cat "$ARGLOG")" == *":/in:ro"* ]]
 }
 
 @test "refuses a version that is not the tag" {
@@ -213,4 +216,44 @@ json_case() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::adapter digest must appear exactly once"* ]]
   [ ! -e "$OUT" ]
+}
+
+@test "refuses a wrong adapter name" {
+  json_case adaptername '.images[1].name = "game"'
+  run bash "$SCRIPT" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::images: adapter entry must be"* ]]
+}
+
+@test "refuses a leading zero in the tag" {
+  export TAG='v0.01.0'
+  json_case lz '.identity.version = "0.01.0"'
+  run bash "$SCRIPT" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::TAG 'v0.01.0' is not a plain release tag"* ]]
+  [ ! -s "$ARGLOG" ]
+}
+
+@test "fill replaces every placeholder on a line" {
+  # Mehrere Platzhalter in einer Zeile: ohne g-Flag bliebe einer stehen.
+  local multi="$TESTDIR/multi.yaml"
+  cp "$MANIFEST" "$multi"
+  printf '# <GAME_DIGEST> <GAME_DIGEST> <ADAPTER_DIGEST> <ADAPTER_DIGEST>\n' >> "$multi"
+  export MANIFEST="$multi"
+  run bash "$SCRIPT" fill
+  [ "$status" -eq 0 ]
+  local content
+  content="$(cat "$OUT")"
+  [[ "$content" != *"<GAME_DIGEST>"* ]]
+  [[ "$content" != *"<ADAPTER_DIGEST>"* ]]
+}
+
+@test "fill leaves no partial file behind on failure" {
+  local dup="$TESTDIR/dup.yaml"
+  cp "$MANIFEST" "$dup"
+  printf '# game@<GAME_DIGEST>\n' >> "$dup"
+  export MANIFEST="$dup"
+  run bash "$SCRIPT" fill
+  [ "$status" -eq 1 ]
+  [ -z "$(compgen -G "$OUT.partial.*")" ]
 }

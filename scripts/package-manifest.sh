@@ -21,8 +21,8 @@
 # Tests:   tests/shell/package-manifest.bats
 #
 # Das Manifest wird genau einmal per yq in JSON gewandelt; alles Weitere prueft jq.
-# fill ersetzt textuell mit sed. Die Nachpruefung ist daher textuell: sie erkennt
-# Platzhalter und Digests, aber keine Escape-Schreibweisen.
+# fill ersetzt textuell mit sed (jedes Vorkommen, Flag g). Die Nachpruefung zaehlt
+# die eingesetzten Digests (je genau einmal); Escape-Schreibweisen erkennt sie nicht.
 set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 1; }
@@ -93,17 +93,16 @@ case "${1:-}" in
 
     # Erst in eine Temp-Datei schreiben; OUT entsteht nur, wenn alle Pruefungen halten.
     tmp_out="${OUT}.partial.$$"
+    trap 'rm -f "$tmp_out"' EXIT
     sed -e "s|<GAME_DIGEST>|${GAME_DIGEST}|g" \
         -e "s|<ADAPTER_DIGEST>|${ADAPTER_DIGEST}|g" \
         "$MANIFEST" > "$tmp_out"
 
     filled="$(cat "$tmp_out")"
-    [[ "$filled" != *"<GAME_DIGEST>"* && "$filled" != *"<ADAPTER_DIGEST>"* ]] \
-      || { rm -f "$tmp_out"; fail "placeholder left after fill"; }
     [[ "$(count_of "$filled" "game@${GAME_DIGEST}")" == 1 ]] \
-      || { rm -f "$tmp_out"; fail "game digest must appear exactly once"; }
+      || fail "game digest must appear exactly once"
     [[ "$(count_of "$filled" "adapter@${ADAPTER_DIGEST}")" == 1 ]] \
-      || { rm -f "$tmp_out"; fail "adapter digest must appear exactly once"; }
+      || fail "adapter digest must appear exactly once"
 
     mv "$tmp_out" "$OUT"
     ;;
