@@ -169,6 +169,12 @@ golden_check() {
   mkdir -p "$target"
 
   "$DETECT" --profile-json "$FIX/$fixture" > "$target/_profile.json"
+  # Topics kommen im Betrieb von der GitHub-API; fuer Opt-in-Fixtures setzt der
+  # Test sie ueber GOLDEN_TOPICS (JSON-Array) ins Profil.
+  if [[ -n "${GOLDEN_TOPICS:-}" ]]; then
+    jq --argjson t "$GOLDEN_TOPICS" '.topics = $t' "$target/_profile.json" > "$target/_profile.tmp" \
+      && mv "$target/_profile.tmp" "$target/_profile.json"
+  fi
   "$RENDER" "$REPO_ROOT" "$target" "$target/_profile.json" "v2"
   rm "$target/_profile.json"
 
@@ -283,6 +289,12 @@ golden_check_preview() {
 @test "golden: monorepo-go"            { golden_check "monorepo-go"; }
 @test "golden: release-eligibility-mixed" { golden_check "release-eligibility-mixed"; }
 @test "golden: containerfile-only"     { golden_check "containerfile-only"; }
+
+# Opt-in prerelease-on-push.yml: rendert nur mit dem Topic. Ohne dieses Golden
+# saehe das Rechte-Gate die Vorlage nie (Review I3).
+@test "golden: prerelease-on-push (Topic sk-prerelease-on-push)" {
+  GOLDEN_TOPICS='["sk-prerelease-on-push"]' golden_check "prerelease-on-push"
+}
 @test "golden: flutter-app"            { golden_check "flutter-app"; }
 @test "golden: gitops-cluster"         { golden_check "gitops-cluster"; }
 

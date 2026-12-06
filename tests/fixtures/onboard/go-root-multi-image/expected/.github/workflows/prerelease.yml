@@ -9,8 +9,6 @@ jobs:
       contents: read
       packages: write
       id-token: write
-      attestations: write
-      artifact-metadata: write
       pull-requests: write
     secrets: inherit
     with:
@@ -41,8 +39,6 @@ jobs:
       contents: read
       packages: write
       id-token: write
-      attestations: write
-      artifact-metadata: write
       pull-requests: write
     secrets: inherit
     with:
@@ -72,8 +68,6 @@ jobs:
       contents: read
       packages: write
       id-token: write
-      attestations: write
-      artifact-metadata: write
       pull-requests: write
     secrets: inherit
     with:
@@ -105,8 +99,6 @@ jobs:
       contents: read
       packages: write
       id-token: write
-      attestations: write
-      artifact-metadata: write
       pull-requests: write
     secrets: inherit
     with:

@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.40.0](https://github.com/serverkraken/reusable-workflows/compare/v4.39.0...v4.40.0) (2026-12-06)
+
+
+### Features
+
+* **docker-build:** Aufrufer tragen eigene Rechte, Gate erzwingt sie ([#484](https://github.com/serverkraken/reusable-workflows/issues/484)) ([81f5a28](https://github.com/serverkraken/reusable-workflows/commit/81f5a28787771fc6e9fa15bb7ff478a1341d6edc))
+
 ## [4.39.0](https://github.com/serverkraken/reusable-workflows/compare/v4.38.0...v4.39.0) (2026-12-06)
 
 

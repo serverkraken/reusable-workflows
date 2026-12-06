@@ -23,6 +23,11 @@ jobs:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), 'services/api')
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v2
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
       context: "services/api"
       dockerfile: "services/api/Dockerfile"
@@ -48,6 +53,11 @@ jobs:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), 'services/worker')
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v2
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
       context: "services/worker"
       dockerfile: "services/worker/Dockerfile"

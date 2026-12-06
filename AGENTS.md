@@ -44,7 +44,7 @@ Zentraler, versionierter Katalog wiederverwendbarer GitHub-Actions-Workflows ("A
 | `check-rendered-goldens.sh`, `check-template-scalar-quoting.py` | Goldens frieren keine ungültigen Werte ein; Profildaten in Templates sind gequotet |
 | `check-runs-on-guard.py` | Jeder Job mit `runs_on*`-Input lehnt leeren Wert als ersten Schritt ab |
 | `check-renovate-markers.py` | Jeder `# renovate:`-Marker wird von einem customManager in `.github/renovate.json5` erfasst |
-| `check-reusable-permissions.py` | Caller-Jobs gewähren mindestens die `permissions:` des aufgerufenen Atoms |
+| `check-reusable-permissions.py` | Caller-Jobs gewähren mindestens die `permissions:` des aufgerufenen Atoms (Workflow- und Jobblöcke); jeder `docker-build.yml`-Aufruf trägt einen eigenen Block mit `id-token: write` (außer `sign`/`attest` literal `false`) |
 | `renovate-config-check`, `shell-tests` | Renovate-Config valide; bats-Suite |
 
 Weitere Regeln:

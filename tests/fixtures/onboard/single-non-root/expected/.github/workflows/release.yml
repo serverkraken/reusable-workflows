@@ -23,6 +23,11 @@ jobs:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), 'svc')
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
       context: "svc"
       dockerfile: "svc/Dockerfile"

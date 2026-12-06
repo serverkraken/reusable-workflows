@@ -205,9 +205,12 @@ The atom callers in `ci.yml`, `prerelease.yml`, and `release.yml` ship with expl
 | Adopter template job | Permissions granted |
 |---|---|
 | `ci.yml :: secscan` | `contents: read`, `security-events: write`, `actions: read` |
-| `prerelease.yml :: build` | `contents: read`, `packages: write`, `id-token: write`, `attestations: write`, `artifact-metadata: write`, `pull-requests: write` |
+| `prerelease.yml :: build` | `contents: read`, `packages: write`, `id-token: write`, `pull-requests: write` |
+| `release.yml :: docker-build*` | `contents: read`, `packages: write`, `id-token: write`, `pull-requests: write` |
 | `prerelease.yml :: scan` | `contents: read`, `security-events: write`, `packages: read`, `actions: read` |
 | `release.yml :: release` | union of all of the above (orchestrator runs every sub-atom) |
+
+Every job that calls `docker-build.yml` carries its own block. The gate `check-reusable-permissions.py` rejects a call without `permissions:` (R2). A call may omit `id-token: write` only when `sign` and `attest` are literal `false` (R3); while `docker-build.yml` still carries the workflow-level `id-token: write`, such a call ends in `startup_failure` anyway. `docker-build.yml` needs neither `attestations` nor `artifact-metadata` (signing and attestation run through cosign).
 
 These are the maxima the atoms ever request; if you tighten any of them, the corresponding feature breaks (e.g. dropping `security-events: write` silently disables SARIF upload).
 
