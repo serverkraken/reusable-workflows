@@ -1,0 +1,235 @@
+#!/usr/bin/env bats
+
+load 'lib/assertions'
+# Unit-Tests für scripts/package-publish.sh. `docker` (oras) und `gh` sind Stubs.
+# Der docker-Stub liest stdin in $STDINLOG: so ist belegt, dass das Token dort
+# ankommt und nirgends sonst. Das Manifest, das oras manifest fetch liefert, kommt
+# aus $MANIFEST_FILE; jeder Ablehnungstest schreibt eine eigene Fassung hinein.
+
+setup() {
+  TESTDIR="$(mktemp -d)"
+  BINDIR="$TESTDIR/bin"
+  mkdir -p "$BINDIR"
+  ARGLOG="$TESTDIR/arglog"; : > "$ARGLOG"
+  STDINLOG="$TESTDIR/stdinlog"; : > "$STDINLOG"
+  MANIFEST_FILE="$TESTDIR/manifest.json"
+
+  cat > "$BINDIR/docker" <<'EOF'
+#!/usr/bin/env bash
+echo "docker $*" >> "$ARGLOG"
+cat >> "$STDINLOG"
+case "$*" in
+  *" push "*)
+    exit "${PUSH_EXIT:-0}" ;;
+  *" resolve "*)
+    [[ "${RESOLVE_EXIT:-0}" -eq 0 ]] || exit "$RESOLVE_EXIT"
+    printf '%s\n' "${RESOLVE_OUT-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" ;;
+  *" manifest fetch "*)
+    [[ "${MANIFEST_EXIT:-0}" -eq 0 ]] || exit "$MANIFEST_EXIT"
+    cat "$MANIFEST_FILE" ;;
+  *) echo "docker stub: unexpected args: $*" >&2; exit 99 ;;
+esac
+EOF
+  cat > "$BINDIR/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "gh $*" >> "$ARGLOG"
+case "$*" in
+  *"/packages/container/"*)
+    [[ "${GH_PKG_EXIT:-0}" -eq 0 ]] || exit "$GH_PKG_EXIT"
+    printf '%s\n' "${PKG_VIS-private}" ;;
+  "api repos/"*)
+    [[ "${GH_REPO_EXIT:-0}" -eq 0 ]] || exit "$GH_REPO_EXIT"
+    printf '%s\n' "${REPO_PRIVATE-true}" ;;
+  *) echo "gh stub: unexpected args: $*" >&2; exit 99 ;;
+esac
+EOF
+  chmod +x "$BINDIR/docker" "$BINDIR/gh"
+  export PATH="$BINDIR:$PATH" ARGLOG STDINLOG MANIFEST_FILE
+
+  export WORK_DIR="$TESTDIR/work"
+  mkdir -p "$WORK_DIR"
+  : > "$WORK_DIR/package.yaml"
+  export FILE="$WORK_DIR/package.yaml"
+  export GITHUB_OUTPUT="$TESTDIR/out"; : > "$GITHUB_OUTPUT"
+  export PACKAGE_API=1
+  export REF='ghcr.io/serverkraken/gen/arena-x'
+  export TAG='v1.2.3'
+  export ORAS_IMAGE='ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'
+  export REGISTRY_USER='octocat'
+  export REGISTRY_TOKEN='tok-0123456789'
+  export REPO='serverkraken/reusable-workflows'
+  export GH_TOKEN='gh-token-value'
+  SCRIPT="$BATS_TEST_DIRNAME/../../scripts/package-publish.sh"
+  DIGEST_B="sha256:$(printf 'b%.0s' {1..64})"
+  LAYER_JSON='{"mediaType":"application/vnd.serverkraken.arena.manifest.v1+yaml","digest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","size":10}'
+  manifest_json
+}
+teardown() { rm -rf "$TESTDIR"; }
+
+# Schreibt das Manifest, das oras manifest fetch liefert. Argumente: mediaType,
+# artifactType, Layer-Liste (JSON, ohne Klammern). Ohne Argumente: gültiges Paket.
+manifest_json() {
+  printf '{"schemaVersion":2,"mediaType":"%s","artifactType":"%s","config":{"mediaType":"application/vnd.oci.empty.v1+json","digest":"sha256:%s","size":2},"layers":[%s]}\n' \
+    "${1:-application/vnd.oci.image.manifest.v1+json}" \
+    "${2:-application/vnd.serverkraken.arena.package.v1}" \
+    "$(printf 'e%.0s' {1..64})" \
+    "${3:-$LAYER_JSON}" > "$MANIFEST_FILE"
+}
+
+@test "pushes with the arena artifact type and the source annotation" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qF -- "--artifact-type application/vnd.serverkraken.arena.package.v1" "$ARGLOG"
+  grep -qF -- "--annotation org.opencontainers.image.source=https://github.com/serverkraken/reusable-workflows" "$ARGLOG"
+  grep -qF -- "ghcr.io/serverkraken/gen/arena-x:v1.2.3 package.yaml:application/vnd.serverkraken.arena.manifest.v1+yaml" "$ARGLOG"
+  # genau ein Datei:Medientyp-Argument
+  [ "$(grep ' push ' "$ARGLOG" | grep -o '[a-z.]*\.yaml:application/[a-z0-9.+-]*' | wc -l | tr -d ' ')" -eq 1 ]
+}
+
+@test "token reaches oras only on stdin" {
+  REGISTRY_TOKEN=s3cr3t-token-value run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  refute_grep -q s3cr3t-token-value "$ARGLOG"
+  [[ "$output" != *"s3cr3t-token-value"* ]]
+  grep -q -- "--password-stdin" "$ARGLOG"
+  grep -q s3cr3t-token-value "$STDINLOG"
+  refute_grep -q -e s3cr3t-token-value -e gh-token-value "$GITHUB_OUTPUT"
+}
+
+@test "every registry call logs in with the user and the stdin token" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c -- "--username octocat --password-stdin" "$ARGLOG")" -eq 3 ]
+}
+
+@test "fetches the manifest by digest, not by tag" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qF -- "manifest fetch ghcr.io/serverkraken/gen/arena-x@$DIGEST_B" "$ARGLOG"
+  refute_grep -q -- "manifest fetch ghcr.io/serverkraken/gen/arena-x:" "$ARGLOG"
+}
+
+@test "refuses a manifest with a second layer" {
+  manifest_json application/vnd.oci.image.manifest.v1+json application/vnd.serverkraken.arena.package.v1 "$LAYER_JSON,$LAYER_JSON"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::manifest must have exactly one manifest layer"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a manifest that is not JSON" {
+  printf 'not json\n' > "$MANIFEST_FILE"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::manifest is not JSON"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a missing package file before any registry call" {
+  FILE="$TESTDIR/absent/package.yaml" run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::FILE does not exist"* ]]
+  [ ! -s "$ARGLOG" ]
+}
+
+@test "refuses a wrong artifactType" {
+  manifest_json application/vnd.oci.image.manifest.v1+json application/vnd.example.other.v1
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::manifest has the wrong artifactType"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a wrong mediaType" {
+  manifest_json application/vnd.docker.distribution.manifest.v2+json
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::manifest has the wrong mediaType"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "a failed resolve fails the script before the manifest fetch" {
+  RESOLVE_EXIT=1 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::oras resolve failed"* ]]
+  refute_grep -q ' manifest fetch ' "$ARGLOG"
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a registry answer without digest" {
+  RESOLVE_OUT='' run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::registry returned no digest"* ]]
+  refute_grep -q ' manifest fetch ' "$ARGLOG"
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "refuses a public package of a private repository" {
+  REPO_PRIVATE=true PKG_VIS=public run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::package visibility is not private"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "public repository allows a public package" {
+  REPO_PRIVATE=false PKG_VIS=public run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"::notice::package inherits public visibility"* ]]
+  grep -q '^digest=' "$GITHUB_OUTPUT"
+  refute_grep -q '/packages/container/' "$ARGLOG"
+}
+
+@test "writes the digest output" {
+  RESOLVE_OUT="$DIGEST_B" run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qx "digest=$DIGEST_B" "$GITHUB_OUTPUT"
+}
+
+@test "refuses an unknown package API" {
+  PACKAGE_API=2 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::PACKAGE_API must be 1"* ]]
+  [ ! -s "$ARGLOG" ]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "a failed push fails the script and writes no digest" {
+  PUSH_EXIT=1 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  refute_grep -q ' resolve ' "$ARGLOG"
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "a failed manifest fetch fails the script" {
+  MANIFEST_EXIT=1 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::oras manifest fetch failed"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "fails when the repository visibility cannot be read" {
+  GH_REPO_EXIT=1 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::could not read repository visibility"* ]]
+}
+
+@test "an unreadable repository visibility aborts instead of passing" {
+  for v in null '' maybe; do
+    REPO_PRIVATE="$v" run bash "$SCRIPT"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::could not read repository visibility"* ]]
+    [ ! -s "$GITHUB_OUTPUT" ]
+  done
+}
+
+@test "fails when the package visibility cannot be read" {
+  GH_PKG_EXIT=1 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::could not read package visibility"* ]]
+}
+
+@test "url-encodes a nested package name" {
+  REF=ghcr.io/serverkraken/gen/osm-x run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -q -- "/orgs/serverkraken/packages/container/gen%2Fosm-x" "$ARGLOG"
+}

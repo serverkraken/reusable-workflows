@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# scripts/package-publish.sh — Schritt "Paket-Artefakt veroeffentlichen" in package.yml
+#
+# Veroeffentlicht FILE (package.yaml) als Paket-Artefakt mit genau einem Manifest-Layer,
+# liest den Digest zurueck, prueft das Manifest am Digest (Medientyp, artifactType,
+# genau ein Layer des Manifest-Typs) und prueft die Sichtbarkeit des Pakets.
+#
+# Eingabe (Umgebung):
+#   PACKAGE_API     muss 1 sein
+#   FILE            Pfad zu package.yaml
+#   REF             ghcr.io/<prefix>/package (klein geschrieben)
+#   TAG             Release-Tag
+#   ORAS_IMAGE      Image mit oras, name:tag@sha256:<64 hex> (kein Standardwert)
+#   REGISTRY_USER, REGISTRY_TOKEN   Zugang zur Registry
+#   REPO            owner/name des aufrufenden Repos
+#   GH_TOKEN        fuer `gh api`
+#   GITHUB_OUTPUT   Ausgabedatei
+# Ausgabe: digest=sha256:<64 hex>
+# Tests:   tests/shell/package-publish.bats
+#
+# Das Token geht nur ueber stdin (--password-stdin) an oras: nie als Argument, nie in
+# eine Ausgabe. Der Container laeuft unter der Benutzer-ID des Runners; das
+# Image-Entrypoint ist `oras`, der Unterbefehl steht also ohne Praefix.
+# Meldungen enthalten keine Rohwerte, und der Trace bleibt aus.
+set +x
+set -euo pipefail
+
+fail() { echo "::error::$*" >&2; exit 1; }
+
+[[ "${PACKAGE_API:-}" == "1" ]] || fail "PACKAGE_API must be 1"
+
+: "${FILE:?FILE is required}"
+: "${REF:?REF is required}"
+: "${TAG:?TAG is required}"
+: "${ORAS_IMAGE:?ORAS_IMAGE is required}"
+: "${REGISTRY_USER:?REGISTRY_USER is required}"
+: "${REGISTRY_TOKEN:?REGISTRY_TOKEN is required}"
+: "${REPO:?REPO is required}"
+: "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+
+[[ -f "$FILE" ]] || fail "FILE does not exist"
+FILE_DIR="$(cd "$(dirname "$FILE")" && pwd)"
+FILE_NAME="$(basename "$FILE")"
+
+ARTIFACT_TYPE="application/vnd.serverkraken.arena.package.v1"
+LAYER_TYPE="application/vnd.serverkraken.arena.manifest.v1+yaml"
+MANIFEST_TYPE="application/vnd.oci.image.manifest.v1+json"
+digest_re='^sha256:[0-9a-f]{64}$'
+
+oras_auth() {
+  printf '%s' "$REGISTRY_TOKEN" | docker run --rm -i --user "$(id -u):$(id -g)" \
+    -v "$FILE_DIR:/workspace" -w /workspace "$ORAS_IMAGE" \
+    "$@" --username "$REGISTRY_USER" --password-stdin
+}
+
+# --- Push -----------------------------------------------------------------------
+oras_auth push --artifact-type "$ARTIFACT_TYPE" \
+  --annotation "org.opencontainers.image.source=https://github.com/${REPO}" \
+  "${REF}:${TAG}" "${FILE_NAME}:${LAYER_TYPE}" \
+  || fail "oras push failed"
+
+# --- Digest ---------------------------------------------------------------------
+digest="$(oras_auth resolve "${REF}:${TAG}")" || fail "oras resolve failed"
+digest="${digest//[[:space:]]/}"
+[[ "$digest" =~ $digest_re ]] || fail "registry returned no digest"
+
+# --- Selbstpruefung des Manifests, am Digest geholt (nicht am Tag) --------------
+manifest="$(oras_auth manifest fetch "${REF}@${digest}")" || fail "oras manifest fetch failed"
+jq -e . <<<"$manifest" >/dev/null || fail "manifest is not JSON"
+jq -e --arg m "$MANIFEST_TYPE" '.mediaType == $m' <<<"$manifest" >/dev/null \
+  || fail "manifest has the wrong mediaType"
+jq -e --arg a "$ARTIFACT_TYPE" '.artifactType == $a' <<<"$manifest" >/dev/null \
+  || fail "manifest has the wrong artifactType"
+jq -e --arg l "$LAYER_TYPE" '[.layers[] | select(.mediaType == $l)] | length == 1' <<<"$manifest" >/dev/null \
+  || fail "manifest must have exactly one manifest layer"
+
+echo "published ${REF}:${TAG}@${digest}"
+
+# --- Sichtbarkeit ---------------------------------------------------------------
+# Ein Paket erbt beim ersten Push die Sichtbarkeit des verknuepften Repos
+# (Annotation image.source). Ein privates Repo muss ein privates Paket ergeben.
+# Ein oeffentliches Repo darf ein oeffentliches Paket haben.
+repo_private="$(gh api "repos/${REPO}" --jq .private)" || fail "could not read repository visibility"
+if [[ "$repo_private" == "false" ]]; then
+  echo "::notice::package inherits public visibility from the public repository"
+elif [[ "$repo_private" == "true" ]]; then
+  owner_and_name="${REF#ghcr.io/}"
+  owner="${owner_and_name%%/*}"
+  pkg="${owner_and_name#*/}"
+  enc="${pkg//\//%2F}"
+  vis="$(gh api "/orgs/${owner}/packages/container/${enc}" --jq .visibility)" || fail "could not read package visibility"
+  [[ "$vis" == "private" ]] || fail "package visibility is not private"
+else
+  fail "could not read repository visibility"
+fi
+
+echo "digest=${digest}" >> "$GITHUB_OUTPUT"
