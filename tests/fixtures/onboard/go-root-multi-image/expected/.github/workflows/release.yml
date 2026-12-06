@@ -24,6 +24,11 @@ jobs:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), '.')
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
       dockerfile: "images/tools/Dockerfile"
       image_name: "acme/multi/tools"
@@ -48,6 +53,11 @@ jobs:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), '.')
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
       dockerfile: "images/tools/Dockerfile.debug"
       image_name: "acme/multi/tools-debug"
@@ -72,6 +82,11 @@ jobs:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), 'images/api')
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
       context: "images/api"
       dockerfile: "images/api/Dockerfile"
@@ -98,6 +113,11 @@ jobs:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), 'images/worker')
     uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     with:
       dockerfile: "images/worker/Dockerfile"
       image_name: "acme/multi/worker"

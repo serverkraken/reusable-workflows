@@ -48,3 +48,31 @@ gewährt sein.
 
 Ein Job **ohne** `permissions:` wird bewusst nicht geprüft: er erbt die
 Vorgaben des aufrufenden Workflows, und das ist eine andere, legitime Wahl.
+
+## Erweiterung: Jobblöcke des Callee und `docker-build.yml`
+
+**R1 – Bedarf des Callee.** Der Bedarf eines Callee ist die Vereinigung aus
+seinem Workflow-Block und **allen** seinen Jobblöcken. GitHub prüft das
+statisch: Ein Jobblock, den der Aufrufer nicht deckt, bricht den ganzen Lauf
+mit `startup_failure` ab, auch wenn der Job per `if:` übersprungen würde. Ein
+Callee ganz ohne Blöcke verlangt nichts.
+
+**R2 – Eigener Block.** Ein Job mit `uses: …/docker-build.yml` (lokal oder
+`owner/repo/.github/workflows/docker-build.yml@ref`) ohne `permissions:` ist ein
+Fehler. Jeder Aufrufer nennt seine Rechte selbst: `contents: read`,
+`packages: write`, `id-token: write`, `pull-requests: write`.
+
+**R3 – `id-token`.** Ein solcher Job muss `id-token: write` enthalten, es sei
+denn, er setzt `sign: false` **und** `attest: false` als Literale. Ein Ausdruck
+(`${{ inputs.sign }}`) oder ein fehlender Input zählt als signierend. Solange
+`docker-build.yml` den Workflow-Block mit `id-token: write` trägt, meldet R1
+einen Aufruf ohne `id-token` trotzdem; nutzbar ist die Variante erst, wenn der
+Workflow-Block entfallen ist.
+
+R2 und R3 gelten für die Katalog-Workflows und für die gerenderten Goldens
+(`tests/fixtures/onboard/*/expected/.github/workflows/*.yml`).
+
+**Ausnahme (N4).** Die Kommentarzeile `# gate: expects-missing-id-token`
+direkt über dem Job hebt R3 auf, nur in `.github/workflows/failure-paths-nightly.yml`
+(ein Test, der beweist, dass der Aufruf ohne `id-token` scheitert). Anderswo ist
+die Markierung selbst ein Fehler.

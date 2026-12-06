@@ -115,3 +115,254 @@ YAML
   run python3 "$SCRIPT"
   [ "$status" -eq 0 ]
 }
+
+# ---- Jobblock-Rechte des Callee (R1) -----------------------------------------
+# Der Bedarf eines Callee ist die Vereinigung aus seinem Workflow-Block und
+# allen seinen Jobbloecken. GitHub prueft das statisch: ein Jobblock, den der
+# Aufrufer nicht deckt, laesst den ganzen Lauf mit startup_failure enden, auch
+# wenn der Job per `if:` uebersprungen wuerde.
+
+@test "job-level id-token in callee requires a grant" {
+  cat > .github/workflows/jobonly.yml <<'YAML'
+on:
+  workflow_call:
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - run: echo hi
+YAML
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  call:
+    uses: ./.github/workflows/jobonly.yml
+    permissions:
+      contents: read
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"id-token: none"* ]]
+  [[ "$output" == *"startup"* ]]
+}
+
+@test "callee without any block needs nothing" {
+  cat > .github/workflows/noblock.yml <<'YAML'
+on:
+  workflow_call:
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+YAML
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  call:
+    uses: ./.github/workflows/noblock.yml
+    permissions:
+      contents: read
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"1 caller job(s) checked"* ]]
+}
+
+@test "union of workflow and job blocks" {
+  cat > .github/workflows/mixed.yml <<'YAML'
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - run: echo hi
+YAML
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  call:
+    uses: ./.github/workflows/mixed.yml
+    permissions:
+      contents: read
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"id-token: none"* ]]
+
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  call:
+    uses: ./.github/workflows/mixed.yml
+    permissions:
+      contents: read
+      id-token: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+# ---- docker-build.yml: jeder Aufrufer traegt einen eigenen Block (R2, R3) -----
+
+# Stufe-B-Form des Callee: ohne Workflow-Block, nur Jobbloecke ohne id-token.
+write_docker_build_callee() {
+  cat > .github/workflows/docker-build.yml <<'YAML'
+on:
+  workflow_call:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - run: echo hi
+YAML
+}
+
+@test "docker-build caller without block is refused" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    secrets: inherit
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"docker-build.yml"* ]]
+  [[ "$output" == *"no permissions"* ]]
+}
+
+@test "docker-build caller without block is refused for a rendered golden" {
+  mkdir -p tests/fixtures/onboard/demo/expected/.github/workflows
+  cat > tests/fixtures/onboard/demo/expected/.github/workflows/prerelease.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    secrets: inherit
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"prerelease.yml"* ]]
+  [[ "$output" == *"no permissions"* ]]
+}
+
+@test "signing docker-build caller without id-token is refused" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      sign: ${{ inputs.sign }}
+      attest: false
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"id-token: write"* ]]
+}
+
+@test "docker-build caller with default sign is refused without id-token" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"id-token: write"* ]]
+}
+
+@test "non-signing docker-build caller may omit id-token" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      sign: false
+      attest: false
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "docker-build caller with only sign false still needs id-token" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      sign: false
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"id-token: write"* ]]
+}
+
+# Die Markierung ist die einzige Ausnahme von R3: ein Fehlerpfad-Test, der
+# genau den Aufruf ohne id-token beweisen soll. Nur die Nightly darf sie tragen.
+@test "marked failure path may omit id-token" {
+  write_docker_build_callee
+  cat > .github/workflows/failure-paths-nightly.yml <<'YAML'
+on: push
+jobs:
+  # gate: expects-missing-id-token
+  test-missing-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "marker outside the nightly is refused" {
+  write_docker_build_callee
+  cat > .github/workflows/integration.yml <<'YAML'
+on: push
+jobs:
+  # gate: expects-missing-id-token
+  test-missing-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"expects-missing-id-token"* ]]
+  [[ "$output" == *"failure-paths-nightly.yml"* ]]
+}

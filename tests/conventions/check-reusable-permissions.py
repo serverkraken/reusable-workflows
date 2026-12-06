@@ -30,56 +30,153 @@ sets match by luck of the atom, not by any rule the author had to follow.
 
 WHAT IS ENFORCED
 ----------------
-For every job with `uses: ./.github/workflows/<x>.yml` that ALSO declares
-`permissions:`, every scope `<x>.yml` declares at workflow level must be
-granted at least as strongly. Order is `none` < `read` < `write`.
+R1  For every job with `uses: ./.github/workflows/<x>.yml` that ALSO declares
+    `permissions:`, every scope `<x>.yml` needs must be granted at least as
+    strongly. The need is the UNION of `<x>.yml`'s workflow-level block and
+    ALL its job-level blocks (GitHub checks statically: a job block the caller
+    does not cover aborts the run even if the job would be skipped).
+    Order is `none` < `read` < `write`.
 
-A job that omits `permissions:` entirely is NOT checked: it inherits the
-caller workflow's defaults, which is a different (and legitimate) choice.
+    A job that omits `permissions:` is NOT checked by R1: it inherits the
+    caller workflow's defaults, which is a different (and legitimate) choice.
+    R2 withdraws that choice for docker-build.yml.
+
+R2  A job calling `docker-build.yml` (local or `owner/repo/.github/workflows/
+    docker-build.yml@ref`) without `permissions:` is an error. Every caller
+    states its own rights.
+
+R3  A job calling `docker-build.yml` must grant `id-token: write`, unless it
+    sets BOTH `sign: false` and `attest: false` as literals. A value from an
+    expression (`${{ inputs.sign }}`) or a missing input counts as signing.
+
+R2 and R3 apply to the catalog workflows and to the rendered goldens
+(`tests/fixtures/onboard/*/expected/.github/workflows/*.yml`).
+
+The single exception to R3 (N4): a comment line `# gate: expects-missing-id-token`
+directly above the job, only in failure-paths-nightly.yml (a test that proves
+the call WITHOUT id-token fails). The marker anywhere else is itself an error.
 """
 import re
 import sys
 from pathlib import Path
 
 WF = Path(".github/workflows")
+GOLDEN_GLOB = "tests/fixtures/onboard/*/expected/.github/workflows/*.yml"
 RANK = {"none": 0, "read": 1, "write": 2}
 JOB_RE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
-USES_RE = re.compile(r"^    uses:\s*\./\.github/workflows/([A-Za-z0-9._-]+)\s*$")
+USES_RE = re.compile(r"^    uses:\s*(\S+)\s*$")
+LOCAL_RE = re.compile(r"^\./\.github/workflows/([A-Za-z0-9._-]+)$")
+DOCKER_BUILD_RE = re.compile(
+    r"^(\./|[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/)\.github/workflows/docker-build\.yml(@\S+)?$")
+FALSE_RE = r"^      {key}:\s*['\"]?false['\"]?\s*(#.*)?$"
+MARKER = "# gate: expects-missing-id-token"
+MARKER_FILE = "failure-paths-nightly.yml"
 
 
-def declared_permissions(path: Path):
-    """Workflow-level `permissions:` of a called workflow."""
+def block_at(lines, i, indent, end):
+    """Parse the `scope: level` entries of a block whose key sits on line i."""
+    pad = " " * indent
     out = {}
-    lines = path.read_text().split("\n")
-    for i, line in enumerate(lines):
-        if line != "permissions:":
-            continue
-        for j in range(i + 1, len(lines)):
-            m = re.match(r"^  ([a-z-]+):\s*([a-z]+)\s*$", lines[j])
-            if not m:
-                if lines[j].startswith("  ") or not lines[j].strip():
-                    continue      # comment or blank inside the block
-                break
-            out[m.group(1)] = m.group(2)
-        break
+    for j in range(i + 1, end):
+        m = re.match(rf"^{pad}([a-z-]+):\s*([a-z]+)\s*$", lines[j])
+        if not m:
+            if lines[j].startswith(pad) or not lines[j].strip():
+                continue      # comment or blank inside the block
+            break
+        out[m.group(1)] = m.group(2)
     return out
 
 
+def split_jobs(lines):
+    """[(name, start, end)] of the jobs below `jobs:`; [] without that key."""
+    if "jobs:" not in lines:
+        return []
+    start = lines.index("jobs:")
+    marks = [(i, m.group(1)) for i in range(start + 1, len(lines))
+             if (m := JOB_RE.match(lines[i]))]
+    marks.append((len(lines), None))
+    return [(name, s, e) for (s, name), (e, _) in zip(marks, marks[1:])]
+
+
 def granted_permissions(lines, start, end):
-    """Job-level `permissions:` of a calling job, or None when absent."""
+    """Job-level `permissions:` of a job, or None when absent."""
     for i in range(start, end):
-        if lines[i] != "    permissions:":
-            continue
-        out = {}
-        for j in range(i + 1, end):
-            m = re.match(r"^      ([a-z-]+):\s*([a-z]+)\s*$", lines[j])
-            if not m:
-                if lines[j].startswith("      ") or not lines[j].strip():
-                    continue
-                break
-            out[m.group(1)] = m.group(2)
-        return out
+        if lines[i] == "    permissions:":
+            return block_at(lines, i, 6, end)
     return None
+
+
+def needed_permissions(path: Path):
+    """Union of the workflow-level block and every job-level block (R1)."""
+    lines = path.read_text().split("\n")
+    need = {}
+    blocks = []
+    if "permissions:" in lines:
+        i = lines.index("permissions:")
+        blocks.append(block_at(lines, i, 2, len(lines)))
+    for _, s, e in split_jobs(lines):
+        g = granted_permissions(lines, s, e)
+        if g:
+            blocks.append(g)
+    for b in blocks:
+        for scope, level in b.items():
+            if RANK.get(level, 0) > RANK.get(need.get(scope, "none"), 0):
+                need[scope] = level
+    return need
+
+
+def is_literal_false(lines, s, e, key):
+    rx = re.compile(FALSE_RE.format(key=key))
+    return any(rx.match(lines[i]) for i in range(s, e))
+
+
+def check_file(path, lines, failures, golden):
+    """Returns the number of caller jobs examined."""
+    checked = 0
+    for name, s, e in split_jobs(lines):
+        marked = s > 0 and lines[s - 1].strip() == MARKER
+        if marked and (golden or path.name != MARKER_FILE):
+            failures.append(
+                f"{path}:{s + 1} job `{name}` carries `{MARKER}`, which is only "
+                f"allowed in {MARKER_FILE}")
+        uses = next((m.group(1) for i in range(s, e)
+                     if (m := USES_RE.match(lines[i]))), None)
+        if uses is None:
+            continue
+        grants = granted_permissions(lines, s, e)
+        docker = DOCKER_BUILD_RE.match(uses) is not None
+        local = LOCAL_RE.match(uses)
+
+        if docker:
+            checked += 1
+            if grants is None:
+                failures.append(
+                    f"{path}:{s + 1} job `{name}` calls docker-build.yml with no "
+                    f"permissions: block (R2) — every caller states its own rights")
+            elif grants.get("id-token") != "write" and not (
+                    is_literal_false(lines, s, e, "sign")
+                    and is_literal_false(lines, s, e, "attest")) and not (
+                    marked and not golden and path.name == MARKER_FILE):
+                failures.append(
+                    f"{path}:{s + 1} job `{name}` calls docker-build.yml without "
+                    f"`id-token: write` (R3) — only `sign: false` and `attest: "
+                    f"false` as literals may omit it")
+
+        if golden or grants is None or not local:
+            continue
+        target = WF / local.group(1)
+        if not target.exists():
+            continue
+        if not docker:
+            checked += 1
+        for scope, level in sorted(needed_permissions(target).items()):
+            have = grants.get(scope, "none")
+            if RANK.get(have, 0) < RANK.get(level, 0):
+                failures.append(
+                    f"{path}:{s + 1} job `{name}` calls {local.group(1)} and "
+                    f"grants `{scope}: {have}`, but {local.group(1)} needs "
+                    f"`{scope}: {level}` — the whole RUN fails at startup")
+    return checked
 
 
 def main() -> int:
@@ -87,42 +184,16 @@ def main() -> int:
     checked = 0
 
     for path in sorted(WF.glob("*.yml")):
-        lines = path.read_text().split("\n")
-        if "jobs:" not in lines:
-            continue
-        start = lines.index("jobs:")
-        marks = [(i, m.group(1)) for i in range(start + 1, len(lines))
-                 if (m := JOB_RE.match(lines[i]))]
-        marks.append((len(lines), None))
-
-        for (s, name), (e, _) in zip(marks, marks[1:]):
-            called = next((m.group(1) for i in range(s, e)
-                           if (m := USES_RE.match(lines[i]))), None)
-            if called is None:
-                continue
-            grants = granted_permissions(lines, s, e)
-            if grants is None:
-                continue          # inherits the caller's defaults — fine
-            target = WF / called
-            if not target.exists():
-                continue
-            needs = declared_permissions(target)
-            checked += 1
-
-            for scope, level in sorted(needs.items()):
-                have = grants.get(scope, "none")
-                if RANK.get(have, 0) < RANK.get(level, 0):
-                    failures.append(
-                        f"{path}:{s + 1} job `{name}` calls {called} and grants "
-                        f"`{scope}: {have}`, but {called} declares "
-                        f"`{scope}: {level}` — the whole RUN fails at startup")
+        checked += check_file(path, path.read_text().split("\n"), failures, False)
+    for path in sorted(Path().glob(GOLDEN_GLOB)):
+        checked += check_file(path, path.read_text().split("\n"), failures, True)
 
     if failures:
-        print("reusable-workflow permission grants too narrow:\n", file=sys.stderr)
+        print("reusable-workflow permission grants wrong:\n", file=sys.stderr)
         for f in failures:
             print(f"  - {f}", file=sys.stderr)
-        print(f"\n{len(failures)} grant(s) affected. This does not fail the job "
-              f"— it aborts the entire run with `startup_failure` and no "
+        print(f"\n{len(failures)} problem(s). Too narrow a grant does not fail "
+              f"the job — it aborts the entire run with `startup_failure` and no "
               f"annotation. See the header of {__file__}.", file=sys.stderr)
         return 1
 

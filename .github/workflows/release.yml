@@ -217,6 +217,11 @@ jobs:
     needs: semantic-release
     if: needs.semantic-release.outputs.release_created == 'true' && inputs.build_image
     uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     secrets: inherit
     with:
       tag: ${{ needs.semantic-release.outputs.tag_name }}

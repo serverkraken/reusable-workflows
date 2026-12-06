@@ -1203,6 +1203,11 @@ jobs:
   # Test auch, dass er das RICHTIGE loescht, nicht bloss irgendetwas.
   test-docker-build-for-cleanup:
     uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     secrets: inherit
     with:
       tag: v0.0.1
@@ -1223,6 +1228,11 @@ jobs:
     # Version der Prune behaelt. Zwei gleichzeitige Builds waeren ein Rennen.
     needs: test-docker-build-for-cleanup
     uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     secrets: inherit
     with:
       tag: v0.0.2
@@ -1371,6 +1381,11 @@ jobs:
 
   test-docker-build-for-trivy-gate:
     uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
     secrets: inherit
     with:
       tag: ''
