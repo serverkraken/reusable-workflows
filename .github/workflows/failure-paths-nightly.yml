@@ -938,13 +938,14 @@ jobs:
             exit 1
           fi
           echo "python-wheel: falsche Version, fehlschlagender Build und Prerelease-Tag je aus der beabsichtigten Pruefung abgelehnt"
+
   # ----- semantic-release: submodule_tag_prefixes fail-paths -----
   # Trockenlauf: ein replace im go.mod des Untermoduls macht den Job rot, bevor
   # irgendein Tag entsteht. Die Eingabe-Validierung (`..`, absolute Pfade, ...)
   # ist in tests/shell/semantic-release-submodule-tags.bats abgedeckt; dass der
   # Lauf an SEINER Pruefung scheitert, belegt der gruene Gegenpol
-  # test-semantic-release-submodule-dry-run in integration.yml (gleiche Eingaben
-  # mit dem Fixture ohne replace).
+  # der vorhandene Trockenlauf test-semantic-release-dry-run in integration.yml
+  # (gleiche Eingabe mit dem Fixture ohne replace).
   test-semantic-release-submodule-replace:
     uses: ./.github/workflows/semantic-release.yml
     secrets: inherit

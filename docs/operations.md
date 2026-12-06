@@ -1278,9 +1278,6 @@ jobs:
 ## 14. npm-Pakete nach GitHub Packages
 
 Das Atom `npm-publish.yml` baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **nur** nach GitHub Packages der Org (`https://npm.pkg.github.com`). Es veröffentlicht nie nach npmjs.org. Vertrag: [`contracts.md`](contracts.md#npm-publishyml).
-## 16. Go-Untermodule taggen (`submodule_tag_prefixes`)
-
-Ein Go-Modul in einem Unterverzeichnis (etwa `sdk/go` mit eigener `go.mod`) wird von Go nur über ein Tag `<verzeichnis>/vX.Y.Z` gefunden, das auf den Commit mit `<verzeichnis>/go.mod` zeigt. Das Atom `semantic-release.yml` setzt dieses Tag nach einem erzeugten Release auf denselben Commit wie das Release-Tag. Vertrag: [`contracts.md`](contracts.md#semantic-releaseyml).
 
 ### Aufruf
 
@@ -1339,6 +1336,15 @@ Ohne `tag_name` baut und prüft der Lauf nur (für die PR-CI); mit `dry_run: tru
 - `tag_name` ist der **exakte** Name des bestehenden Release-Tags (`v1.0.0`) und wird wörtlich für Release-Suche und Upload benutzt; es wird nichts geraten (`1.0.0` findet kein Release `v1.0.0`, `release_missing`). Der Versionsvergleich mit dem Wheel-Dateinamen lässt ein führendes `v` weg.
 - Der Upload läuft **ohne `--clobber`**: ein Asset wird nie überschrieben. Existiert ein Asset gleichen Namens mit **gleichem sha256** (Feld `digest` der Release-API), ist das eine Wiederholung nach einem frühen Fehlschlag: der Lauf ist ein grüner No-op mit Hinweis (`uploaded=true`, nichts hochgeladen). Anderer oder unbekannter Digest, ein fehlgeschlagener Upload und ein fehlendes Asset in der Rückprobe sind `upload_failed`; ohne Release ist es `release_missing`.
 - Zustand: uv-Cache, Python-Installationen und Werkzeuge liegen unter `$RUNNER_TEMP/python-wheel` und werden am Ende entfernt; `UV_LINK_MODE=copy` umgeht den reflink-Fehler von uv auf dem arm64-Pool.
+
+## 16. Go-Untermodule taggen (`submodule_tag_prefixes`)
+
+Ein Go-Modul in einem Unterverzeichnis (etwa `sdk/go` mit eigener `go.mod`) wird von Go nur über ein Tag `<verzeichnis>/vX.Y.Z` gefunden, das auf den Commit mit `<verzeichnis>/go.mod` zeigt. Das Atom `semantic-release.yml` setzt dieses Tag nach einem erzeugten Release auf denselben Commit wie das Release-Tag. Vertrag: [`contracts.md`](contracts.md#semantic-releaseyml).
+
+### Aufruf
+
+```yaml
+jobs:
   release:
     uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v4
     secrets: inherit
