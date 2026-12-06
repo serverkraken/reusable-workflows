@@ -64,7 +64,7 @@ WF = Path(".github/workflows")
 GOLDEN_GLOB = "tests/fixtures/onboard/*/expected/.github/workflows/*.yml"
 RANK = {"none": 0, "read": 1, "write": 2}
 JOB_RE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
-USES_RE = re.compile(r"^    uses:\s*(\S+)\s*$")
+USES_RE = re.compile(r"^    uses:\s*(\S+)\s*(#.*)?$")
 LOCAL_RE = re.compile(r"^\./\.github/workflows/([A-Za-z0-9._-]+)$")
 DOCKER_BUILD_RE = re.compile(
     r"^(\./|[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/)\.github/workflows/docker-build\.yml(@\S+)?$")
@@ -78,7 +78,7 @@ def block_at(lines, i, indent, end):
     pad = " " * indent
     out = {}
     for j in range(i + 1, end):
-        m = re.match(rf"^{pad}([a-z-]+):\s*([a-z]+)\s*$", lines[j])
+        m = re.match(rf"^{pad}([a-z-]+):\s*([a-z]+)\s*(#.*)?$", lines[j])
         if not m:
             if lines[j].startswith(pad) or not lines[j].strip():
                 continue      # comment or blank inside the block

@@ -2,7 +2,7 @@
 
 Gewährt ein Job mit `uses: ./.github/workflows/<atom>.yml` ein `permissions:`,
 muss es mindestens das abdecken, was `<atom>.yml` auf Workflow-Ebene
-deklariert.
+deklariert (seit der Erweiterung unten: samt aller Jobblöcke, siehe R1).
 
 Gate: [`tests/conventions/check-reusable-permissions.py`](../../tests/conventions/check-reusable-permissions.py)
 · Tests: [`tests/shell/check-reusable-permissions.bats`](../../tests/shell/check-reusable-permissions.bats)
@@ -46,7 +46,7 @@ Rangfolge `none` < `read` < `write`. Für jeden Job mit
 deklariert, muss jeder von `<x>.yml` deklarierte Bereich mindestens so stark
 gewährt sein.
 
-Ein Job **ohne** `permissions:` wird bewusst nicht geprüft: er erbt die
+Ein Job **ohne** `permissions:` wird bewusst nicht geprüft (Ausnahme: Aufrufe von `docker-build.yml`, siehe R2): er erbt die
 Vorgaben des aufrufenden Workflows, und das ist eine andere, legitime Wahl.
 
 ## Erweiterung: Jobblöcke des Callee und `docker-build.yml`

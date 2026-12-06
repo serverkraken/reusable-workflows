@@ -366,3 +366,128 @@ YAML
   [[ "$output" == *"expects-missing-id-token"* ]]
   [[ "$output" == *"failure-paths-nightly.yml"* ]]
 }
+
+# ---- Zeilenkommentare (Review I1) ---------------------------------------------
+# Ein Kommentar hinter einer Rechtezeile oder hinter `uses:` darf weder den
+# Bedarf des Callee verkleinern noch einen docker-build-Aufruf aus R2/R3 loesen.
+
+@test "callee permission line with trailing comment is still read as need" {
+  cat > .github/workflows/commented.yml <<'YAML'
+on:
+  workflow_call:
+permissions:
+  contents: read
+  actions: read  # SARIF-Telemetrie
+YAML
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  call:
+    uses: ./.github/workflows/commented.yml
+    permissions:
+      contents: read
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"actions: none"* ]]
+}
+
+@test "docker-build uses with trailing comment still falls under R2" {
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@0123456789abcdef0123456789abcdef01234567 # v4.39.0
+    secrets: inherit
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no permissions"* ]]
+}
+
+@test "caller permission line with trailing comment counts as granted" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write  # cosign keyless
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+# ---- Goldens: R3 und Marker (Review I2) ----------------------------------------
+
+@test "signing docker-build caller without id-token is refused in a golden" {
+  mkdir -p tests/fixtures/onboard/demo/expected/.github/workflows
+  cat > tests/fixtures/onboard/demo/expected/.github/workflows/prerelease.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    permissions:
+      contents: read
+      packages: write
+    secrets: inherit
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"prerelease.yml"* ]]
+  [[ "$output" == *"id-token: write"* ]]
+}
+
+@test "marker in a golden is refused even in a file named like the nightly" {
+  mkdir -p tests/fixtures/onboard/demo/expected/.github/workflows
+  cat > tests/fixtures/onboard/demo/expected/.github/workflows/failure-paths-nightly.yml <<'YAML'
+on: push
+jobs:
+  # gate: expects-missing-id-token
+  build:
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    permissions:
+      contents: read
+      packages: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"expects-missing-id-token"* ]]
+}
+
+# ---- Marker: Grenzen (Review M1) ------------------------------------------------
+
+@test "marker does not lift R2" {
+  write_docker_build_callee
+  cat > .github/workflows/failure-paths-nightly.yml <<'YAML'
+on: push
+jobs:
+  # gate: expects-missing-id-token
+  test-no-block:
+    uses: ./.github/workflows/docker-build.yml
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no permissions"* ]]
+}
+
+@test "marker only counts directly above the job" {
+  write_docker_build_callee
+  cat > .github/workflows/failure-paths-nightly.yml <<'YAML'
+on: push
+jobs:
+  # gate: expects-missing-id-token
+
+  test-missing-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"id-token: write"* ]]
+}

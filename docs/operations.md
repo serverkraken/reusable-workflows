@@ -210,7 +210,7 @@ The atom callers in `ci.yml`, `prerelease.yml`, and `release.yml` ship with expl
 | `prerelease.yml :: scan` | `contents: read`, `security-events: write`, `packages: read`, `actions: read` |
 | `release.yml :: release` | union of all of the above (orchestrator runs every sub-atom) |
 
-Jeder Job, der `docker-build.yml` aufruft, trägt seinen eigenen Block; das Gate `check-reusable-permissions.py` weist einen Aufruf ohne `permissions:` ab (R2). Ohne `id-token: write` ist der Aufruf nur zulässig, wenn `sign` und `attest` literal `false` sind (R3); solange `docker-build.yml` den Workflow-Block `id-token: write` trägt, endet er trotzdem als `startup_failure`. `attestations` und `artifact-metadata` braucht `docker-build.yml` nicht (Signatur und Attestation laufen über cosign).
+Every job that calls `docker-build.yml` carries its own block. The gate `check-reusable-permissions.py` rejects a call without `permissions:` (R2). A call may omit `id-token: write` only when `sign` and `attest` are literal `false` (R3); while `docker-build.yml` still carries the workflow-level `id-token: write`, such a call ends in `startup_failure` anyway. `docker-build.yml` needs neither `attestations` nor `artifact-metadata` (signing and attestation run through cosign).
 
 These are the maxima the atoms ever request; if you tighten any of them, the corresponding feature breaks (e.g. dropping `security-events: write` silently disables SARIF upload).
 
