@@ -17,16 +17,20 @@
 #   ID_TOKEN_URL    ACTIONS_ID_TOKEN_REQUEST_URL, darf leer sein
 #   CHECK_TOKEN     1 nur in den Jobs guard und sign-keyless, sonst 0
 # Tests: tests/shell/package-guard.bats
+#
+# Keine Werte in Meldungen: Eingaben kommen aus dem Aufrufer. Trace aus bleibt,
+# damit die URL nicht in Debug-Ausgaben landet.
+set +x
 set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 1; }
 
 # Regel 1
-[[ "${PACKAGE_API:-}" == "1" ]] || fail "PACKAGE_API must be 1 (got '${PACKAGE_API:-}')"
+[[ "${PACKAGE_API:-}" == "1" ]] || fail "PACKAGE_API muss 1 sein"
 # Regel 2
-[[ "${MODE:-}" =~ ^(keyless|key)$ && "${CHECK_TOKEN:-}" =~ ^[01]$ ]] || fail "MODE must be keyless or key and CHECK_TOKEN 0 or 1 (got MODE '${MODE:-}', CHECK_TOKEN '${CHECK_TOKEN:-}')"
+[[ "${MODE:-}" =~ ^(keyless|key)$ && "${CHECK_TOKEN:-}" =~ ^[01]$ ]] || fail "MODE muss keyless oder key sein, CHECK_TOKEN muss 0 oder 1 sein"
 # Regel 3
-[[ "${VISIBILITY:-}:${PRIVATE:-}" =~ ^(public:false|private:true|internal:true)$ ]] || fail "VISIBILITY '${VISIBILITY:-}' does not match PRIVATE '${PRIVATE:-}'"
+[[ "${VISIBILITY:-}:${PRIVATE:-}" =~ ^(public:false|private:true|internal:true)$ ]] || fail "Sichtbarkeit nicht eindeutig (erlaubt: public/false, private/true, internal/true)"
 # Regel 4
 [[ "${MODE}" != keyless || "${VISIBILITY}" == public ]] || fail "keyless nur für öffentliche Repos"
 # Regel 5
