@@ -1,0 +1,17 @@
+{
+  "apiVersion": "arena.serverkraken.io/package/v1",
+  "kind": "Package",
+  "identity": {"game": "katalogtest", "version": "0.0.1", "workloadKind": "GameServer"},
+  "compatibility": {"architectures": ["amd64", "arm64"], "adapterProtocol": ["v1"]},
+  "images": [
+    {"name": "server", "ref": "ghcr.io/serverkraken/reusable-workflows/test-package-keyless/game@<GAME_DIGEST>", "role": "server"},
+    {"name": "adapter", "ref": "ghcr.io/serverkraken/reusable-workflows/test-package-keyless/adapter@<ADAPTER_DIGEST>", "role": "adapter"}
+  ],
+  "process": {"command": ["/bin/sh", "-c", "exec sleep infinity"], "workingDir": "/data", "uid": 10000, "stopSignal": "SIGTERM", "terminationGrace": "10s", "console": "none"},
+  "ports": [{"name": "game", "protocol": "udp", "containerPort": 27960, "exposure": "public"}],
+  "resources": {
+    "defaults": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"cpu": "100m", "memory": "64Mi"}},
+    "maximum": {"requests": {"cpu": "100m", "memory": "64Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}}
+  },
+  "data": {"mode": "data", "mountPath": "/data", "minSize": "1Gi", "format": {"family": "katalogtest-state", "version": "1"}}
+}
