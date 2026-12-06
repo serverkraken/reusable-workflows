@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+# Zieht den run-Rumpf des Schritts mit `id: <STEP_ID>` aus einer Workflow-YAML
+# und schreibt ihn nach stdout. Bewusst ohne YAML-Bibliothek: die
+# Blockskalar-Regel (einruecken bis zur ersten flacheren Zeile) reicht, und in
+# CI ist keine YAML-Bibliothek vorhanden.
+#
+# Aufruf: extract-run-body.py <workflow.yml> <step-id>
+import sys
+
+if len(sys.argv) != 3:
+    sys.exit("usage: extract-run-body.py <workflow.yml> <step-id>")
+
+path, step_id = sys.argv[1], sys.argv[2]
+lines = open(path).read().splitlines()
+
+start = None
+for i, line in enumerate(lines):
+    if line.strip() == f"id: {step_id}":
+        start = i
+        break
+if start is None:
+    sys.exit(f"step with `id: {step_id}` not found")
+
+for i in range(start, len(lines)):
+    if lines[i].strip() in ("run: |", "run: |-"):
+        indent = len(lines[i]) - len(lines[i].lstrip()) + 2
+        body = []
+        for raw in lines[i + 1:]:
+            if raw.strip() and len(raw) - len(raw.lstrip()) < indent:
+                break
+            body.append(raw[indent:] if len(raw) >= indent else "")
+        print("\n".join(body))
+        sys.exit(0)
+sys.exit(f"no run block under `id: {step_id}`")
