@@ -115,15 +115,28 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	manifestComponents := hasManifest && man.Components != nil
+	var pkg *manifest.Package
+	if hasManifest && man.Workflows != nil {
+		pkg = man.Workflows.Package
+	}
 	fe := &fsErrors{}
 	var components []domain.Component
-	if manifestComponents {
+	switch {
+	case manifestComponents:
 		components, err = componentsFromManifest(req.RepoPath, man, fe)
-	} else {
+	case pkg != nil:
+		// Ein Spiel-Repo ist EINE Wurzelkomponente. Die Erkennung nach
+		// Dockerfiles zerlegte es sonst in je eine Komponente pro
+		// Image-Verzeichnis (images/game, images/adapter).
+		components = []domain.Component{componentAt(req.RepoPath, ".", fe)}
+	default:
 		components, err = detectComponents(req.RepoPath, fe)
 	}
 	if err != nil {
 		return Result{}, err
+	}
+	if pkg != nil {
+		components = withoutPackageImages(components, pkg)
 	}
 	// Seed each non-root component from its own `<package>-vX.Y.Z` tags. The
 	// manifest template falls back to current_version, which is the ROOT
@@ -161,7 +174,7 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	}
 	declaredMissing := declaredFileWarnings(req.RepoPath, man, hasManifest)
 	var gitops *domain.GitOpsSignal
-	if !manifestComponents {
+	if !manifestComponents && pkg == nil {
 		gitops = classifyGitOps(req.RepoPath, components)
 	}
 	if gitops != nil {
@@ -224,6 +237,12 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 		profile.ManifestSHA256 = manifestSHA
 		if man.Workflows != nil && man.Workflows.E2E != nil {
 			profile.Workflows = &domain.WorkflowsSpec{E2E: &domain.E2ESpec{Script: man.Workflows.E2E.Script, Schedule: man.Workflows.E2E.Schedule}}
+		}
+		if pkg != nil {
+			if profile.Workflows == nil {
+				profile.Workflows = &domain.WorkflowsSpec{}
+			}
+			profile.Workflows.Package = packageSpec(pkg)
 		}
 		if man.Release != nil {
 			profile.Release = &domain.ReleaseSpec{DispatchTrigger: man.Release.DispatchTrigger, Badges: man.Release.Badges, PrereleaseBranch: man.Release.PrereleaseBranch}
@@ -379,30 +398,36 @@ func detectComponents(repo string, fe *fsErrors) ([]domain.Component, error) {
 
 	components := make([]domain.Component, 0, len(paths))
 	for _, p := range paths {
-		langs := languagesAt(filepath.Join(repo, p))
-		if langs == nil {
-			langs = []string{}
-		}
-		primary := "generic"
-		if len(langs) > 0 {
-			primary = langs[0]
-		}
-		dockerfiles := inventoryDockerfiles(repo, p, "", fe)
-		if dockerfiles == nil {
-			dockerfiles = []domain.Dockerfile{}
-		}
-		components = append(components, domain.Component{
-			Path:              p,
-			Languages:         langs,
-			PrimaryLanguage:   primary,
-			ReleasePleaseType: releasePleaseType(primary),
-			Role:              role(repo, p, dockerfiles, fe),
-			Dockerfiles:       dockerfiles,
-			ReleaseSignals:    releaseSignals(repo, p),
-			CGO:               detectCGO(repo, p, primary, fe),
-		})
+		components = append(components, componentAt(repo, p, fe))
 	}
 	return components, nil
+}
+
+// componentAt inventories one component directory the way detectComponents
+// does for every path it finds.
+func componentAt(repo, p string, fe *fsErrors) domain.Component {
+	langs := languagesAt(filepath.Join(repo, p))
+	if langs == nil {
+		langs = []string{}
+	}
+	primary := "generic"
+	if len(langs) > 0 {
+		primary = langs[0]
+	}
+	dockerfiles := inventoryDockerfiles(repo, p, "", fe)
+	if dockerfiles == nil {
+		dockerfiles = []domain.Dockerfile{}
+	}
+	return domain.Component{
+		Path:              p,
+		Languages:         langs,
+		PrimaryLanguage:   primary,
+		ReleasePleaseType: releasePleaseType(primary),
+		Role:              role(repo, p, dockerfiles, fe),
+		Dockerfiles:       dockerfiles,
+		ReleaseSignals:    releaseSignals(repo, p),
+		CGO:               detectCGO(repo, p, primary, fe),
+	}
 }
 
 // componentsFromManifest builds the component list from an authoritative

@@ -91,7 +91,17 @@ func (s Service) Render(ctx context.Context, req Request) error {
 	if err != nil {
 		return err
 	}
-	if err := writeContext(contextPath, req.PinVersion, rawProfile); err != nil {
+	renderedAgainst := req.RenderedAgainst
+	if renderedAgainst == "" {
+		renderedAgainst = req.PinVersion
+	}
+	// Der Aufrufer von package.yml pinnt den Katalog mit vollem Tag: das SAN der
+	// Signatur traegt diesen Ref (Kern-ADR-0123). Ein Major-Tag oder eine SHA
+	// liesse jedes Paket in der Kette scheitern, also gar nicht erst rendern.
+	if profile.Workflows != nil && profile.Workflows.Package != nil && !fullTagRe.MatchString(renderedAgainst) {
+		return fmt.Errorf("workflows.package needs rendered_against to be a full catalog tag (vX.Y.Z), got %q", renderedAgainst)
+	}
+	if err := writeContext(contextPath, req.PinVersion, renderedAgainst, rawProfile); err != nil {
 		return err
 	}
 
@@ -120,10 +130,6 @@ func (s Service) Render(ctx context.Context, req Request) error {
 	}
 	if err := substituteRepo(req.TargetPath, profile); err != nil {
 		return err
-	}
-	renderedAgainst := req.RenderedAgainst
-	if renderedAgainst == "" {
-		renderedAgainst = req.PinVersion
 	}
 	return writeLock(req.TargetPath, req.PinVersion, renderedAgainst, renderedAt(s.Now), profile.ManifestSHA256, lockPaths(profile))
 }
@@ -177,13 +183,15 @@ func fillTargetRepo(rawProfile []byte, fallback string) ([]byte, error) {
 	return json.Marshal(m)
 }
 
-func writeContext(path, pin string, rawProfile []byte) error {
+func writeContext(path, pin, renderedAgainst string, rawProfile []byte) error {
 	payload := struct {
-		Pin     string          `json:"pin"`
-		Profile json.RawMessage `json:"profile"`
+		Pin             string          `json:"pin"`
+		RenderedAgainst string          `json:"rendered_against"`
+		Profile         json.RawMessage `json:"profile"`
 	}{
-		Pin:     pin,
-		Profile: rawProfile,
+		Pin:             pin,
+		RenderedAgainst: renderedAgainst,
+		Profile:         rawProfile,
 	}
 	content, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -203,8 +211,10 @@ func plannedFiles(profile domain.Profile) []renderFile {
 	files = append(files,
 		renderFile{Template: "skeletons/release.yml.tmpl", Output: ".github/workflows/release.yml"},
 		renderFile{Template: "skeletons/prerelease.yml.tmpl", Output: ".github/workflows/prerelease.yml"},
-		renderFile{Template: "skeletons/cleanup.yml.tmpl", Output: ".github/workflows/cleanup.yml"},
 	)
+	if rendersCleanup(profile) {
+		files = append(files, renderFile{Template: "skeletons/cleanup.yml.tmpl", Output: ".github/workflows/cleanup.yml"})
+	}
 	if hasTopic(profile.Topics, "sk-prerelease-on-push") {
 		files = append(files, renderFile{Template: "skeletons/prerelease-on-push.yml.tmpl", Output: ".github/workflows/prerelease-on-push.yml"})
 	}
@@ -215,6 +225,9 @@ func plannedFiles(profile domain.Profile) []renderFile {
 	}
 	if profile.Workflows != nil && profile.Workflows.E2E != nil {
 		files = append(files, renderFile{Template: "skeletons/e2e.yml.tmpl", Output: ".github/workflows/e2e.yml"})
+	}
+	if hasPackage(profile) {
+		files = append(files, renderFile{Template: "skeletons/package.yml.tmpl", Output: domain.PackageCallerPath})
 	}
 	configTemplate := "configs/release-please-config.json.tmpl"
 	if profile.Monorepo {
@@ -235,10 +248,11 @@ func lockPaths(profile domain.Profile) []string {
 		".github/workflows/ci.yml",
 		".github/workflows/release.yml",
 		".github/workflows/prerelease.yml",
-		".github/workflows/cleanup.yml",
-		"release-please-config.json",
-		".release-please-manifest.json",
 	}
+	if rendersCleanup(profile) {
+		files = append(files, ".github/workflows/cleanup.yml")
+	}
+	files = append(files, "release-please-config.json", ".release-please-manifest.json")
 	if hasTopic(profile.Topics, "sk-prerelease-on-push") {
 		files = append(files, ".github/workflows/prerelease-on-push.yml")
 	}
@@ -249,6 +263,9 @@ func lockPaths(profile domain.Profile) []string {
 	}
 	if profile.Workflows != nil && profile.Workflows.E2E != nil {
 		files = append(files, ".github/workflows/e2e.yml")
+	}
+	if hasPackage(profile) {
+		files = append(files, domain.PackageCallerPath)
 	}
 	return files
 }
@@ -382,7 +399,7 @@ func writeLock(targetPath, pinVersion, renderedAgainst, renderedAt, manifestSHA 
 		} else if err != nil {
 			return err
 		}
-		hash, err := sha256File(path)
+		hash, err := lockHash(rel, path)
 		if err != nil {
 			return err
 		}
@@ -462,6 +479,26 @@ func renderedAt(now func() time.Time) string {
 	return now().UTC().Format(time.RFC3339)
 }
 
+func hasPackage(profile domain.Profile) bool {
+	return profile.Workflows != nil && profile.Workflows.Package != nil
+}
+
+// rendersCleanup: cleanup.yml raeumt GHCR-Images der Komponenten auf. Ein Repo
+// mit workflows.package, dem nach Abzug der Paket-Dockerfiles kein Image bleibt,
+// hat nichts aufzuraeumen (die Paket-Images pflegt der Katalog-Workflow), und
+// die nackte Vorgabe liefe gegen ein Paket, das niemand pusht.
+func rendersCleanup(profile domain.Profile) bool {
+	if !hasPackage(profile) {
+		return true
+	}
+	for _, c := range profile.Components {
+		if len(c.Dockerfiles) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func hasTopic(topics []string, topic string) bool {
 	for _, candidate := range topics {
 		if candidate == topic {
@@ -489,6 +526,17 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// lockHash hasht fuer den Lock; package.yml mit maskiertem Katalog-Tag, damit
+// ein von Renovate gehobener Tag den Eintrag nicht ungueltig macht.
+func lockHash(rel, path string) (string, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(domain.MaskCatalogTag(rel, content))
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // jobIDSlug bildet einen Komponentenpfad auf das ab, was die Templates als
 // Job-ID-Suffix verwenden: Slashes zu Bindestrichen, dann alles, was GitHub in
 // einer Job-ID nicht erlaubt, ebenfalls zu Bindestrichen.
@@ -496,6 +544,8 @@ func jobIDSlug(path string) string {
 	s := strings.ReplaceAll(path, "/", "-")
 	return notJobIDChar.ReplaceAllString(s, "-")
 }
+
+var fullTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
 var notJobIDChar = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 

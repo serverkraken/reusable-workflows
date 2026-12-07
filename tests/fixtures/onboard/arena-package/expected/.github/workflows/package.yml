@@ -1,0 +1,30 @@
+name: package
+on:
+  push:
+    tags: ['v*.*.*']
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    # Voller Tag ist Pflicht, nie SHA, nie `@v4`: das SAN der Signatur traegt
+    # diesen Ref (Kern-ADR-0123). Renovate hebt die Zeile auf den naechsten
+    # vollen Tag; der Drift-Vergleich ignoriert den Tag.
+    uses: serverkraken/reusable-workflows/.github/workflows/package.yml@v4.14.0
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+      id-token: write
+    with:
+      game: "pakettest"
+      signing: "keyless"
+      manifest: "package.yaml"
+      platforms: "linux/amd64,linux/arm64"
+      game_dockerfile: "images/game/Containerfile"
+      game_context: "images/game"
+      adapter_dockerfile: "images/adapter/Containerfile"
+      adapter_context: "."
+    secrets: inherit

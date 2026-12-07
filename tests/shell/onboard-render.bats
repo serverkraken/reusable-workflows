@@ -278,6 +278,13 @@ golden_check_preview() {
   golden_check_preview "single-chart-app-version"
 }
 
+# Arena-Spiel-Repo (workflows.package): EINE Wurzelkomponente trotz zweier
+# Containerfiles in Unterverzeichnissen, package.yml mit vollem Katalog-Tag,
+# kein cleanup.yml, das Paket-Manifest als extra-file in release-please-config.
+@test "golden: arena-package (workflows.package)" {
+  golden_check_preview "arena-package"
+}
+
 @test "golden: gitops-bootstrap-only"  { golden_check "gitops-bootstrap-only"; }
 @test "golden: go-repo"                { golden_check "go-repo"; }
 @test "golden: go-cgo"                 { golden_check "go-cgo"; }
@@ -1296,6 +1303,19 @@ EOF2
 
   # Nichts angefangen: kein halb gerenderter Baum, kein Lock, der einen
   # unvollstaendigen Stand als vollstaendig ausweist.
+  [ ! -f "$TARGET/.github/workflows/ci.yml" ]
+  [ ! -f "$TARGET/.github/onboard.lock.json" ]
+}
+
+@test "render: profile with .workflows.package is refused, not silently truncated" {
+  seed_profile "go-repo"
+  jq '. + {workflows: {package: {game: "pakettest", signing: "keyless"}}}' \
+    "$TARGET/profile.json" > "$TARGET/profile-package.json"
+
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile-package.json" "v4"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *".workflows.package"* ]]
+  [[ "$output" == *"use_go_cli"* ]]
   [ ! -f "$TARGET/.github/workflows/ci.yml" ]
   [ ! -f "$TARGET/.github/onboard.lock.json" ]
 }
