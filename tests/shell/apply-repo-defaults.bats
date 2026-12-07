@@ -426,7 +426,7 @@ _catalog_with_config() {
   [[ "$output" != *"::warning::no .github/onboard.lock.json"* ]]
 }
 
-# --- tag_ruleset (ADR-0123) --------------------------------------------------
+# --- tag_ruleset (Kern-ADR-0123) --------------------------------------------------
 # Das Tag-Ruleset gehoert der Go-Engine. Bash kennt den Abschnitt nicht und darf
 # daran weder scheitern noch GitHub nach Rulesets fragen, auch nicht in einem
 # Repo mit workflows.package.

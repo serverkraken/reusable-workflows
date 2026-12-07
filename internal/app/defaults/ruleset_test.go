@@ -10,7 +10,7 @@ import (
 	"github.com/serverkraken/reusable-workflows/internal/domain"
 )
 
-// Tag-Ruleset `release-tags` (Task 12, ADR-0123): das SAN der Paket-Signatur
+// Tag-Ruleset `release-tags` (Kern-ADR-0123): das SAN der Paket-Signatur
 // haengt am Release-Tag, deshalb muss ein Tag v*.*.* in Paket-Repos
 // unbeweglich sein. Alle Tests laufen gegen den Fake, nie gegen GitHub.
 

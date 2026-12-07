@@ -28,7 +28,7 @@ type RepoDefaults struct {
 	MergeHygiene     MergeHygieneDefaults     `json:"merge_hygiene"`
 	RepoSettings     RepoSettingsDefaults     `json:"repo_settings"`
 	TopicsAdditive   []string                 `json:"topics_additive"`
-	// TagRuleset gilt nur fuer Repos mit workflows.package (ADR-0123); nil
+	// TagRuleset gilt nur fuer Repos mit workflows.package (Kern-ADR-0123); nil
 	// heisst, der Katalog beschreibt keines.
 	TagRuleset *Ruleset `json:"tag_ruleset,omitempty"`
 }

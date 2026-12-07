@@ -159,7 +159,7 @@ func (s Service) applyTopics(ctx context.Context, req Request, cfg domain.RepoDe
 }
 
 // applyTagRuleset haelt in Repos mit workflows.package die Release-Tags fest
-// (ADR-0123): das SAN der Signatur haengt am Tag. Ein Ruleset gleichen Namens
+// (Kern-ADR-0123): das SAN der Signatur haengt am Tag. Ein Ruleset gleichen Namens
 // wird per PUT angeglichen, fremde Rulesets bleiben unberuehrt.
 func (s Service) applyTagRuleset(ctx context.Context, req Request, cfg domain.RepoDefaults, res *domain.RepoDefaultsResult) error {
 	target := cfg.TagRuleset
