@@ -225,7 +225,32 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
+      packages: read
     steps:
+      - name: GHCR login (read-only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+      # Pfad ohne sign und attest: `merge` setzt die beweglichen Tags selbst
+      # (Schritt "Publish moving tags (no signing requested)"). Der Tag muss auf
+      # den ausgegebenen Digest zeigen, sonst ist der Schritt tot oder falsch.
+      - name: Assert the unsigned moving tag points at the built digest
+        env:
+          MOVING_REF: ${{ needs.test-docker-build-no-id-token.outputs.moving_ref }}
+          DIGEST: ${{ needs.test-docker-build-no-id-token.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$MOVING_REF" || -z "$DIGEST" ]]; then
+            echo "::error::moving_ref or digest empty — the prerelease must publish a moving tag" >&2
+            exit 1
+          fi
+          actual=$(docker buildx imagetools inspect "$MOVING_REF" --format '{{.Manifest.Digest}}')
+          echo "moving tag $MOVING_REF -> $actual (expected $DIGEST)"
+          if [[ "$actual" != "$DIGEST" ]]; then
+            echo "::error::the moving tag does not point at the built digest" >&2
+            exit 1
+          fi
       - name: Assert post-comment ran and sign was skipped
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

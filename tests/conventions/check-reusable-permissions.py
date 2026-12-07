@@ -49,7 +49,13 @@ R3  A job calling `docker-build.yml` must grant `id-token: write`, unless it
     sets BOTH `sign: false` and `attest: false` as literals. A value from an
     expression (`${{ inputs.sign }}`) or a missing input counts as signing.
 
-R2 and R3 apply to the catalog workflows and to the rendered goldens
+R4  The block of a docker-build.yml caller may hold only `contents: read`,
+    `packages: write`, `id-token: write` and `pull-requests: write` (or a weaker
+    level of those). The jobs `sign` and `id-token-check` carry no block of their
+    own and inherit whatever the caller grants, so this ceiling is the only cap
+    left on them.
+
+R2, R3 and R4 apply to the catalog workflows and to the rendered goldens
 (`tests/fixtures/onboard/*/expected/.github/workflows/*.yml`).
 
 The single exception to R3 (N4): a comment line `# gate: expects-missing-id-token`
@@ -76,6 +82,8 @@ LOCAL_RE = re.compile(r"^\./\.github/workflows/([A-Za-z0-9._-]+)$")
 DOCKER_BUILD_RE = re.compile(
     r"^(\./|[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/)\.github/workflows/docker-build\.yml(@\S+)?$")
 FALSE_RE = r"^      {key}:\s*['\"]?false['\"]?\s*(#.*)?$"
+DOCKER_CEILING = {"contents": "read", "packages": "write", "id-token": "write",
+                  "pull-requests": "write"}
 MARKER = "# gate: expects-missing-id-token"
 MARKER_FILE = "failure-paths-nightly.yml"
 
@@ -175,7 +183,15 @@ def check_file(path, lines, failures, golden):
                 failures.append(
                     f"{path}:{s + 1} job `{name}` calls docker-build.yml with no "
                     f"permissions: block (R2) — every caller states its own rights")
-            elif r3_violated and not counts:
+            else:
+                for scope, level in sorted(grants.items()):
+                    if RANK.get(level, 0) > RANK.get(DOCKER_CEILING.get(scope, "none"), 0):
+                        failures.append(
+                            f"{path}:{s + 1} job `{name}` calls docker-build.yml and "
+                            f"grants `{scope}: {level}` (R4) — only contents: read, "
+                            f"packages: write, id-token: write and pull-requests: "
+                            f"write are allowed; sign and id-token-check inherit them")
+            if grants is not None and r3_violated and not counts:
                 failures.append(
                     f"{path}:{s + 1} job `{name}` calls docker-build.yml without "
                     f"`id-token: write` (R3) — only `sign: false` and `attest: "

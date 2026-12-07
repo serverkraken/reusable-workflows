@@ -70,7 +70,14 @@ Stufe B trägt `docker-build.yml` keinen Workflow-Block mehr; die Jobs `sign` un
 damit kein `id-token`: Ein nicht signierender Aufruf ohne `id-token` besteht R1,
 und R3 allein lässt einen signierenden ohne `id-token` durchfallen.
 
-R2 und R3 gelten für die Katalog-Workflows und für die gerenderten Goldens
+**R4 – Obergrenze.** Der Block eines `docker-build.yml`-Aufrufers darf nur
+`contents: read`, `packages: write`, `id-token: write` und `pull-requests: write`
+enthalten (oder eine schwächere Stufe davon), keinen weiteren Scope. Die Jobs
+`sign` und `id-token-check` tragen keinen eigenen Block und erben ungekappt, was
+der Aufrufer gewährt; früher kappte der Workflow-Block jeden Job auf diese vier.
+R4 ist die einzige Kappung, die bleibt.
+
+R2, R3 und R4 gelten für die Katalog-Workflows und für die gerenderten Goldens
 (`tests/fixtures/onboard/*/expected/.github/workflows/*.yml`).
 
 **Ausnahme (N4).** Die Kommentarzeile `# gate: expects-missing-id-token`

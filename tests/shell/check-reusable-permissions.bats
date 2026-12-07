@@ -640,3 +640,97 @@ YAML
   [ "$status" -eq 0 ]
   [[ "$output" != *"stale"* ]]
 }
+
+# ---- R4: Obergrenze fuer den Aufrufer-Block (Review I2) -------------------------
+# `sign` und `id-token-check` erben die Rechte des Aufrufers ungekappt. Der Block
+# eines docker-build-Aufrufers darf deshalb nur contents: read, packages: write,
+# id-token: write und pull-requests: write enthalten.
+
+@test "R4: docker-build caller with the four rights passes" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "R4: a weaker level than the ceiling passes" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: read
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "R4: contents write is refused" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"R4"* ]]
+  [[ "$output" == *"contents: write"* ]]
+}
+
+@test "R4: a foreign scope is refused" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      actions: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"R4"* ]]
+  [[ "$output" == *"actions: write"* ]]
+}
+
+@test "R4: applies to a remote caller in a golden too" {
+  mkdir -p tests/fixtures/onboard/demo/expected/.github/workflows
+  cat > tests/fixtures/onboard/demo/expected/.github/workflows/release.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      issues: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"issues: write"* ]]
+}
