@@ -497,6 +497,51 @@ Die Sichtbarkeit des Pakets erbt vom verknüpften Repo (Annotation `org.opencont
 
 ---
 
+### `package.yml`
+
+Baut aus einem Spiel-Repo das Spiel- und das Adapter-Image (über `docker-build.yml`, ohne Signatur und Attestation), pinnt beide per Digest in `package.yaml`, veröffentlicht das Manifest als OCI-Artefakt nach `ghcr.io/<image_prefix>/package:<Tag>` und signiert alle drei Digests selbst: `signing: keyless` (öffentliche Repos, Sigstore) oder `signing: key` (private Repos, SOPS-Schlüssel, ohne Rekor). Der Dateiname `package.yml` ist Teil der Signatur-Identität (SAN `…/package.yml@refs/tags/vX.Y.Z`) und darf nicht umbenannt werden. Der Aufrufer ruft das Atom mit dem vollen Tag des Katalogs auf (`@vX.Y.Z`, nie `@v4`, nie ein SHA oder Branch), sonst trägt das SAN den falschen Ref.
+
+Jobs: `guard` → `plan` → `build-game` ∥ `build-adapter` → `publish` → `sign-keyless` oder `sign-key` → `summary`. Kein Rechteblock auf Workflow-Ebene; nur `guard` und `sign-keyless` tragen keinen Jobblock und erben die Rechte des Aufrufers, alle anderen Jobs tragen einen eigenen Block ohne OIDC-Recht. Aufrufer gewähren daher `contents: read`, `packages: write`, `pull-requests: write`, und nur für `signing: keyless` zusätzlich `id-token: write`. Ein privater Aufrufer gewährt `id-token` nicht; `guard` bricht ab, wenn ein privates Repo `keyless` wählt oder ein öffentliches das Recht nicht gewährt.
+
+**Herkunft der Skripte:** Jeder Job checkt den Katalog (`scripts/package-*.sh`, `configs/sigstore/signing-config-key.json`) am Commit des aufgerufenen `package.yml` aus, nie am beweglichen `v4`. Der Schritt `catalog-ref` im Job `guard` liest ihn aus dem Kontextwert `job.workflow_sha` (der Wert nennt im aufgerufenen Workflow dessen Commit; `job.workflow_ref` nennt die Datei samt Ref) und gibt ihn als `catalog_sha` aus. Ein leerer oder fremder Wert bricht mit „Katalog-Ref nicht bestimmbar“ ab, es gibt keinen Rückfall. Alle Jobs prüfen `git rev-parse HEAD` gegen `catalog_sha`; `sign-keyless` gleicht ihn zusätzlich mit dem OIDC-Claim `job_workflow_sha` ab. Jedes Skript verlangt `PACKAGE_API=1` (setzt das Atom auf Workflow-Ebene); eine unpassende Skript-Schnittstelle bricht laut statt still. Die Signing-Config für den Schlüssel-Modus stammt aus demselben Katalog-Checkout, nicht aus dem Aufrufer-Repo.
+
+Die Zusammenfassung nennt die drei Pins (Paket, Spiel, Adapter), den Modus, die erwartete Signer-Identität und einen Schnipsel für eine `PackageVersion`. Maßgeblich sind diese Pins; ein Wiederholungslauf desselben Tags erzeugt einen neuen Paket-Digest. Läuft das Atom nicht als `push` eines Tags `v*.*.*`, steht dort eine Warnung: das Paket besteht `serverkraken-public` nicht.
+
+| Kind | Name | Type | Required | Default | Description |
+|------|------|------|----------|---------|-------------|
+| input | `game` | string | **yes** | — | Spielidentität; muss `identity.game` im Manifest entsprechen. |
+| input | `signing` | string | **yes** | — | Signatur-Modus: `keyless` (nur öffentliche Repos) oder `key` (private Repos, SOPS-Schlüssel). Kein Standard. |
+| input | `tag` | string | no | `''` | Release-Tag `vX.Y.Z`. Leer = Ref-Name des aufrufenden Laufs. |
+| input | `manifest` | string | no | `'package.yaml'` | Pfad der Manifest-Vorlage (mit Platzhaltern `<GAME_DIGEST>` und `<ADAPTER_DIGEST>`) im aufrufenden Repo. |
+| input | `image_prefix` | string | no | `''` | Image-Pfad unter `ghcr.io`. Leer = aufrufendes Repo (`owner/name`), klein geschrieben. |
+| input | `game_dockerfile` | string | **yes** | — | Dockerfile des Spiel-Images. |
+| input | `game_context` | string | no | `'.'` | Build-Kontext des Spiel-Images. |
+| input | `adapter_dockerfile` | string | **yes** | — | Dockerfile des Adapter-Images. |
+| input | `adapter_context` | string | no | `'.'` | Build-Kontext des Adapter-Images. |
+| input | `adapter_build_secret_repos` | string | no | `''` | Private Repos der Org, die das Adapter-Dockerfile beim Bauen lesen darf (Modulzugang); als `build_secret_repos` an `docker-build.yml` durchgereicht, dort steht die Vertrauensgrenze. Leer = keine. |
+| input | `platforms` | string | no | `'linux/amd64,linux/arm64'` | Plattformen beider Images. |
+| input | `sbom` | boolean | no | `true` | An `docker-build.yml` durchgereicht: SBOM-Artefakt je Image. |
+| input | `key_file` | string | no | `'.cosign/cosign.key.sops'` | SOPS-verschlüsselter cosign-Schlüssel im aufrufenden Repo (`signing: key`). |
+| input | `yq_image` | string | no | `'mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2'` | Image, das `yq` mitbringt (liest das Manifest), gepinnt als `name:tag@sha256` (Renovate pflegt Tag und Digest). |
+| input | `oras_image` | string | no | `'ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'` | Image, das `oras` mitbringt (Push, Digest, Referrer), gepinnt als `name:tag@sha256`. |
+| input | `sops_image` | string | no | `'ghcr.io/getsops/sops:v3.13.3@sha256:857f5a151ac0b2bfc55c1e4e5581d66fb8e268e4d106b38e74191f3bac9d58ea'` | Image, das `sops` mitbringt (entschlüsselt den Schlüssel), gepinnt als `name:tag@sha256`. |
+| input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | JSON-Array der Runner-Labels für die Jobs dieses Workflows. |
+| input | `runs_on_amd64` | string | no | `'["self-hosted","Linux","X64","performance"]'` | An `docker-build.yml` durchgereicht: Runner des amd64-Builds. |
+| input | `runs_on_arm64` | string | no | `'["self-hosted","Linux","ARM64"]'` | An `docker-build.yml` durchgereicht: Runner des arm64-Builds. |
+| input | `runs_on_merge` | string | no | `'["self-hosted","Linux","low-performance"]'` | An `docker-build.yml` durchgereicht: Runner der Merge-Jobs. |
+| secret | `release_please_app_client_id` | — | yes | — | GitHub App Client ID with contents:read on the catalog repo. |
+| secret | `release_please_app_private_key` | — | yes | — | PEM private key for the GitHub App. |
+| secret | `sops_age_key` | — | no | — | age private key that decrypts `key_file`. Required for signing: key. |
+| secret | `dockerhub_username` | — | no | — | Docker Hub username, forwarded to docker-build. Optional. |
+| secret | `dockerhub_token` | — | no | — | Docker Hub PAT, forwarded to docker-build. Optional. |
+| output | `package_ref` | string | — | — | Signiertes Paket-Artefakt `ghcr.io/<prefix>/package@sha256:…`. Leer, solange das Signieren nicht gelang. |
+| output | `package_digest` | string | — | — | Manifest-Digest des Paket-Artefakts (`sha256:…`). Leer, solange das Signieren nicht gelang. |
+| output | `game_image` | string | — | — | Signiertes Spiel-Image `ghcr.io/<prefix>/game@sha256:…`. Leer, solange das Signieren nicht gelang. |
+| output | `adapter_image` | string | — | — | Signiertes Adapter-Image `ghcr.io/<prefix>/adapter@sha256:…`. Leer, solange das Signieren nicht gelang. |
+| output | `signing` | string | — | — | Modus, der gelaufen ist (`keyless` oder `key`). Leer, solange das Signieren nicht gelang. |
+
+---
+
 ### `release-flutter-android.yml`
 
 Builds a signed Android APK and/or AAB and attaches it to a GitHub Release.

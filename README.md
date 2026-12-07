@@ -126,6 +126,7 @@ jobs:
 | `kube-validate.yml`          | kustomize build + kubeconform-Schema-Validierung               |
 | `e2e-kind.yml`               | Kubernetes-e2e mit kind (Consumer-Script, Diagnose-Artifact, Cleanup-Garantie) |
 | `osm-extract.yml`            | OSM-Ausschnitt aus datiertem Geofabrik-Stand als privates OCI-Artefakt nach GHCR (PBF) |
+| `package.yml`                | Arena-Spielpaket: Spiel- und Adapter-Image bauen, Manifest per Digest pinnen, als OCI-Artefakt veröffentlichen und alle drei Digests signieren (keyless oder SOPS-Schlüssel); Skripte vom Commit des aufgerufenen Workflows |
 | `mise-run.yml`               | beliebige mise-Tasks des Repos nacheinander (Drift-, Vertrags-, SDK-Prüfungen), gepinntes mise, Ausgabe je Task in der Summary, `passed_count` |
 | `npm-publish.yml`            | npm-Paket bauen und nur nach GitHub Packages veröffentlichen (öffentliche Registry, `access: public` und falsche Version brechen ab; `dry_run` packt nur) |
 | `python-wheel.yml`           | Python-Wheel mit uv bauen (Version = Release-Tag, sonst rot) und als Asset an ein bestehendes Release hängen; kein PyPI, kein `--clobber` |

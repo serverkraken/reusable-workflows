@@ -1,0 +1,794 @@
+# .github/workflows/package.yml
+#
+# Reusable workflow: baut aus einem Spiel-Repo das Spiel- und das Adapter-Image
+# (ueber docker-build.yml, ohne Signatur), pinnt beide per Digest in package.yaml,
+# veroeffentlicht das Manifest als OCI-Artefakt und signiert alle drei Digests
+# selbst: keyless (oeffentliche Repos) oder mit einem SOPS-Schluessel (private
+# Repos), in getrennten Jobs.
+# Dateiname fest: das SAN der keyless-Signatur nennt `package.yml` (Kern-ADR-0123).
+# Summary convention: docs/conventions/step-summary.md
+#
+# Jobfolge: guard -> plan -> build-game | build-adapter -> publish ->
+#           sign-keyless ODER sign-key -> summary
+#
+# Rechte: kein Workflow-Block. Nur `guard` und `sign-keyless` tragen keinen
+# Jobblock und erben damit die Rechte des aufrufenden Jobs: nur dort gibt es das
+# Token fuer cosign (OIDC), und nur dort pruefen die Waechter, ob der Aufrufer es
+# gewaehrt. Alle anderen Jobs tragen einen eigenen Block ohne OIDC-Recht. So
+# startet ein privater Aufrufer, der es nicht gewaehrt, ohne `startup_failure`
+# (strict-intersection permission-ceiling, docs/conventions/reusable-permissions.md).
+# Gate (R1-R3): tests/conventions/check-reusable-permissions.py
+#
+# Herkunft der Skripte: nie vom beweglichen Tag, immer vom Commit des aufgerufenen
+# package.yml. Der Schritt `catalog-ref` im Job `guard` liest ihn aus dem
+# Kontextwert `job.workflow_sha` und gibt ihn als `catalog_sha` aus; jeder Job
+# checkt den Katalog genau dort aus und prueft den Commit nach.
+# Tests: tests/shell/package-catalog-ref.bats
+name: package
+on:
+  workflow_call:
+    inputs:
+      game:
+        description: 'Game identity; must equal `identity.game` in the manifest.'
+        required: true
+        type: string
+      signing:
+        description: >-
+          Signing mode: `keyless` (public repositories only, Sigstore public
+          good) or `key` (private repositories, SOPS-encrypted key). No default.
+        required: true
+        type: string
+      tag:
+        description: 'Release tag vX.Y.Z. Empty = the ref name of the calling run.'
+        required: false
+        type: string
+        default: ''
+      manifest:
+        description: 'Path of the manifest template in the calling repository.'
+        required: false
+        type: string
+        default: 'package.yaml'
+      image_prefix:
+        description: 'Image path under ghcr.io. Empty = the calling repository (owner/name), lowercase.'
+        required: false
+        type: string
+        default: ''
+      game_dockerfile:
+        description: 'Dockerfile of the game image.'
+        required: true
+        type: string
+      game_context:
+        description: 'Build context of the game image.'
+        required: false
+        type: string
+        default: '.'
+      adapter_dockerfile:
+        description: 'Dockerfile of the adapter image.'
+        required: true
+        type: string
+      adapter_context:
+        description: 'Build context of the adapter image.'
+        required: false
+        type: string
+        default: '.'
+      adapter_build_secret_repos:
+        description: >-
+          Private repositories of the org whose contents the adapter Dockerfile
+          may read during the build (module access). Forwarded to docker-build
+          as `build_secret_repos`; see there for the trust boundary. Empty = none.
+        required: false
+        type: string
+        default: ''
+      platforms:
+        description: 'Platforms of both images.'
+        required: false
+        type: string
+        default: 'linux/amd64,linux/arm64'
+      sbom:
+        description: 'Forwarded to docker-build: generate an SBOM artifact per image.'
+        required: false
+        type: boolean
+        default: true
+      key_file:
+        description: 'SOPS-encrypted cosign key in the calling repository (signing: key).'
+        required: false
+        type: string
+        default: '.cosign/cosign.key.sops'
+      # renovate: datasource=docker depName=mikefarah/yq
+      yq_image:
+        description: 'Image that ships yq (reads the manifest), pinned as name:tag@sha256.'
+        required: false
+        type: string
+        default: 'mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2'
+      # renovate: datasource=docker depName=ghcr.io/oras-project/oras
+      oras_image:
+        description: 'Image that ships oras (push, resolve, referrers), pinned as name:tag@sha256.'
+        required: false
+        type: string
+        default: 'ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'
+      # renovate: datasource=docker depName=ghcr.io/getsops/sops
+      sops_image:
+        description: 'Image that ships sops (decrypts the signing key), pinned as name:tag@sha256.'
+        required: false
+        type: string
+        default: 'ghcr.io/getsops/sops:v3.13.3@sha256:857f5a151ac0b2bfc55c1e4e5581d66fb8e268e4d106b38e74191f3bac9d58ea'
+      runs_on:
+        description: 'JSON-encoded array of runner labels for the jobs of this workflow.'
+        required: false
+        type: string
+        default: '["self-hosted","Linux","low-performance"]'
+      runs_on_amd64:
+        description: 'Forwarded to docker-build: runner labels of the amd64 build.'
+        required: false
+        type: string
+        default: '["self-hosted","Linux","X64","performance"]'
+      runs_on_arm64:
+        description: 'Forwarded to docker-build: runner labels of the arm64 build.'
+        required: false
+        type: string
+        default: '["self-hosted","Linux","ARM64"]'
+      runs_on_merge:
+        description: 'Forwarded to docker-build: runner labels of the merge jobs.'
+        required: false
+        type: string
+        default: '["self-hosted","Linux","low-performance"]'
+    secrets:
+      release_please_app_client_id:
+        required: true
+        description: 'GitHub App Client ID with contents:read on the catalog repo.'
+      release_please_app_private_key:
+        required: true
+        description: 'PEM private key for the GitHub App.'
+      sops_age_key:
+        required: false
+        description: 'age private key that decrypts `key_file`. Required for signing: key.'
+      dockerhub_username:
+        required: false
+        description: 'Docker Hub username, forwarded to docker-build. Optional.'
+      dockerhub_token:
+        required: false
+        description: 'Docker Hub PAT, forwarded to docker-build. Optional.'
+    outputs:
+      package_ref:
+        description: 'Signed package artifact: ghcr.io/<prefix>/package@sha256:... Empty unless signing succeeded.'
+        value: ${{ jobs.sign-keyless.outputs.package_ref || jobs.sign-key.outputs.package_ref }}
+      package_digest:
+        description: 'Manifest digest of the package artifact (sha256:...). Empty unless signing succeeded.'
+        value: ${{ jobs.sign-keyless.outputs.package_digest || jobs.sign-key.outputs.package_digest }}
+      game_image:
+        description: 'Signed game image: ghcr.io/<prefix>/game@sha256:... Empty unless signing succeeded.'
+        value: ${{ jobs.sign-keyless.outputs.game_image || jobs.sign-key.outputs.game_image }}
+      adapter_image:
+        description: 'Signed adapter image: ghcr.io/<prefix>/adapter@sha256:... Empty unless signing succeeded.'
+        value: ${{ jobs.sign-keyless.outputs.adapter_image || jobs.sign-key.outputs.adapter_image }}
+      signing:
+        description: 'Signing mode that ran (keyless or key). Empty unless signing succeeded.'
+        value: ${{ jobs.sign-keyless.outputs.signing || jobs.sign-key.outputs.signing }}
+
+env:
+  # Schnittstellenschalter: jedes scripts/package-*.sh bricht ohne ihn ab.
+  PACKAGE_API: '1'
+  # renovate: datasource=github-releases depName=sigstore/cosign
+  COSIGN_VERSION: v3.1.4
+
+# Zwei Laeufe fuer dasselbe Paket warten aufeinander; ein begonnener Lauf wird nie
+# abgebrochen. In der Self-CI des Katalogs kommt die Lauf-ID dazu: parallele
+# Katalog-PRs mit festem Fixture-Tag teilen sich sonst eine Gruppe.
+concurrency:
+  group: package-${{ github.repository }}-${{ inputs.tag || github.ref }}-${{ github.repository == 'serverkraken/reusable-workflows' && github.run_id || '' }}
+  cancel-in-progress: false
+
+jobs:
+  # Blocklos: erbt die Rechte des Aufrufers. Nur hier (und in sign-keyless) gibt es
+  # ACTIONS_ID_TOKEN_REQUEST_URL, falls der Aufrufer das OIDC-Recht gewaehrt; der
+  # Waechter prueft Sichtbarkeit, Modus und Token, bevor irgendetwas gebaut wird.
+  # Kein Checkout des Aufrufer-Repos.
+  guard:
+    name: guard
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    # timeout-fixed: ein Katalog-Checkout und ein Skript ohne Netz, laeuft Sekunden
+    timeout-minutes: 10
+    outputs:
+      catalog_sha: ${{ steps.catalog-ref.outputs.catalog_sha }}
+      catalog_ref: ${{ steps.catalog-ref.outputs.catalog_ref }}
+    steps:
+      # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
+      # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
+      # arbeiten. `fromJSON` oben faengt nur KAPUTTES JSON ab.
+      # Hintergrund und der gemessene Lauf: tests/conventions/check-runs-on-guard.py
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      # Commit des aufgerufenen package.yml. `job.workflow_sha` nennt ihn im
+      # aufgerufenen Workflow, `job.workflow_ref` die Datei samt Ref. Fail-closed:
+      # ein leerer oder fremder Wert bricht ab, es gibt keinen Rueckfall auf einen
+      # beweglichen Tag. Tests: tests/shell/package-catalog-ref.bats
+      - name: Resolve catalog commit
+        id: catalog-ref
+        env:
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+        run: |
+          set -euo pipefail
+          expected='serverkraken/reusable-workflows/.github/workflows/package.yml@'
+          if [[ ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Katalog-Ref nicht bestimmbar (job.workflow_sha ist kein 40-stelliger Commit)" >&2
+            exit 1
+          fi
+          if [[ "$WORKFLOW_REF" != "$expected"* ]]; then
+            echo "::error::Katalog-Ref nicht bestimmbar (job.workflow_ref nennt nicht serverkraken/reusable-workflows/.github/workflows/package.yml)" >&2
+            exit 1
+          fi
+          ref="${WORKFLOW_REF#"$expected"}"
+          if [[ ! "$ref" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Katalog-Ref nicht bestimmbar (job.workflow_ref ohne lesbaren Ref)" >&2
+            exit 1
+          fi
+          {
+            echo "catalog_sha=$WORKFLOW_SHA"
+            echo "catalog_ref=$ref"
+          } >> "$GITHUB_OUTPUT"
+          echo "Katalog-Commit: $WORKFLOW_SHA ($ref)"
+
+      - name: Mint catalog-scoped App token
+        id: catalog-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: reusable-workflows
+          permission-contents: read
+      - name: Checkout catalog for scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ steps.catalog-ref.outputs.catalog_sha }}
+          token: ${{ steps.catalog-token.outputs.token }}
+          path: .catalog
+          persist-credentials: false
+      - name: Verify catalog commit
+        env:
+          CATALOG_SHA: ${{ steps.catalog-ref.outputs.catalog_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git -C .catalog rev-parse HEAD)" != "$CATALOG_SHA" ]]; then
+            echo "::error::Katalog-Checkout steht nicht auf dem Commit des aufgerufenen package.yml" >&2
+            exit 1
+          fi
+
+      # Der Wert von ID_TOKEN_URL steht nie in einer Ausgabe; das Skript sagt nur,
+      # ob er leer ist.
+      - name: Guard visibility, mode and token
+        env:
+          MODE: ${{ inputs.signing }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
+          PRIVATE: ${{ github.event.repository.private }}
+          CHECK_TOKEN: '1'
+        run: ID_TOKEN_URL="${ACTIONS_ID_TOKEN_REQUEST_URL-}" bash .catalog/scripts/package-guard.sh
+
+  plan:
+    name: plan
+    needs: guard
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    # timeout-fixed: Checkout, Waechter und ein yq-Lauf im Container, wenige Minuten
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      prefix: ${{ steps.resolve.outputs.prefix }}
+      version: ${{ steps.manifest.outputs.version }}
+    steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      # Ohne persist-credentials bliebe das Token des Aufrufers in .git/config stehen.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - name: Mint catalog-scoped App token
+        id: catalog-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: reusable-workflows
+          permission-contents: read
+      - name: Checkout catalog for scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ needs.guard.outputs.catalog_sha }}
+          token: ${{ steps.catalog-token.outputs.token }}
+          path: .catalog
+          persist-credentials: false
+      - name: Verify catalog commit
+        env:
+          CATALOG_SHA: ${{ needs.guard.outputs.catalog_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git -C .catalog rev-parse HEAD)" != "$CATALOG_SHA" ]]; then
+            echo "::error::Katalog-Checkout steht nicht auf dem Commit des aufgerufenen package.yml" >&2
+            exit 1
+          fi
+
+      - name: Guard visibility and mode
+        env:
+          MODE: ${{ inputs.signing }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
+          PRIVATE: ${{ github.event.repository.private }}
+          CHECK_TOKEN: '0'
+        run: bash .catalog/scripts/package-guard.sh
+
+      - name: Resolve tag and image prefix
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PREFIX: ${{ inputs.image_prefix }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$REF_NAME}"
+          prefix="${INPUT_PREFIX:-$REPOSITORY}"
+          prefix="${prefix,,}"
+          # Die Tag-Form prueft package-manifest.sh im naechsten Schritt.
+          if [[ ! "$prefix" =~ ^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)+$ ]]; then
+            echo "::error::image_prefix muss die Form owner/name haben (klein geschrieben, ohne Registry)" >&2
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "prefix=$prefix"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check manifest
+        id: manifest
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          GAME: ${{ inputs.game }}
+          PREFIX: ghcr.io/${{ steps.resolve.outputs.prefix }}
+          YQ_IMAGE: ${{ inputs.yq_image }}
+        run: bash .catalog/scripts/package-manifest.sh check
+
+  # Die beiden Images entstehen ohne Signatur und ohne Attestation: beides macht
+  # package.yml selbst, mit einer Identitaet (ein SAN fuer alle drei Digests).
+  # Jobblock ohne OIDC-Recht: docker-build prueft bei sign/attest dort ein Token.
+  build-game:
+    name: build game image
+    needs: plan
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    secrets:
+      release_please_app_client_id: ${{ secrets.release_please_app_client_id }}
+      release_please_app_private_key: ${{ secrets.release_please_app_private_key }}
+      dockerhub_username: ${{ secrets.dockerhub_username }}
+      dockerhub_token: ${{ secrets.dockerhub_token }}
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      prerelease: false
+      image_name: ${{ needs.plan.outputs.prefix }}/game
+      dockerfile: ${{ inputs.game_dockerfile }}
+      context: ${{ inputs.game_context }}
+      platforms: ${{ inputs.platforms }}
+      sign: false
+      attest: false
+      sbom: ${{ inputs.sbom }}
+      runs_on_amd64: ${{ inputs.runs_on_amd64 }}
+      runs_on_arm64: ${{ inputs.runs_on_arm64 }}
+      runs_on_merge: ${{ inputs.runs_on_merge }}
+
+  build-adapter:
+    name: build adapter image
+    needs: plan
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    secrets:
+      release_please_app_client_id: ${{ secrets.release_please_app_client_id }}
+      release_please_app_private_key: ${{ secrets.release_please_app_private_key }}
+      dockerhub_username: ${{ secrets.dockerhub_username }}
+      dockerhub_token: ${{ secrets.dockerhub_token }}
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      prerelease: false
+      image_name: ${{ needs.plan.outputs.prefix }}/adapter
+      dockerfile: ${{ inputs.adapter_dockerfile }}
+      context: ${{ inputs.adapter_context }}
+      build_secret_repos: ${{ inputs.adapter_build_secret_repos }}
+      platforms: ${{ inputs.platforms }}
+      sign: false
+      attest: false
+      sbom: ${{ inputs.sbom }}
+      runs_on_amd64: ${{ inputs.runs_on_amd64 }}
+      runs_on_arm64: ${{ inputs.runs_on_arm64 }}
+      runs_on_merge: ${{ inputs.runs_on_merge }}
+
+  publish:
+    name: publish package
+    needs: [guard, plan, build-game, build-adapter]
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    # timeout-fixed: ein kleiner Push und wenige Registry-Abfragen, wenige Minuten
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - name: Mint catalog-scoped App token
+        id: catalog-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: reusable-workflows
+          permission-contents: read
+      - name: Checkout catalog for scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ needs.guard.outputs.catalog_sha }}
+          token: ${{ steps.catalog-token.outputs.token }}
+          path: .catalog
+          persist-credentials: false
+      - name: Verify catalog commit
+        env:
+          CATALOG_SHA: ${{ needs.guard.outputs.catalog_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git -C .catalog rev-parse HEAD)" != "$CATALOG_SHA" ]]; then
+            echo "::error::Katalog-Checkout steht nicht auf dem Commit des aufgerufenen package.yml" >&2
+            exit 1
+          fi
+
+      # RUNNER_TEMP statt /tmp: auf einem self-hosted Runner liegt nur _work auch
+      # fuer die Container des dind-Sidecars bereit.
+      - name: Fill digests into the manifest
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          GAME: ${{ inputs.game }}
+          PREFIX: ghcr.io/${{ needs.plan.outputs.prefix }}
+          YQ_IMAGE: ${{ inputs.yq_image }}
+          GAME_DIGEST: ${{ needs.build-game.outputs.digest }}
+          ADAPTER_DIGEST: ${{ needs.build-adapter.outputs.digest }}
+          OUT: ${{ runner.temp }}/package.yaml
+        run: bash .catalog/scripts/package-manifest.sh fill
+
+      - name: Publish package artifact
+        id: publish
+        env:
+          FILE: ${{ runner.temp }}/package.yaml
+          REF: ghcr.io/${{ needs.plan.outputs.prefix }}/package
+          TAG: ${{ needs.plan.outputs.tag }}
+          ORAS_IMAGE: ${{ inputs.oras_image }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .catalog/scripts/package-publish.sh
+
+  # Blocklos (siehe Kopf): erbt das OIDC-Recht des Aufrufers, das cosign fuer
+  # die keyless-Signatur braucht. Der Waechter in package-sign.sh prueft es noch
+  # einmal direkt vor cosign.
+  sign-keyless:
+    name: sign keyless
+    if: inputs.signing == 'keyless'
+    needs: [guard, plan, build-game, build-adapter, publish]
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    # timeout-fixed: drei Signaturen und der Bundle-Nachweis mit begrenzten Wiederholungen
+    timeout-minutes: 20
+    outputs:
+      package_ref: ${{ steps.sign.outcome == 'success' && format('ghcr.io/{0}/package@{1}', needs.plan.outputs.prefix, needs.publish.outputs.digest) || '' }}
+      package_digest: ${{ steps.sign.outcome == 'success' && needs.publish.outputs.digest || '' }}
+      game_image: ${{ steps.sign.outcome == 'success' && format('ghcr.io/{0}/game@{1}', needs.plan.outputs.prefix, needs.build-game.outputs.digest) || '' }}
+      adapter_image: ${{ steps.sign.outcome == 'success' && format('ghcr.io/{0}/adapter@{1}', needs.plan.outputs.prefix, needs.build-adapter.outputs.digest) || '' }}
+      signing: ${{ steps.sign.outcome == 'success' && 'keyless' || '' }}
+    steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      # Kein Checkout des Aufrufer-Repos: der Job haelt das OIDC-Recht und fuehrt
+      # nur Katalog-Code aus.
+      - name: Mint catalog-scoped App token
+        id: catalog-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: reusable-workflows
+          permission-contents: read
+      - name: Checkout catalog for scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ needs.guard.outputs.catalog_sha }}
+          token: ${{ steps.catalog-token.outputs.token }}
+          path: .catalog
+          persist-credentials: false
+      - name: Verify catalog commit
+        env:
+          CATALOG_SHA: ${{ needs.guard.outputs.catalog_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git -C .catalog rev-parse HEAD)" != "$CATALOG_SHA" ]]; then
+            echo "::error::Katalog-Checkout steht nicht auf dem Commit des aufgerufenen package.yml" >&2
+            exit 1
+          fi
+
+      # cosign meldet sich mit derselben Identitaet an wie oras (REGISTRY_TOKEN).
+      - name: Log in to GHCR
+        uses: ./.catalog/actions/ghcr-login
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Sign package, game and adapter
+        id: sign
+        env:
+          MODE: keyless
+          CHECK_TOKEN: '1'
+          VISIBILITY: ${{ github.event.repository.visibility }}
+          PRIVATE: ${{ github.event.repository.private }}
+          CATALOG_SHA: ${{ needs.guard.outputs.catalog_sha }}
+          ORAS_IMAGE: ${{ inputs.oras_image }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          SUBJECTS: |
+            ghcr.io/${{ needs.plan.outputs.prefix }}/package@${{ needs.publish.outputs.digest }}
+            ghcr.io/${{ needs.plan.outputs.prefix }}/game@${{ needs.build-game.outputs.digest }}
+            ghcr.io/${{ needs.plan.outputs.prefix }}/adapter@${{ needs.build-adapter.outputs.digest }}
+        run: bash .catalog/scripts/package-sign.sh
+
+  # Mit Jobblock, ohne OIDC-Recht: der Schluessel-Modus braucht kein Token, und
+  # ein privater Aufrufer gewaehrt keines. package-sign.sh entzieht cosign
+  # ausserdem jeden Weg zu Fulcio.
+  sign-key:
+    name: sign with key
+    if: inputs.signing == 'key'
+    needs: [guard, plan, build-game, build-adapter, publish]
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    # timeout-fixed: drei Signaturen und der Bundle-Nachweis mit begrenzten Wiederholungen
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Nur die Bedingung, nicht der Schluessel: `secrets` gibt es im `if` eines
+      # Schritts nicht.
+      HAS_SOPS_AGE_KEY: ${{ secrets.sops_age_key != '' }}
+    outputs:
+      package_ref: ${{ steps.sign.outcome == 'success' && format('ghcr.io/{0}/package@{1}', needs.plan.outputs.prefix, needs.publish.outputs.digest) || '' }}
+      package_digest: ${{ steps.sign.outcome == 'success' && needs.publish.outputs.digest || '' }}
+      game_image: ${{ steps.sign.outcome == 'success' && format('ghcr.io/{0}/game@{1}', needs.plan.outputs.prefix, needs.build-game.outputs.digest) || '' }}
+      adapter_image: ${{ steps.sign.outcome == 'success' && format('ghcr.io/{0}/adapter@{1}', needs.plan.outputs.prefix, needs.build-adapter.outputs.digest) || '' }}
+      signing: ${{ steps.sign.outcome == 'success' && 'key' || '' }}
+    steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      - name: Require the SOPS age key
+        if: env.HAS_SOPS_AGE_KEY != 'true'
+        run: |
+          echo "::error::signing: key verlangt das Secret sops_age_key (age-Schluessel zu key_file)" >&2
+          exit 1
+
+      # Der Aufrufer-Checkout liefert nur die verschluesselte Schluesseldatei.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - name: Mint catalog-scoped App token
+        id: catalog-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: reusable-workflows
+          permission-contents: read
+      - name: Checkout catalog for scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ needs.guard.outputs.catalog_sha }}
+          token: ${{ steps.catalog-token.outputs.token }}
+          path: .catalog
+          persist-credentials: false
+      - name: Verify catalog commit
+        env:
+          CATALOG_SHA: ${{ needs.guard.outputs.catalog_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git -C .catalog rev-parse HEAD)" != "$CATALOG_SHA" ]]; then
+            echo "::error::Katalog-Checkout steht nicht auf dem Commit des aufgerufenen package.yml" >&2
+            exit 1
+          fi
+
+      - name: Log in to GHCR
+        uses: ./.catalog/actions/ghcr-login
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Sign package, game and adapter
+        id: sign
+        env:
+          MODE: key
+          CHECK_TOKEN: '0'
+          VISIBILITY: ${{ github.event.repository.visibility }}
+          PRIVATE: ${{ github.event.repository.private }}
+          ORAS_IMAGE: ${{ inputs.oras_image }}
+          SOPS_IMAGE: ${{ inputs.sops_image }}
+          SOPS_AGE_KEY: ${{ secrets.sops_age_key }}
+          KEY_FILE: ${{ inputs.key_file }}
+          SIGNING_CONFIG: .catalog/configs/sigstore/signing-config-key.json
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          SUBJECTS: |
+            ghcr.io/${{ needs.plan.outputs.prefix }}/package@${{ needs.publish.outputs.digest }}
+            ghcr.io/${{ needs.plan.outputs.prefix }}/game@${{ needs.build-game.outputs.digest }}
+            ghcr.io/${{ needs.plan.outputs.prefix }}/adapter@${{ needs.build-adapter.outputs.digest }}
+        run: bash .catalog/scripts/package-sign.sh
+
+  summary:
+    name: summary
+    if: always()
+    needs: [guard, plan, build-game, build-adapter, publish, sign-keyless, sign-key]
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    # timeout-fixed: schreibt nur die Zusammenfassung, laeuft Sekunden
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      - name: Summary
+        env:
+          GAME: ${{ inputs.game }}
+          MODE: ${{ inputs.signing }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PREFIX: ${{ needs.plan.outputs.prefix }}
+          KEY_FILE: ${{ inputs.key_file }}
+          CATALOG_REF: ${{ needs.guard.outputs.catalog_ref }}
+          PACKAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+          GAME_DIGEST: ${{ needs.build-game.outputs.digest }}
+          ADAPTER_DIGEST: ${{ needs.build-adapter.outputs.digest }}
+          SIGNED_MODE: ${{ needs.sign-keyless.outputs.signing || needs.sign-key.outputs.signing }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -uo pipefail
+          result="✓ signed and published"
+          if [[ -z "$SIGNED_MODE" ]]; then
+            result="✗ not signed"
+          fi
+          for r in $RESULTS; do
+            if [[ "$r" == "failure" || "$r" == "cancelled" ]]; then
+              result="✗ failed"
+            fi
+          done
+          if [[ "$MODE" == "keyless" ]]; then
+            identity="https://github.com/serverkraken/reusable-workflows/.github/workflows/package.yml@${CATALOG_REF:-<ref>}"
+            policy="serverkraken-public"
+          else
+            identity="— (key signature: ${KEY_FILE})"
+            policy="<your private trust policy>"
+          fi
+          {
+            echo "## package"
+            echo
+            echo "**Tool:** cosign ${COSIGN_VERSION}"
+            echo "**Game:** \`${GAME}\` \`${TAG:-—}\`"
+            echo "**Mode:** \`${MODE}\`"
+            echo "**Result:** ${result}"
+            echo
+            echo "| Artifact | Reference |"
+            echo "|----------|-----------|"
+            echo "| package | \`ghcr.io/${PREFIX}/package@${PACKAGE_DIGEST:-—}\` |"
+            echo "| game | \`ghcr.io/${PREFIX}/game@${GAME_DIGEST:-—}\` |"
+            echo "| adapter | \`ghcr.io/${PREFIX}/adapter@${ADAPTER_DIGEST:-—}\` |"
+            echo
+            echo "**Expected signer identity:** \`${identity}\`"
+            echo
+            if [[ -n "$SIGNED_MODE" ]]; then
+              echo "### PackageVersion"
+              echo
+              echo '```yaml'
+              echo "spec:"
+              echo "  game: ${GAME}"
+              echo "  version: \"${VERSION}\""
+              echo "  artifact:"
+              echo "    ref: ghcr.io/${PREFIX}/package"
+              echo "    digest: ${PACKAGE_DIGEST}"
+              echo "  trustPolicy: ${policy}"
+              echo '```'
+              echo
+              echo "The pins above are authoritative; a re-run creates a new package digest."
+            fi
+            if [[ "$EVENT_NAME" != "push" || "$REF" != refs/tags/v*.*.* ]]; then
+              echo
+              echo "> ▲ This run is not a push of a \`refs/tags/v*.*.*\` tag: the package does not pass serverkraken-public."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
