@@ -29,7 +29,10 @@ on:
   workflow_call:
     inputs:
       game:
-        description: 'Game identity; must equal `identity.game` in the manifest.'
+        description: >-
+          Game identity; must equal `identity.game` in the manifest. Lowercase
+          letters, digits and `-`, starting and ending with a letter or digit
+          (regex `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`).
         required: true
         type: string
       signing:
@@ -90,7 +93,9 @@ on:
         type: boolean
         default: true
       key_file:
-        description: 'SOPS-encrypted cosign key in the calling repository (signing: key).'
+        description: >-
+          SOPS-encrypted cosign key in the calling repository (signing: key).
+          Characters `A-Za-z0-9._/-` only; the file must exist.
         required: false
         type: string
         default: '.cosign/cosign.key.sops'
@@ -786,15 +791,15 @@ jobs:
           tag_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           reasons=()
           if [[ "$MODE" == "keyless" ]]; then
-            [[ "$EVENT_NAME" == "push" ]] || reasons+=("das Ereignis ist kein push")
+            [[ "$EVENT_NAME" == "push" ]] || reasons+=("the event is not a push")
             if [[ "$REF" == refs/tags/* && "${REF#refs/tags/}" =~ $tag_re ]]; then
               [[ -z "$INPUT_TAG" || "$INPUT_TAG" == "${REF#refs/tags/}" ]] \
-                || reasons+=("die Eingabe tag weicht vom gepushten Tag ab")
+                || reasons+=("the input tag differs from the pushed tag")
             else
-              reasons+=("der Ref des Laufs ist kein Tag refs/tags/vX.Y.Z")
+              reasons+=("the ref of the run is not a tag refs/tags/vX.Y.Z")
             fi
             if [[ ! ( "$CATALOG_REF" == refs/tags/* && "${CATALOG_REF#refs/tags/}" =~ $tag_re ) ]]; then
-              reasons+=("der Aufrufer pinnt den Katalog nicht auf einen vollen Tag (@vX.Y.Z)")
+              reasons+=("the caller does not pin the catalog to a full tag (@vX.Y.Z)")
             fi
           fi
           result="✓ signed and published"
@@ -850,11 +855,11 @@ jobs:
               fi
               echo '```'
               echo
-              echo "Maßgeblich sind diese Pins; ein Wiederholungslauf erzeugt einen neuen Paket-Digest."
+              echo "These pins are authoritative; a re-run produces a new package digest."
             fi
             if [[ "${#reasons[@]}" -gt 0 ]]; then
               echo
-              echo "> ▲ Dieses Paket besteht serverkraken-public nicht:"
+              echo "> ▲ This package does not satisfy serverkraken-public:"
               for reason in "${reasons[@]}"; do
                 echo "> - ${reason}"
               done

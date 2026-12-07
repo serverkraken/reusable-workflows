@@ -41,7 +41,7 @@ run_body() { bash "$WORK/body.sh"; }
 assert_rejected() {
   # $1 = Teil des Grundes
   local s; s="$(summary)"
-  [[ "$s" == *"besteht serverkraken-public nicht"* ]]
+  [[ "$s" == *"does not satisfy serverkraken-public"* ]]
   [[ "$s" == *"$1"* ]]
   [[ "$s" != *"trustPolicy:"* ]]
 }
@@ -52,7 +52,7 @@ assert_rejected() {
   local s; s="$(summary)"
   [[ "$s" == *"## package"* ]]
   [[ "$s" == *"trustPolicy: serverkraken-public"* ]]
-  [[ "$s" != *"besteht serverkraken-public nicht"* ]]
+  [[ "$s" != *"does not satisfy serverkraken-public"* ]]
   [[ "$s" == *"ghcr.io/serverkraken/pakettest/package@$D1"* ]]
   [[ "$s" == *"package.yml@refs/tags/v4.40.0"* ]]
   [[ "$s" == *"Result:** ✓"* ]]
@@ -65,53 +65,53 @@ assert_rejected() {
 
 @test "summary rejects an event other than push" {
   EVENT_NAME=workflow_dispatch run run_body
-  assert_rejected "kein push"
+  assert_rejected "not a push"
 }
 
 @test "summary rejects a branch ref" {
   REF=refs/heads/main run run_body
-  assert_rejected "kein Tag"
+  assert_rejected "not a tag"
 }
 
 @test "summary rejects a prerelease tag that the glob would let through" {
   REF=refs/tags/v1.2.3-rc1 run run_body
-  assert_rejected "kein Tag"
+  assert_rejected "not a tag"
 }
 
 @test "summary rejects a tag with leading zeros" {
   REF=refs/tags/v01.2.3 run run_body
-  assert_rejected "kein Tag"
+  assert_rejected "not a tag"
 }
 
 @test "summary rejects an input tag that differs from the pushed tag" {
   INPUT_TAG=v1.2.4 run run_body
-  assert_rejected "weicht vom gepushten Tag ab"
+  assert_rejected "differs from the pushed tag"
 }
 
 @test "summary rejects the moving major as catalog ref" {
   CATALOG_REF=refs/tags/v4 run run_body
-  assert_rejected "Katalog nicht auf einen vollen Tag"
+  assert_rejected "not pin the catalog to a full tag"
 }
 
 @test "summary rejects a branch and a commit as catalog ref" {
   CATALOG_REF=refs/heads/main run run_body
-  assert_rejected "Katalog nicht auf einen vollen Tag"
+  assert_rejected "not pin the catalog to a full tag"
   : > "$GITHUB_STEP_SUMMARY"
   CATALOG_REF=0123456789abcdef0123456789abcdef01234567 run run_body
-  assert_rejected "Katalog nicht auf einen vollen Tag"
+  assert_rejected "not pin the catalog to a full tag"
 }
 
 @test "summary lists every reason when several conditions fail" {
   EVENT_NAME=pull_request REF=refs/pull/3/merge CATALOG_REF=refs/heads/main run run_body
   local s; s="$(summary)"
-  [[ "$s" == *"kein push"* && "$s" == *"kein Tag"* && "$s" == *"Katalog nicht"* ]]
+  [[ "$s" == *"not a push"* && "$s" == *"not a tag"* && "$s" == *"not pin the catalog"* ]]
 }
 
 @test "summary for key mode shows a placeholder policy and no keyless warning" {
   MODE=key SIGNED_MODE=key CATALOG_REF=refs/heads/main EVENT_NAME=workflow_dispatch run run_body
   local s; s="$(summary)"
   [[ "$s" == *"trustPolicy: <your private trust policy>"* ]]
-  [[ "$s" != *"besteht serverkraken-public nicht"* ]]
+  [[ "$s" != *"does not satisfy serverkraken-public"* ]]
   [[ "$s" == *"key signature: .cosign/cosign.key.sops"* ]]
 }
 
