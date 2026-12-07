@@ -2,7 +2,7 @@
 # Emit GitHub-output-compatible current catalog version fields.
 #
 # current_version is the floating major (for example v5).
-# current_minor is the latest reachable patch tag (for example v4.9.0).
+# current_minor is the latest reachable patch tag (for example v5.9.0).
 
 set -euo pipefail
 

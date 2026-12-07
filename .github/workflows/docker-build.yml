@@ -264,7 +264,7 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v4. See trivy-fs.yml for rationale.
+        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v5. See trivy-fs.yml for rationale.
         id: catalog-ref
         env:
           IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
@@ -471,7 +471,7 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v4.
+        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v5.
         if: steps.check.outputs.selected == 'true'
         id: catalog-ref
         env:
@@ -709,7 +709,7 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v4. See trivy-fs.yml for rationale.
+        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v5. See trivy-fs.yml for rationale.
         id: catalog-ref
         env:
           IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
@@ -1127,7 +1127,7 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v4.
+        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v5.
         id: catalog-ref
         env:
           IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}

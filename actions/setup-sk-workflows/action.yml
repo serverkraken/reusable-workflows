@@ -3,7 +3,7 @@ description: 'Install the sk-workflows CLI from a catalog release or build it fr
 
 inputs:
   version:
-    description: 'Catalog release tag to install, e.g. v4.2.0. Empty uses the action ref when it is a v* tag.'
+    description: 'Catalog release tag to install, e.g. v5.0.0. Empty uses the action ref when it is a v* tag.'
     required: false
     default: ''
   repository:

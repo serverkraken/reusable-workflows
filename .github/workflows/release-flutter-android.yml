@@ -8,7 +8,7 @@
 # token whose only permission is `contents:read` on reusable-workflows.
 #
 # Stability surface: all `inputs:`, `outputs:` and `secrets:` keys below are
-# stable within major v4. Any removal or rename is a major-version bump.
+# stable within major v5. Any removal or rename is a major-version bump.
 #
 # Summary convention: docs/conventions/step-summary.md
 name: release-flutter-android

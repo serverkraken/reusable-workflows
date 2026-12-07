@@ -10,7 +10,7 @@
 # token can be minted. See lint-flutter.yml for the full explanation.
 #
 # Stability surface: all `inputs:` and `secrets:` keys below are stable
-# within major v4. Any removal or rename is a major-version bump.
+# within major v5. Any removal or rename is a major-version bump.
 #
 # Summary convention: docs/conventions/step-summary.md
 name: build-flutter-android

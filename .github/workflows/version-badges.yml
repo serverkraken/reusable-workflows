@@ -200,7 +200,7 @@ jobs:
           repositories: reusable-workflows
       - name: Resolve catalog ref
         # Self-CI (caller == catalog): the caller's SHA is a catalog commit.
-        # Cross-repo: the floating major tag, so adopters at @v4.x.y get the
+        # Cross-repo: the floating major tag, so adopters at @v5.x.y get the
         # matching generator. Bump the hardcoded major on a new major release.
         id: catalog-ref
         env:

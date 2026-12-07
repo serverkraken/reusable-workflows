@@ -71,7 +71,7 @@ fi
 # Float-Tag zu einer konkreten Release-Version aufloesen (Audit H-19).
 #
 # Die Action sichert zu: "Empty uses the action ref when it is a v* tag", und
-# der ganze Katalog ist auf `@v5` als Pin ausgelegt. Genau dieser Fall ging
+# der ganze Katalog ist auf `@v4` als Pin ausgelegt. Genau dieser Fall ging
 # nicht:
 #
 #   version=v4  ->  gh release download v4        ->  "release not found"
