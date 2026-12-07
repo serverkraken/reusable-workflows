@@ -100,7 +100,33 @@ type LegacyOutputs struct {
 }
 
 type WorkflowsSpec struct {
-	E2E *E2ESpec `json:"e2e,omitempty"`
+	E2E     *E2ESpec     `json:"e2e,omitempty"`
+	Package *PackageSpec `json:"package,omitempty"`
+}
+
+// PackageSpec beschreibt ein Arena-Spiel-Repo: zwei Images (Spiel, Adapter) und
+// ein Paket-Manifest, gebaut und signiert vom Katalog-Workflow package.yml.
+// Die Dockerfiles gehoeren diesem Workflow, nicht der Komponentenkette.
+type PackageSpec struct {
+	Game                    string        `json:"game"`
+	Signing                 string        `json:"signing"`
+	Manifest                string        `json:"manifest"`
+	Platforms               string        `json:"platforms,omitempty"`
+	KeyFile                 string        `json:"key_file,omitempty"`
+	AdapterBuildSecretRepos string        `json:"adapter_build_secret_repos,omitempty"`
+	Images                  PackageImages `json:"images"`
+}
+
+type PackageImages struct {
+	Game    ImageSpec `json:"game"`
+	Adapter ImageSpec `json:"adapter"`
+}
+
+// ImageSpec nennt Dockerfile und Build-Kontext eines Paket-Images. Der Kontext
+// ist nie leer: der Parser setzt das Verzeichnis des Dockerfiles ein.
+type ImageSpec struct {
+	Dockerfile string `json:"dockerfile"`
+	Context    string `json:"context"`
 }
 
 type E2ESpec struct {

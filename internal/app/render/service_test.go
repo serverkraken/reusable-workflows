@@ -414,7 +414,7 @@ func TestWriteLockErrorsWhenRenderedFileMissing(t *testing.T) {
 }
 
 func TestRenderHelpersErrorAndFallbackBranches(t *testing.T) {
-	if err := writeContext(filepath.Join(t.TempDir(), "ctx.json"), "v4", []byte("{")); err == nil {
+	if err := writeContext(filepath.Join(t.TempDir(), "ctx.json"), "v4", "v4", []byte("{")); err == nil {
 		t.Fatal("expected invalid raw profile context error")
 	}
 	if err := normalizeTrailingNewline(filepath.Join(t.TempDir(), "missing.txt")); err == nil {

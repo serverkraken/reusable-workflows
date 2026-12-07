@@ -7,7 +7,7 @@ type ProfileDetector interface {
 }
 
 type TemplateRenderer interface {
-	Render(ctx context.Context, catalogPath, targetPath, profilePath, pinVersion string) error
+	Render(ctx context.Context, catalogPath, targetPath, profilePath, pinVersion, renderedAgainst string) error
 }
 
 type GitRemote interface {

@@ -1,0 +1,64 @@
+{{- /*
+  package.yml — Aufrufer des Katalog-Workflows package.yml fuer ein Arena-
+  Spiel-Repo (workflows.package im Adopter-Manifest).
+
+  Der Katalog-Workflow baut Spiel- und Adapter-Image, veroeffentlicht das
+  Paket-Manifest als OCI-Artefakt und signiert alle drei Digests.
+
+  Signatur keyless (oeffentliches Repo): der Aufrufer gewaehrt `id-token: write`
+  und reicht alle Secrets durch. Signatur mit Schluessel (privates Repo): KEIN
+  `id-token`, denn ein privater Aufrufer, der es nicht gewaehren darf, wuerde
+  mit `startup_failure` sterben (docs/conventions/reusable-permissions.md).
+  Secrets dann einzeln, nur die drei, die der Workflow braucht.
+
+  Der Katalog-Tag ist `rendered_against`. Das Rendern scheitert, wenn er kein
+  voller Tag ist (service.go); hier muss er nicht noch einmal geprueft werden.
+*/ -}}
+{{- $p := .profile.workflows.package -}}
+{{- $key := eq $p.signing "key" -}}
+name: package
+on:
+  push:
+    tags: ['v*.*.*']
+
+concurrency:
+  group: package-{{`${{ github.ref }}`}}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    # Voller Tag ist Pflicht, nie SHA, nie Major-Tag (nie `@v5`, immer der
+    # volle Tag): das SAN der Signatur traegt diesen Ref (Kern-ADR-0123).
+    # Renovate hebt die Zeile auf den naechsten vollen Tag; der Drift-Vergleich
+    # ignoriert den Tag.
+    uses: serverkraken/reusable-workflows/.github/workflows/package.yml@{{ .rendered_against }}
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+{{- if not $key }}
+      id-token: write
+{{- end }}
+    with:
+      game: {{ $p.game | strings.Quote }}
+      signing: {{ $p.signing | strings.Quote }}
+      manifest: {{ $p.manifest | strings.Quote }}
+{{- if index $p "platforms" }}
+      platforms: {{ $p.platforms | strings.Quote }}
+{{- end }}
+      game_dockerfile: {{ $p.images.game.dockerfile | strings.Quote }}
+      game_context: {{ $p.images.game.context | strings.Quote }}
+      adapter_dockerfile: {{ $p.images.adapter.dockerfile | strings.Quote }}
+      adapter_context: {{ $p.images.adapter.context | strings.Quote }}
+{{- if index $p "adapter_build_secret_repos" }}
+      adapter_build_secret_repos: {{ $p.adapter_build_secret_repos | strings.Quote }}
+{{- end }}
+{{- if $key }}
+      key_file: {{ $p.key_file | strings.Quote }}
+    secrets:
+      release_please_app_client_id: {{`${{ secrets.RELEASE_PLEASE_APP_CLIENT_ID }}`}}
+      release_please_app_private_key: {{`${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}`}}
+      sops_age_key: {{`${{ secrets.SOPS_AGE_KEY }}`}}
+{{- else }}
+    secrets: inherit
+{{- end }}

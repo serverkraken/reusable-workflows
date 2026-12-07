@@ -145,15 +145,29 @@ with:
 | input   | `timeout_minutes_build` | number | no | `60` | Timeout per per-arch build job (since v4.33.0). |
 | input   | `timeout_minutes_merge` | number | no | `60` | Timeout for version, merge and post-comment jobs (since v4.33.0). |
 | input   | `ref`           | string  | no       | `''`                                           | Git ref (tag/branch/SHA) to check out before building. Release callers whose run creates the bump commit and tag (release-please) should pass the released tag; empty keeps the default event-SHA checkout. |
+| input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs, von dem die Jobs ihre Composite Actions auschecken. Leer = wie bisher: die SHA des Aufrufers in der Katalog-CI, sonst der bewegliche Major `v4`. `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
 | input   | `build_secret_repos` | string | no    | `''`                                           | Bare names of private org repositories (comma/newline-separated) the Dockerfile may read during the build. The build job mints a second App token restricted to `contents:read` on exactly these repos, right before the build, and passes it as BuildKit secret `github_token` (`RUN --mount=type=secret,id=github_token`). Never in a layer or the cache; revoked at job end. **Trust boundary:** any `RUN` that mounts it can print it — opting in trusts the Dockerfile with read access to those repos. Since v4.x. |
 | output  | `image_ref`     | string  | —        | —                                              | `ghcr.io/<image_name>:<tag>` |
-| output  | `moving_ref`    | string  | —        | —                                              | `ghcr.io/<image_name>:<moving_tag>`, or empty when the run published no moving tag. Pushed only after signing, so it always resolves to the same digest as `image_ref` |
+| output  | `moving_ref`    | string  | —        | —                                              | `ghcr.io/<image_name>:<moving_tag>`, or empty when the run published no moving tag. Pushed only after signing (job `sign`), so it always resolves to the same digest as `image_ref` |
 | output  | `digest`        | string  | —        | —                                              | Manifest-list digest `sha256:…` |
 | output  | `tag`           | string  | —        | —                                              | Final tag (auto-computed if input was empty) |
 | secret  | `release_please_app_client_id`  | — | **yes** | — | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |
 | secret  | `release_please_app_private_key`| — | **yes** | — | App private key for the catalog-checkout token (since v2.0.0) |
 | secret  | `dockerhub_username`            | — | no | — | Docker Hub username. Empty skips the login and base-image pulls fall back to anonymous — rate-limited **per egress IP**, which a whole runner pool shares. |
 | secret  | `dockerhub_token`               | — | no | — | Docker Hub PAT. See `dockerhub_username`. Authenticated pulls count against the **account** instead. |
+
+**Permissions (since V10c stage B).** The workflow has no workflow-level `permissions:` block. Jobs and their rights:
+
+| Job | Rights | Runs |
+|---|---|---|
+| `version` | `contents: read` | always |
+| `id-token-check` | none declared, inherits the caller | always; fails when `sign` or `attest` is set and the caller grants no `id-token: write` |
+| `build` (per arch) | `contents: read`, `packages: write` | after `version` |
+| `merge` | `contents: read`, `packages: write` | after `version`, `build`, `id-token-check`; pushes the version tag and the SBOM, and the moving tags when neither `sign` nor `attest` is set |
+| `sign` | none declared, inherits the caller (needs `id-token: write`) | only with `sign` or `attest`, after `merge`; signs, attests, then pushes the moving tags |
+| `post-comment` | `contents: read`, `pull-requests: write` | prerelease on `pull_request` |
+
+A call with `sign: false` and `attest: false` may omit `id-token: write`; every other call must grant it (gate R3, `docs/conventions/reusable-permissions.md`). The moving tags never point at an unsigned image when `sign` or `attest` is on: they are the last step of `sign`.
 
 ---
 
@@ -481,6 +495,55 @@ Die Sichtbarkeit des Pakets erbt vom verknüpften Repo (Annotation `org.opencont
 | output | `data_timestamp` | string | — | — | `osmosis_replication_timestamp` der Quelle (Datenstand). |
 | output | `nodes` | string | — | — | Anzahl der Knoten im Ausschnitt. |
 | output | `ways` | string | — | — | Anzahl der Wege im Ausschnitt. |
+
+---
+
+### `package.yml`
+
+Baut aus einem Spiel-Repo das Spiel- und das Adapter-Image (über `docker-build.yml`, ohne Signatur und Attestation), pinnt beide per Digest in `package.yaml`, veröffentlicht das Manifest als OCI-Artefakt nach `ghcr.io/<image_prefix>/package:<Tag>` und signiert alle drei Digests selbst: `signing: keyless` (öffentliche Repos, Sigstore) oder `signing: key` (private Repos, SOPS-Schlüssel, ohne Rekor). Der Dateiname `package.yml` ist Teil der Signatur-Identität (SAN `…/package.yml@refs/tags/vX.Y.Z`) und darf nicht umbenannt werden. Der Aufrufer ruft das Atom mit dem vollen Tag des Katalogs auf (`@vX.Y.Z`, nie ein Major-Tag wie `@v5`, nie ein SHA oder Branch), sonst trägt das SAN den falschen Ref. Bei `signing: keyless` bricht `guard` in einem fremden Repo ab, wenn der Katalog-Ref kein voller Tag `refs/tags/vX.Y.Z` ist; im Schlüssel-Modus warnt er nur.
+
+Jobs: `guard` → `plan` → `build-game` ∥ `build-adapter` → `publish` → `sign-keyless` oder `sign-key` → `summary`. Kein Rechteblock auf Workflow-Ebene; nur `guard` und `sign-keyless` tragen keinen Jobblock und erben die Rechte des Aufrufers, alle anderen Jobs tragen einen eigenen Block ohne OIDC-Recht (`plan`: `contents: read`, `packages: read`). Aufrufer gewähren daher `contents: read`, `packages: write`, `pull-requests: write`, und nur für `signing: keyless` zusätzlich `id-token: write`. Ein privater Aufrufer gewährt `id-token` nicht; `guard` bricht ab, wenn ein privates Repo `keyless` wählt oder ein öffentliches das Recht nicht gewährt.
+
+**Herkunft von Skripten und Build:** Jeder Job von `package.yml` checkt den Katalog (`scripts/package-*.sh`, `configs/sigstore/signing-config-key.json`) am Commit des aufgerufenen `package.yml` aus, nie an einem beweglichen Tag. Der Schritt `catalog-ref` im Job `guard` liest ihn aus dem Kontextwert `job.workflow_sha` (der Wert nennt im aufgerufenen Workflow dessen Commit; `job.workflow_ref` nennt die Datei samt Ref) und gibt ihn als `catalog_sha` aus. Ein leerer oder fremder Wert bricht mit „Katalog-Ref nicht bestimmbar“ ab, es gibt keinen Rückfall. Alle Jobs prüfen `git rev-parse HEAD` gegen `catalog_sha`; `sign-keyless` gleicht ihn zusätzlich mit dem OIDC-Claim `job_workflow_sha` ab. Auch die geschachtelten Builds laufen am selben Commit: `package.yml` reicht `catalog_sha` als Eingabe `catalog_ref` an `docker-build.yml` weiter, dessen Katalog-Checkouts sonst den beweglichen Major-Tag nutzen. Jedes Skript verlangt `PACKAGE_API=1` (setzt das Atom auf Workflow-Ebene); eine unpassende Skript-Schnittstelle bricht laut statt still. Die Signing-Config für den Schlüssel-Modus stammt aus demselben Katalog-Checkout, nicht aus dem Aufrufer-Repo. Die Eingaben `yq_image`, `oras_image` und `sops_image` wählt der Aufrufer: Die Images laufen in Jobs mit Registry-Token; in `sign-keyless` startet nur `oras` (Bundle-Nachweis), ohne Zugang zum OIDC-Token.
+
+**Vorprüfung im Schlüssel-Modus:** Bei `signing: key` prüft `plan` vor jedem Build, dass das Secret `sops_age_key` gesetzt ist und die Datei `key_file` im aufrufenden Repo existiert; sonst bliebe ein veröffentlichtes, unsigniertes Paket zurück.
+
+**Vorprüfung der Sichtbarkeit:** In einem privaten Repo prüft `plan` vor jedem Build die Pakete `game`, `adapter` und `package` unter `ghcr.io/<image_prefix>`. Ist eines davon öffentlich, bricht `plan` ab (ein Push ändert die Sichtbarkeit eines bestehenden Pakets nicht); ein noch nicht vorhandenes Paket (404) ist in Ordnung. Unterstützt werden nur Org-Pakete (`/orgs/<owner>/…`).
+
+Die Zusammenfassung ist einheitlich englisch wie die übrigen Katalog-Zusammenfassungen. Sie nennt die drei Pins (Paket, Spiel, Adapter), den Modus, die erwartete Signer-Identität und einen Schnipsel für eine `PackageVersion` (mit `workloadKind` aus `identity.workloadKind` des Manifests; `plan` bricht ab, wenn das Feld fehlt). Maßgeblich sind diese Pins; ein Wiederholungslauf desselben Tags erzeugt einen neuen Paket-Digest. Bei `signing: keyless` steht dort eine Warnung, wenn das Paket `serverkraken-public` nicht besteht (kein `push`, Ref kein Tag `vX.Y.Z`, Eingabe `tag` weicht vom gepushten Tag ab, oder der Katalog-Ref des Aufrufers ist kein voller Tag); der Schnipsel lässt dann `trustPolicy` weg.
+
+| Kind | Name | Type | Required | Default | Description |
+|------|------|------|----------|---------|-------------|
+| input | `game` | string | **yes** | — | Spielidentität; muss `identity.game` im Manifest entsprechen. Erlaubt sind Kleinbuchstaben, Ziffern und `-`, höchstens 63 Zeichen, Anfang ein Buchstabe, Ende ein Buchstabe oder eine Ziffer (`^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`, dieselbe Regel wie `workflows.package.game` im Onboarding); `plan` bricht sonst ab. |
+| input | `signing` | string | **yes** | — | Signatur-Modus: `keyless` (nur öffentliche Repos) oder `key` (private Repos, SOPS-Schlüssel). Kein Standard. |
+| input | `tag` | string | no | `''` | Release-Tag `vX.Y.Z`. Leer = Ref-Name des aufrufenden Laufs. |
+| input | `manifest` | string | no | `'package.yaml'` | Pfad der Manifest-Vorlage (mit Platzhaltern `<GAME_DIGEST>` und `<ADAPTER_DIGEST>`) im aufrufenden Repo. |
+| input | `image_prefix` | string | no | `''` | Image-Pfad unter `ghcr.io`. Leer = aufrufendes Repo (`owner/name`), klein geschrieben. |
+| input | `game_dockerfile` | string | **yes** | — | Dockerfile des Spiel-Images. |
+| input | `game_context` | string | no | `'.'` | Build-Kontext des Spiel-Images. |
+| input | `adapter_dockerfile` | string | **yes** | — | Dockerfile des Adapter-Images. |
+| input | `adapter_context` | string | no | `'.'` | Build-Kontext des Adapter-Images. |
+| input | `adapter_build_secret_repos` | string | no | `''` | Private Repos der Org, die das Adapter-Dockerfile beim Bauen lesen darf (Modulzugang); als `build_secret_repos` an `docker-build.yml` durchgereicht, dort steht die Vertrauensgrenze. Leer = keine. |
+| input | `platforms` | string | no | `'linux/amd64,linux/arm64'` | Plattformen beider Images. |
+| input | `sbom` | boolean | no | `true` | An `docker-build.yml` durchgereicht: SBOM-Artefakt je Image. |
+| input | `key_file` | string | no | `'.cosign/cosign.key.sops'` | SOPS-verschlüsselter cosign-Schlüssel im aufrufenden Repo (`signing: key`). Nur die Zeichen `A-Za-z0-9._/-`; die Datei muss existieren, sonst bricht `plan` vor dem Build ab. |
+| input | `yq_image` | string | no | `'mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2'` | Image, das `yq` mitbringt (liest das Manifest), gepinnt als `name:tag@sha256` (Renovate pflegt Tag und Digest). |
+| input | `oras_image` | string | no | `'ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'` | Image, das `oras` mitbringt (Push, Digest, Referrer), gepinnt als `name:tag@sha256`. |
+| input | `sops_image` | string | no | `'ghcr.io/getsops/sops:v3.13.3@sha256:857f5a151ac0b2bfc55c1e4e5581d66fb8e268e4d106b38e74191f3bac9d58ea'` | Image, das `sops` mitbringt (entschlüsselt den Schlüssel), gepinnt als `name:tag@sha256`. |
+| input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | JSON-Array der Runner-Labels für die Jobs dieses Workflows. |
+| input | `runs_on_amd64` | string | no | `'["self-hosted","Linux","X64","performance"]'` | An `docker-build.yml` durchgereicht: Runner des amd64-Builds. |
+| input | `runs_on_arm64` | string | no | `'["self-hosted","Linux","ARM64"]'` | An `docker-build.yml` durchgereicht: Runner des arm64-Builds. |
+| input | `runs_on_merge` | string | no | `'["self-hosted","Linux","low-performance"]'` | An `docker-build.yml` durchgereicht: Runner der Merge-Jobs. |
+| secret | `release_please_app_client_id` | — | yes | — | GitHub App Client ID with contents:read on the catalog repo. |
+| secret | `release_please_app_private_key` | — | yes | — | PEM private key for the GitHub App. |
+| secret | `sops_age_key` | — | no | — | age private key that decrypts `key_file`. Required for signing: key. |
+| secret | `dockerhub_username` | — | no | — | Docker Hub username, forwarded to docker-build. Optional. |
+| secret | `dockerhub_token` | — | no | — | Docker Hub PAT, forwarded to docker-build. Optional. |
+| output | `package_ref` | string | — | — | Signiertes Paket-Artefakt `ghcr.io/<prefix>/package@sha256:…`. Leer, solange das Signieren nicht gelang. |
+| output | `package_digest` | string | — | — | Manifest-Digest des Paket-Artefakts (`sha256:…`). Leer, solange das Signieren nicht gelang. |
+| output | `game_image` | string | — | — | Signiertes Spiel-Image `ghcr.io/<prefix>/game@sha256:…`. Leer, solange das Signieren nicht gelang. |
+| output | `adapter_image` | string | — | — | Signiertes Adapter-Image `ghcr.io/<prefix>/adapter@sha256:…`. Leer, solange das Signieren nicht gelang. |
+| output | `signing` | string | — | — | Modus, der gelaufen ist (`keyless` oder `key`). Leer, solange das Signieren nicht gelang. |
 
 ---
 
@@ -1399,5 +1462,5 @@ These are not intended for external consumption — they exist to factor `onboar
 | input | `use_go_cli` | string | no | `false` | When true, run sk-workflows apply-defaults (Go) instead of scripts/apply-repo-defaults.sh (Bash). |
 | output | `defaults_applied` | — | — | — | true if script ran end-to-end in live mode; false in dry-run |
 | output | `tier_2_applied` | — | — | — | true if Tier 2 (comfort) fields were processed this run (live mode only) |
-| output | `modified` | — | — | — | Live mode only: csv of mutated field-categories (branch_protection,delete_branch_on_merge,topics,merge_hygiene,repo_settings) |
+| output | `modified` | — | — | — | Live mode only: csv of mutated field-categories (branch_protection,delete_branch_on_merge,topics,tag_ruleset,merge_hygiene,repo_settings) |
 | output | `would_change` | — | — | — | Dry-run only: csv of field-categories that would be mutated |

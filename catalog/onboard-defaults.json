@@ -38,5 +38,15 @@
     "has_discussions": false
   },
 
-  "topics_additive": ["serverkraken-onboarded"]
+  "topics_additive": ["serverkraken-onboarded"],
+
+  "tag_ruleset": {
+    "_doc": "nur für Repos mit workflows.package, Kern-ADR-0123",
+    "name": "release-tags",
+    "target": "tag",
+    "enforcement": "active",
+    "conditions": {"ref_name": {"include": ["refs/tags/v*.*.*"], "exclude": []}},
+    "rules": [{"type": "deletion"}, {"type": "update"}, {"type": "non_fast_forward"}],
+    "bypass_actors": []
+  }
 }

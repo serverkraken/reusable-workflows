@@ -25,13 +25,20 @@ jobs:
         # data table that does not yet know about `client-id` on
         # actions/create-github-app-token@v3 (only `app-id`). Runtime is fine,
         # only the lint metadata is stale.
+        #
+        # job.workflow_sha / job.workflow_ref: the `job` context of actionlint
+        # v1.7.12 lacks both properties (the pattern binds to the `job` context
+        # type, so a typo elsewhere is still reported). In a called workflow they carry the
+        # commit and the file@ref of that workflow (measured in a probe run;
+        # package.yml reads them in the step `catalog-ref`).
         run: |
           bash <(curl -sSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
       - name: Run actionlint
         run: |
           ./actionlint \
             -ignore 'input "client-id" is not defined in action "actions/create-github-app-token@v3"' \
-            -ignore 'missing input "app-id" which is required by action "actions/create-github-app-token@v3"'
+            -ignore 'missing input "app-id" which is required by action "actions/create-github-app-token@v3"' \
+            -ignore 'property "workflow_(sha|ref)" is not defined in object type \{check_run_id: '
 
   yamllint:
     runs-on: ubuntu-latest
@@ -76,6 +83,8 @@ jobs:
         run: python3 tests/conventions/check-renovate-markers.py
       - name: Check reusable-workflow callers grant enough permissions
         run: python3 tests/conventions/check-reusable-permissions.py
+      - name: Check the docker-build job sequence (publish order, id-token gate)
+        run: python3 tests/conventions/check-docker-build-structure.py
 
   renovate-config-check:
     runs-on: ubuntu-latest

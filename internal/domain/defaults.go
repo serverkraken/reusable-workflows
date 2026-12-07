@@ -28,6 +28,9 @@ type RepoDefaults struct {
 	MergeHygiene     MergeHygieneDefaults     `json:"merge_hygiene"`
 	RepoSettings     RepoSettingsDefaults     `json:"repo_settings"`
 	TopicsAdditive   []string                 `json:"topics_additive"`
+	// TagRuleset gilt nur fuer Repos mit workflows.package (Kern-ADR-0123); nil
+	// heisst, der Katalog beschreibt keines.
+	TagRuleset *Ruleset `json:"tag_ruleset,omitempty"`
 }
 
 type BranchProtectionDefaults struct {
@@ -98,6 +101,9 @@ type RepoMetadata struct {
 	HasProjects              bool   `json:"has_projects"`
 	HasIssues                bool   `json:"has_issues"`
 	HasDiscussions           bool   `json:"has_discussions"`
+	// Private entscheidet, ob ein 403 auf Rulesets nur gemeldet wird (privat)
+	// oder das Onboarding abbricht (oeffentlich). Nur gelesen, nie geschrieben.
+	Private bool `json:"private"`
 }
 
 type RepoDefaultsResult struct {
@@ -110,7 +116,7 @@ type RepoDefaultsResult struct {
 
 func ClassifyDefaultTier(field string) string {
 	switch field {
-	case "branch_protection", "delete_branch_on_merge", "topics_additive":
+	case "branch_protection", "delete_branch_on_merge", "topics_additive", "tag_ruleset":
 		return "tier_1"
 	case "allow_squash_merge", "allow_merge_commit", "allow_rebase_merge", "allow_auto_merge",
 		"squash_merge_commit_title", "squash_merge_commit_message",

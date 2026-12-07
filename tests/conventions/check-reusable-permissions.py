@@ -49,12 +49,25 @@ R3  A job calling `docker-build.yml` must grant `id-token: write`, unless it
     sets BOTH `sign: false` and `attest: false` as literals. A value from an
     expression (`${{ inputs.sign }}`) or a missing input counts as signing.
 
-R2 and R3 apply to the catalog workflows and to the rendered goldens
+R4  The block of a docker-build.yml caller may hold only `contents: read`,
+    `packages: write`, `id-token: write` and `pull-requests: write` (or a weaker
+    level of those). The jobs `sign` and `id-token-check` carry no block of their
+    own and inherit whatever the caller grants, so this ceiling is the only cap
+    left on them.
+
+R2, R3 and R4 apply to the catalog workflows and to the rendered goldens
 (`tests/fixtures/onboard/*/expected/.github/workflows/*.yml`).
 
 The single exception to R3 (N4): a comment line `# gate: expects-missing-id-token`
 directly above the job, only in failure-paths-nightly.yml (a test that proves
-the call WITHOUT id-token fails). The marker anywhere else is itself an error.
+the call WITHOUT id-token fails). The marker anywhere else is itself an error,
+and so is a stale one: in failure-paths-nightly.yml it must sit above a
+docker-build.yml call that really violates R3.
+
+R1 is unaffected by the id-token split: since `docker-build.yml` carries no
+workflow block and its jobs `sign` and `id-token-check` carry none either, the
+union holds no `id-token`. A caller without it passes R1; R3 alone decides
+whether the call may sign.
 """
 import re
 import sys
@@ -69,6 +82,8 @@ LOCAL_RE = re.compile(r"^\./\.github/workflows/([A-Za-z0-9._-]+)$")
 DOCKER_BUILD_RE = re.compile(
     r"^(\./|[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/)\.github/workflows/docker-build\.yml(@\S+)?$")
 FALSE_RE = r"^      {key}:\s*['\"]?false['\"]?\s*(#.*)?$"
+DOCKER_CEILING = {"contents": "read", "packages": "write", "id-token": "write",
+                  "pull-requests": "write"}
 MARKER = "# gate: expects-missing-id-token"
 MARKER_FILE = "failure-paths-nightly.yml"
 
@@ -141,11 +156,26 @@ def check_file(path, lines, failures, golden):
                 f"allowed in {MARKER_FILE}")
         uses = next((m.group(1) for i in range(s, e)
                      if (m := USES_RE.match(lines[i]))), None)
+        grants = granted_permissions(lines, s, e) if uses else None
+        docker = uses is not None and DOCKER_BUILD_RE.match(uses) is not None
+        local = LOCAL_RE.match(uses) if uses else None
+        # R3 verletzt: signierender Aufruf ohne `id-token: write`.
+        r3_violated = docker and grants is not None \
+            and grants.get("id-token") != "write" and not (
+                is_literal_false(lines, s, e, "sign")
+                and is_literal_false(lines, s, e, "attest"))
+        counts = marked and not golden and path.name == MARKER_FILE
+
+        if counts and not r3_violated and not (docker and grants is None):
+            # Veraltete Markierung: der Fehlerpfad-Test, den sie freistellt,
+            # verletzt R3 gar nicht mehr und wuerde nicht mehr scheitern.
+            failures.append(
+                f"{path}:{s + 1} job `{name}` carries `{MARKER}`, but R3 is not "
+                f"violated there (no docker-build.yml call without `id-token: "
+                f"write` that signs) — remove the stale marker")
+
         if uses is None:
             continue
-        grants = granted_permissions(lines, s, e)
-        docker = DOCKER_BUILD_RE.match(uses) is not None
-        local = LOCAL_RE.match(uses)
 
         if docker:
             checked += 1
@@ -153,10 +183,15 @@ def check_file(path, lines, failures, golden):
                 failures.append(
                     f"{path}:{s + 1} job `{name}` calls docker-build.yml with no "
                     f"permissions: block (R2) — every caller states its own rights")
-            elif grants.get("id-token") != "write" and not (
-                    is_literal_false(lines, s, e, "sign")
-                    and is_literal_false(lines, s, e, "attest")) and not (
-                    marked and not golden and path.name == MARKER_FILE):
+            else:
+                for scope, level in sorted(grants.items()):
+                    if RANK.get(level, 0) > RANK.get(DOCKER_CEILING.get(scope, "none"), 0):
+                        failures.append(
+                            f"{path}:{s + 1} job `{name}` calls docker-build.yml and "
+                            f"grants `{scope}: {level}` (R4) — only contents: read, "
+                            f"packages: write, id-token: write and pull-requests: "
+                            f"write are allowed; sign and id-token-check inherit them")
+            if grants is not None and r3_violated and not counts:
                 failures.append(
                     f"{path}:{s + 1} job `{name}` calls docker-build.yml without "
                     f"`id-token: write` (R3) — only `sign: false` and `attest: "

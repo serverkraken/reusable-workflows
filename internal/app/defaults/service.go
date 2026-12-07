@@ -56,6 +56,9 @@ func (s Service) Apply(ctx context.Context, req Request) (domain.RepoDefaultsRes
 	if err := s.applyTopics(ctx, req, cfg, &res); err != nil {
 		return domain.RepoDefaultsResult{}, err
 	}
+	if err := s.applyTagRuleset(ctx, req, cfg, meta, &res); err != nil {
+		return domain.RepoDefaultsResult{}, err
+	}
 	if req.PrevMarker == "" {
 		if err := s.applyTier2(ctx, req, cfg, meta, &res); err != nil {
 			return domain.RepoDefaultsResult{}, err
@@ -153,6 +156,76 @@ func (s Service) applyTopics(ctx context.Context, req Request, cfg domain.RepoDe
 		return nil
 	}
 	return s.GitHub.ReplaceTopics(ctx, req.Repo, next)
+}
+
+// applyTagRuleset haelt in Repos mit workflows.package die Release-Tags fest
+// (Kern-ADR-0123): das SAN der Signatur haengt am Tag. Ein Ruleset gleichen Namens
+// wird per PUT angeglichen, fremde Rulesets bleiben unberuehrt. Ein 403 ist nur in
+// privaten Repos ein Plan-Limit und wird gemeldet; in oeffentlichen Repos traegt
+// das Ruleset die Unbeweglichkeit der Tags hinter der keyless-Signatur, dort
+// bricht das Onboarding ab.
+func (s Service) applyTagRuleset(ctx context.Context, req Request, cfg domain.RepoDefaults, meta domain.RepoMetadata, res *domain.RepoDefaultsResult) error {
+	target := cfg.TagRuleset
+	if target == nil {
+		return nil
+	}
+	optIn, err := s.Store.PackageOptIn(req.TargetPath)
+	if err != nil {
+		return fmt.Errorf("failed to read workflows.package of %s: %w", req.TargetPath, err)
+	}
+	if !optIn {
+		return nil
+	}
+	err = s.syncRuleset(ctx, req, *target, res)
+	if errors.Is(err, domain.ErrRulesetsForbidden) {
+		if !meta.Private {
+			return fmt.Errorf("ruleset %s could not be applied to public repo %s: %w", target.Name, req.Repo, err)
+		}
+		res.Notices = append(res.Notices, "::warning::ruleset "+target.Name+" could not be applied to "+req.Repo+
+			": GitHub refuses rulesets here (HTTP 403, e.g. private repo without a matching plan). "+
+			"Release tags stay movable until the ruleset is set by hand.")
+		return nil
+	}
+	return err
+}
+
+func (s Service) syncRuleset(ctx context.Context, req Request, target domain.Ruleset, res *domain.RepoDefaultsResult) error {
+	refs, err := s.GitHub.Rulesets(ctx, req.Repo)
+	if err != nil {
+		return fmt.Errorf("failed to list rulesets of %s: %w", req.Repo, err)
+	}
+	payload, err := domain.RulesetPayload(target)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if ref.Name != target.Name {
+			continue
+		}
+		current, err := s.GitHub.Ruleset(ctx, req.Repo, ref.ID)
+		if err != nil {
+			return fmt.Errorf("failed to read ruleset %d of %s: %w", ref.ID, req.Repo, err)
+		}
+		diff, err := domain.DiffRuleset(current, target)
+		if err != nil {
+			return fmt.Errorf("ruleset %d of %s: %w", ref.ID, req.Repo, err)
+		}
+		if diff == "" {
+			return nil
+		}
+		addCategory(req.DryRun, res, "tag_ruleset")
+		if req.DryRun {
+			res.Notices = append(res.Notices, "::notice::dry-run: would PUT ruleset "+target.Name+" ("+diff+")")
+			return nil
+		}
+		return s.GitHub.UpdateRuleset(ctx, req.Repo, ref.ID, payload)
+	}
+	addCategory(req.DryRun, res, "tag_ruleset")
+	if req.DryRun {
+		res.Notices = append(res.Notices, "::notice::dry-run: would POST ruleset "+target.Name+" (reason=missing)")
+		return nil
+	}
+	return s.GitHub.CreateRuleset(ctx, req.Repo, payload)
 }
 
 func (s Service) applyTier2(ctx context.Context, req Request, cfg domain.RepoDefaults, meta domain.RepoMetadata, res *domain.RepoDefaultsResult) error {

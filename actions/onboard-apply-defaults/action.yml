@@ -30,7 +30,7 @@ outputs:
     description: 'true if Tier 2 (comfort) fields were processed this run (live mode only)'
     value: ${{ steps.apply.outputs.tier_2_applied }}
   modified:
-    description: 'Live mode only: csv of mutated field-categories (branch_protection,delete_branch_on_merge,topics,merge_hygiene,repo_settings)'
+    description: 'Live mode only: csv of mutated field-categories (branch_protection,delete_branch_on_merge,topics,tag_ruleset,merge_hygiene,repo_settings)'
     value: ${{ steps.apply.outputs.modified }}
   would_change:
     description: 'Dry-run only: csv of field-categories that would be mutated'

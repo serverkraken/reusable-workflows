@@ -1,0 +1,3 @@
+FROM scratch
+COPY . /adapter
+USER 65534

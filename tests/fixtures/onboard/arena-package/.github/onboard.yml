@@ -1,0 +1,18 @@
+schema: 1
+# Arena-Spiel-Repo: zwei Images (Spiel, Adapter) und ein Paket-Manifest.
+# Die Containerfiles gehoeren dem Paket-Workflow, nicht der Komponentenkette:
+# workflows.package nimmt sie aus der Erkennung heraus, das Repo bleibt EINE
+# Wurzelkomponente.
+workflows:
+  package:
+    game: pakettest
+    signing: keyless
+    manifest: package.yaml
+    platforms: linux/amd64,linux/arm64
+    images:
+      game:
+        dockerfile: images/game/Containerfile
+        context: images/game
+      adapter:
+        dockerfile: images/adapter/Containerfile
+        context: .

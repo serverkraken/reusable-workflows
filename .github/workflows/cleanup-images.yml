@@ -153,18 +153,24 @@ jobs:
             | jq -s 'add' > /tmp/pkg-versions.json
 
           # List all versions, filter non-semver tags older than cutoff, extract IDs.
-          IDS=$(jq -r --arg cutoff "$CUTOFF" '
+          # Signatur-/Bundle-Tags (sha256-<hex>, .sig/.att/.sbom) fehlen hier mit
+          # Absicht: NoBundle ist endgültig. Ihre Entscheidung faellt weiter unten,
+          # nachdem die uebrigen IDs feststehen.
+          # Ein Muster für alle Signatur-/Bundle-Stellen dieses Schritts.
+          FB_RE='^sha256-(?<h>[0-9a-f]{64})(\.(sig|att|sbom))?$'
+          BASE_IDS=$(jq -r --arg cutoff "$CUTOFF" --arg fb "$FB_RE" '
                 .[] |
                 select(.metadata.container.tags // [] | length > 0) |
                 select(
                   (.metadata.container.tags | map(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | any) | not
                 ) |
+                select(
+                  (.metadata.container.tags | map(test($fb)) | any) | not
+                ) |
                 select(.updated_at < $cutoff) |
                 .id
               ' /tmp/pkg-versions.json \
             | paste -sd, -)
-          echo "Matching version IDs: ${IDS:-<none>}"
-          echo "ids=$IDS" >> "$GITHUB_OUTPUT"
 
           # Stable prune, by explicit ID rather than the action's own counting.
           # `min-versions-to-keep` counts VERSION OBJECTS, not releases: one
@@ -180,6 +186,8 @@ jobs:
           # them, and delete the rest by id. Untagged objects are never touched
           # here — an orphaned layer costs storage, an unpullable release tag
           # costs an outage.
+          # Keine Fallback-Ausnahme hier: ein sha256-Signatur-Tag liegt nie auf dem
+          # Digest eines Release-Images, nur auf Signatur- oder Referrer-Manifesten.
           STABLE_IDS=$(jq -r --argjson keep "$KEEP" '
                 [ .[]
                   | select(.metadata.container.tags // [] | length > 0)
@@ -222,7 +230,40 @@ jobs:
             fi
           fi
 
-          echo "stable_ids=$STABLE_IDS" >> "$GITHUB_OUTPUT"
+          # Signatur-/Bundle-Tags `sha256-<hex>` (auch .sig/.att/.sbom) gehoeren
+          # zum Image `sha256:<hex>`. NoBundle ist endgültig: wird der Tag geloescht,
+          # solange das Image existiert, findet eine Pruefkette das Bundle nie
+          # wieder. Eine Version wird deshalb nur geloescht, wenn JEDES ihrer
+          # Subjekte fehlt oder in diesem Lauf faellt (ID in ids/stable_ids). Fehlt
+          # ein Subjekt, gilt zusaetzlich die Altersgrenze. Die IDs gehen in einen
+          # eigenen Output, den der Loeschschritt NACH dem Stable-Prune abarbeitet:
+          # ein Tag faellt nie vor seinem Subjekt.
+          DOOMED="$BASE_IDS,$STABLE_IDS"
+          FALLBACK_IDS=$(jq -r --arg cutoff "$CUTOFF" --arg doomed "$DOOMED" --arg fb "$FB_RE" '
+                ($doomed | split(",") | map(select(length > 0))) as $gone
+                | . as $all
+                | .[]
+                | select((.metadata.container.tags // []) | map(test($fb)) | any)
+                | [ (.metadata.container.tags // [])[] | select(test($fb)) | capture($fb).h ] as $hs
+                | [ $hs[] | . as $h
+                    | [ $all[] | select(.name == ("sha256:" + $h)) ] as $subj
+                    | if ($subj | length) == 0 then "missing"
+                      elif ($subj | all((.id | tostring) as $i | $gone | any(. == $i))) then "doomed"
+                      else "alive" end
+                  ] as $state
+                | select($state | any(. == "alive") | not)
+                | select(($state | any(. == "missing") | not) or .updated_at < $cutoff)
+                | .id
+              ' /tmp/pkg-versions.json \
+            | paste -sd, -)
+
+          echo "Matching version IDs: ${BASE_IDS:-<none>}"
+          echo "Signature/fallback tag version IDs: ${FALLBACK_IDS:-<none>}"
+          {
+            echo "ids=$BASE_IDS"
+            echo "fallback_ids=$FALLBACK_IDS"
+            echo "stable_ids=$STABLE_IDS"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Delete stale prerelease versions
         if: steps.stale.outputs.ids != ''
@@ -246,12 +287,24 @@ jobs:
           package-type: container
           package-version-ids: ${{ steps.stale.outputs.stable_ids }}
 
+      - name: Delete signature and fallback tags
+        # Letzter Loeschschritt: ein sha256-Signatur-Tag faellt erst, wenn sein
+        # Subjekt in den vorherigen Schritten geloescht wurde oder gar nicht mehr
+        # existiert. Scheitert ein Schritt davor, laeuft dieser nicht.
+        if: steps.stale.outputs.fallback_ids != ''
+        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
+        with:
+          package-name: ${{ steps.pkg.outputs.name }}
+          package-type: container
+          package-version-ids: ${{ steps.stale.outputs.fallback_ids }}
+
       - name: Summary
         env:
           PACKAGE: ${{ steps.pkg.outputs.name }}
           KEEP_STABLE: ${{ inputs.keep_stable_versions }}
           PRE_AGE: ${{ inputs.prerelease_age_days }}
           STALE_IDS: ${{ steps.stale.outputs.ids }}
+          FALLBACK_IDS: ${{ steps.stale.outputs.fallback_ids }}
           PKG_EXISTS: ${{ steps.stale.outputs.exists }}
         run: |
           if [[ "${PKG_EXISTS:-}" != "true" ]]; then
@@ -274,6 +327,11 @@ jobs:
           else
             pre_deleted=$(echo "$STALE_IDS" | awk -F',' '{print NF}')
           fi
+          if [[ -z "${FALLBACK_IDS:-}" ]]; then
+            fb_deleted=0
+          else
+            fb_deleted=$(echo "$FALLBACK_IDS" | awk -F',' '{print NF}')
+          fi
           {
             echo "## cleanup-images"
             echo ""
@@ -286,4 +344,5 @@ jobs:
             echo "|---|---|---|"
             echo "| Stable (keep last ${KEEP_STABLE}) | ${KEEP_STABLE} (min) | ? |"
             echo "| Prerelease (older than ${PRE_AGE} days) | ? | ${pre_deleted} |"
+            echo "| Signature tags (sha256-*, after their subject) | ? | ${fb_deleted} |"
           } >> "$GITHUB_STEP_SUMMARY" || true

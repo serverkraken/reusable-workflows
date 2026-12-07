@@ -33,10 +33,13 @@ type fakeRenderer struct {
 	err     error
 	files   map[string]string
 	profile string
+	// pin und against halten fest, womit drift gerendert hat.
+	pin, against string
 }
 
-func (f *fakeRenderer) Render(_ context.Context, _, targetPath, profilePath, _ string) error {
+func (f *fakeRenderer) Render(_ context.Context, _, targetPath, profilePath, pin, renderedAgainst string) error {
 	f.profile = profilePath
+	f.pin, f.against = pin, renderedAgainst
 	if f.err != nil {
 		return f.err
 	}
