@@ -35,6 +35,15 @@ EOF
 echo "gh $*" >> "$ARGLOG"
 case "$*" in
   *"/packages/container/"*)
+    # VIS_<rolle> (game, adapter, package) setzt die Sichtbarkeit je Paket; 404 heisst
+    # neues Paket. Ohne Eintrag gelten die Schalter darunter.
+    for a in "$@"; do [[ "$a" == */packages/container/* ]] && url="$a"; done
+    role="${url##*%2F}"; role="${role##*/}"; var="VIS_${role//-/_}"
+    if [[ -n "${!var-}" ]]; then
+      if [[ "${!var}" == 404 ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+      if [[ "${!var}" == 500 ]]; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi
+      printf '%s\n' "${!var}"; exit 0
+    fi
     # Aufrufzaehler: PKG_NEW=1 laesst den ersten Abruf mit 404 (neues Paket) scheitern.
     n=$(cat "$PKGCOUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$PKGCOUNT"
     if [[ "${PKG_NEW:-0}" == 1 && "$n" -eq 1 ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
@@ -385,4 +394,91 @@ manifest_json() {
   REF=ghcr.io/serverkraken/gen/sub/osm-x run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   grep -q -- "/orgs/serverkraken/packages/container/gen%2Fsub%2Fosm-x" "$ARGLOG"
+}
+
+# --- Vorpruefung im Job plan (Modus precheck) -----------------------------------
+# Vor jedem Build: ein bestehendes oeffentliches Paket (game, adapter, package) in
+# einem privaten Repo bricht ab, bevor docker-build Spiel- oder Adapter-Image
+# hineinschiebt. Ein Push aendert die Sichtbarkeit eines bestehenden Pakets nicht.
+
+precheck() {
+  env -u FILE -u REF -u TAG -u ORAS_IMAGE -u REGISTRY_USER -u REGISTRY_TOKEN \
+    PREFIX="${PREFIX-ghcr.io/serverkraken/pakettest}" bash "$SCRIPT" precheck
+}
+
+@test "precheck refuses a public game package of a private repository before any build" {
+  REPO_PRIVATE=true VIS_game=public VIS_adapter=404 VIS_package=404 run precheck
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::package visibility is not private (game)"* ]]
+  refute_grep -q '^docker ' "$ARGLOG"
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "precheck refuses a public adapter or package package of a private repository" {
+  for role in adapter package; do
+    : > "$ARGLOG"
+    unset VIS_game VIS_adapter VIS_package
+    declare -x VIS_game=404 VIS_adapter=404 VIS_package=404
+    declare -x "VIS_${role}=public"
+    REPO_PRIVATE=true run precheck
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::package visibility is not private (${role})"* ]]
+  done
+}
+
+@test "precheck passes a private repository whose three packages are all new" {
+  REPO_PRIVATE=true VIS_game=404 VIS_adapter=404 VIS_package=404 run precheck
+  [ "$status" -eq 0 ]
+  grep -qF -- "/orgs/serverkraken/packages/container/pakettest%2Fgame" "$ARGLOG"
+  grep -qF -- "/orgs/serverkraken/packages/container/pakettest%2Fadapter" "$ARGLOG"
+  grep -qF -- "/orgs/serverkraken/packages/container/pakettest%2Fpackage" "$ARGLOG"
+  refute_grep -q '^docker ' "$ARGLOG"
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "precheck passes a private repository whose packages are private" {
+  REPO_PRIVATE=true VIS_game=private VIS_adapter=private VIS_package=404 run precheck
+  [ "$status" -eq 0 ]
+}
+
+@test "precheck skips the package lookups in a public repository" {
+  REPO_PRIVATE=false VIS_game=public VIS_adapter=public VIS_package=public run precheck
+  [ "$status" -eq 0 ]
+  refute_grep -q '/packages/container/' "$ARGLOG"
+}
+
+@test "precheck aborts when a package visibility cannot be read" {
+  REPO_PRIVATE=true VIS_game=404 VIS_adapter=500 VIS_package=404 run precheck
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::could not read package visibility"* ]]
+  [[ "$output" != *"HTTP 500"* ]]
+}
+
+@test "precheck aborts when the repository visibility cannot be read" {
+  REPO_PRIVATE=maybe run precheck
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::could not read repository visibility"* ]]
+}
+
+@test "precheck requires PREFIX" {
+  PREFIX= run precheck
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"PREFIX"* ]]
+}
+
+@test "an unknown mode is refused" {
+  run bash "$SCRIPT" publsh
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"usage"* ]]
+  [ ! -s "$ARGLOG" ]
+}
+
+@test "the plan job runs the precheck with packages: read before the builds" {
+  wf="$BATS_TEST_DIRNAME/../../.github/workflows/package.yml"
+  plan="$(awk '/^  plan:$/{on=1} /^  build-game:$/{on=0} on' "$wf")"
+  [[ "$plan" == *"packages: read"* ]]
+  [[ "$plan" == *"bash .catalog/scripts/package-publish.sh precheck"* ]]
+  # Die Builds haengen an plan: kein Image entsteht vor der Vorpruefung.
+  awk '/^  build-game:$/,/^    needs:/' "$wf" | grep -q 'needs: \[guard, plan\]'
+  awk '/^  build-adapter:$/,/^    needs:/' "$wf" | grep -q 'needs: \[guard, plan\]'
 }

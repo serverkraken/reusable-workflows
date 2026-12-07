@@ -1398,7 +1398,7 @@ Die Vorlage `package.yml.tmpl` rendert `on: push: tags: ['v*.*.*']` und einen Jo
 | `SOPS_AGE_KEY` | nur Repos mit `signing: key` | age-Schlüssel, der `key_file` entschlüsselt |
 | `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | optional, nur keyless-Vorlage (über `secrets: inherit`) | an `docker-build.yml` durchgereicht; die key-Vorlage gibt nur die drei Secrets `release_please_app_client_id`, `release_please_app_private_key` und `sops_age_key` weiter |
 
-`key_file` (Standard `.cosign/cosign.key.sops`) ist eine SOPS-JSON-Datei mit dem cosign-Schlüssel als Binärinhalt, mit age verschlüsselt, ohne cosign-Passwort. Der Schlüssel liegt nur im Speicher: `sign-key` entschlüsselt ihn in eine Shell-Variable (`COSIGN_PRIVATE_KEY`), cosign liest ihn über `env://`, danach wird sie gelöscht. Es entsteht nie eine Schlüsseldatei. `plan` prüft vor jedem Build, dass `SOPS_AGE_KEY` gesetzt ist und `key_file` existiert, damit kein unsigniertes Paket bleibt. Der Dateiname darf nur `A-Za-z0-9._/-` enthalten.
+`key_file` (Standard `.cosign/cosign.key.sops`) ist eine SOPS-JSON-Datei mit dem cosign-Schlüssel als Binärinhalt, mit age verschlüsselt, ohne cosign-Passwort. Der Schlüssel liegt nur im Speicher: `sign-key` entschlüsselt ihn in eine Shell-Variable (`COSIGN_PRIVATE_KEY`), cosign liest ihn über `env://`, danach wird sie gelöscht. Es entsteht nie eine Schlüsseldatei. `plan` prüft vor jedem Build, dass `SOPS_AGE_KEY` gesetzt ist und `key_file` existiert, damit kein unsigniertes Paket bleibt. Außerdem prüft `plan` in privaten Repos vor jedem Build, dass keines der Pakete `game`, `adapter`, `package` öffentlich ist; wurde ein öffentliches Repo privat, muss ein Mensch die alten Pakete zuerst auf privat stellen. Der Dateiname darf nur `A-Za-z0-9._/-` enthalten.
 
 ### Runner
 
@@ -1414,7 +1414,7 @@ Paket-Repos bekommen kein `cleanup.yml`. Die Images sind per Digest gepinnt, und
 
 ### Zusammenfassung ist maßgeblich
 
-Die Step Summary nennt die drei Pins (Paket, Spiel, Adapter) und einen `PackageVersion`-Schnipsel. Nur diese Pins gelten: Ein Wiederholungslauf desselben Tags erzeugt einen **neuen** Paket-Digest. `latest` der Paket-Images zeigt zwischen Bauen und Signieren kurz auf ein noch unsigniertes Image; Abnehmer pinnen per Digest, nie per `latest`. Bei `keyless` steht eine Warnung, wenn das Paket `serverkraken-public` nicht besteht (kein `push`, Ref kein Tag `vX.Y.Z`, Eingabe `tag` weicht ab, Katalog-Ref kein voller Tag); der Schnipsel lässt `trustPolicy` dann weg.
+Die Step Summary nennt die drei Pins (Paket, Spiel, Adapter) und einen `PackageVersion`-Schnipsel samt `workloadKind` aus dem Manifest. Nur diese Pins gelten: Ein Wiederholungslauf desselben Tags erzeugt einen **neuen** Paket-Digest. `latest` der Paket-Images zeigt zwischen Bauen und Signieren kurz auf ein noch unsigniertes Image; Abnehmer pinnen per Digest, nie per `latest`. Bei `keyless` steht eine Warnung, wenn das Paket `serverkraken-public` nicht besteht (kein `push`, Ref kein Tag `vX.Y.Z`, Eingabe `tag` weicht ab, Katalog-Ref kein voller Tag); der Schnipsel lässt `trustPolicy` dann weg.
 
 ### Skripte vom Commit des aufgerufenen Workflows
 

@@ -20,7 +20,7 @@ setup() {
   D2="sha256:2222222222222222222222222222222222222222222222222222222222222222"
   D3="sha256:3333333333333333333333333333333333333333333333333333333333333333"
   # Ausgangslage: sauberer keyless-Lauf auf einem Tag-Push.
-  export GAME=pakettest MODE=keyless INPUT_TAG="" TAG=v1.2.3 VERSION=1.2.3
+  export GAME=pakettest MODE=keyless INPUT_TAG="" TAG=v1.2.3 VERSION=1.2.3 WORKLOAD_KIND=GameServer
   export PREFIX=serverkraken/pakettest KEY_FILE=.cosign/cosign.key.sops
   export CATALOG_REF=refs/tags/v4.40.0
   export PACKAGE_DIGEST="$D1" GAME_DIGEST="$D2" ADAPTER_DIGEST="$D3"
@@ -137,4 +137,20 @@ assert_rejected() {
   local s; s="$(summary)"
   [[ "$s" != *'a`b'* ]]
   [[ "$s" != *'x`y'* ]]
+}
+
+@test "the PackageVersion snippet names the workload kind of the manifest" {
+  run run_body
+  [ "$status" -eq 0 ]
+  local s; s="$(summary)"
+  [[ "$s" == *$'  version: "1.2.3"\n  workloadKind: GameServer\n  artifact:'* ]]
+  : > "$GITHUB_STEP_SUMMARY"
+  MODE=key SIGNED_MODE=key WORKLOAD_KIND=GameService run run_body
+  [[ "$(summary)" == *"  workloadKind: GameService"* ]]
+}
+
+@test "the snippet leaves out a workload kind it cannot vouch for" {
+  WORKLOAD_KIND='Game Server' run run_body
+  [ "$status" -eq 0 ]
+  [[ "$(summary)" == *"  workloadKind: <from identity.workloadKind>"* ]]
 }

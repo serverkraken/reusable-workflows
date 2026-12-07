@@ -217,12 +217,19 @@ jobs:
       # Commit des aufgerufenen package.yml. `job.workflow_sha` nennt ihn im
       # aufgerufenen Workflow, `job.workflow_ref` die Datei samt Ref. Fail-closed:
       # ein leerer oder fremder Wert bricht ab, es gibt keinen Rueckfall auf einen
-      # beweglichen Tag. Tests: tests/shell/package-catalog-ref.bats
+      # beweglichen Tag. Ausser im Schluessel-Modus verlangt ein fremdes Repo den
+      # Katalog an einem vollen Tag vX.Y.Z: der Ref steht im SAN der keyless-Signatur,
+      # und ein Branch oder SHA ergaebe einen oeffentlichen Rekor-Eintrag, den die
+      # Pruefkette im Cluster ablehnt. Die Self-CI des Katalogs ruft lokal auf
+      # (refs/pull/N/merge, refs/heads/main) und bleibt davon ausgenommen.
+      # Tests: tests/shell/package-catalog-ref.bats
       - name: Resolve catalog commit
         id: catalog-ref
         env:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
           WORKFLOW_REF: ${{ job.workflow_ref }}
+          MODE: ${{ inputs.signing }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
           expected='serverkraken/reusable-workflows/.github/workflows/package.yml@'
@@ -238,6 +245,14 @@ jobs:
           if [[ ! "$ref" =~ ^[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::Katalog-Ref nicht bestimmbar (job.workflow_ref ohne lesbaren Ref)" >&2
             exit 1
+          fi
+          tag_re='^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ "$REPOSITORY" != "serverkraken/reusable-workflows" && ! "$ref" =~ $tag_re ]]; then
+            if [[ "$MODE" != "key" ]]; then
+              echo "::error::signing: keyless verlangt den Katalog an einem vollen Tag (package.yml@vX.Y.Z), gefunden: ${ref}" >&2
+              exit 1
+            fi
+            echo "::warning::Katalog nicht an einem vollen Tag gepinnt (package.yml@vX.Y.Z), gefunden: ${ref}"
           fi
           {
             echo "catalog_sha=$WORKFLOW_SHA"
@@ -288,8 +303,10 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     # timeout-fixed: Checkout, Waechter und ein yq-Lauf im Container, wenige Minuten
     timeout-minutes: 15
+    # packages: read fuer die Vorpruefung der Paket-Sichtbarkeit (Schritt visibility).
     permissions:
       contents: read
+      packages: read
     env:
       # Nur die Bedingung, nicht der Schluessel: `secrets` gibt es im `if` eines
       # Schritts nicht.
@@ -298,6 +315,7 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       prefix: ${{ steps.resolve.outputs.prefix }}
       version: ${{ steps.manifest.outputs.version }}
+      workload_kind: ${{ steps.manifest.outputs.workload_kind }}
     steps:
       - name: Reject an empty runs_on
         working-directory: ${{ github.workspace }}
@@ -395,6 +413,18 @@ jobs:
             echo "tag=$tag"
             echo "prefix=$prefix"
           } >> "$GITHUB_OUTPUT"
+
+      # Ein bestehendes Paket behaelt beim Push seine Sichtbarkeit. Wurde ein
+      # oeffentliches Repo privat, blieben game, adapter und package oeffentlich, und
+      # die Builds schoeben neue Images hinein. Darum vor jedem Build, fuer alle drei.
+      # Tests: tests/shell/package-publish.bats (precheck)
+      - name: Check package visibility
+        id: visibility
+        env:
+          PREFIX: ghcr.io/${{ steps.resolve.outputs.prefix }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .catalog/scripts/package-publish.sh precheck
 
       - name: Check manifest
         id: manifest
@@ -776,6 +806,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           TAG: ${{ needs.plan.outputs.tag }}
           VERSION: ${{ needs.plan.outputs.version }}
+          WORKLOAD_KIND: ${{ needs.plan.outputs.workload_kind }}
           PREFIX: ${{ needs.plan.outputs.prefix }}
           KEY_FILE: ${{ inputs.key_file }}
           CATALOG_REF: ${{ needs.guard.outputs.catalog_ref }}
@@ -845,6 +876,11 @@ jobs:
               echo "spec:"
               echo "  game: \"${GAME//[^A-Za-z0-9._-]/?}\""
               echo "  version: \"${VERSION}\""
+              if [[ "$WORKLOAD_KIND" =~ ^[A-Z][A-Za-z]{1,62}$ ]]; then
+                echo "  workloadKind: ${WORKLOAD_KIND}"
+              else
+                echo "  workloadKind: <from identity.workloadKind>"
+              fi
               echo "  artifact:"
               echo "    ref: ghcr.io/${PREFIX}/package"
               echo "    digest: ${PACKAGE_DIGEST}"

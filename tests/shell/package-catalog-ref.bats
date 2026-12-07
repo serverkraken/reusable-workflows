@@ -29,9 +29,19 @@ teardown() {
   rm -rf "$WORK"
 }
 
-# $1 = job.workflow_sha, $2 = job.workflow_ref
+# $1 = job.workflow_sha, $2 = job.workflow_ref. MODE (inputs.signing) und
+# REPOSITORY (github.repository) kommen aus der Umgebung; Standard ist die
+# Self-CI des Katalogs im Schluessel-Modus.
 run_body() {
-  WORKFLOW_SHA="$1" WORKFLOW_REF="$2" GITHUB_OUTPUT="$WORK/out" bash "$WORK/body.sh"
+  MODE="${MODE-key}" REPOSITORY="${REPOSITORY-serverkraken/reusable-workflows}" \
+    WORKFLOW_SHA="$1" WORKFLOW_REF="$2" GITHUB_OUTPUT="$WORK/out" bash "$WORK/body.sh"
+}
+
+# keyless in einem fremden Repo: der Katalog-Ref ist Teil des SAN.
+assert_not_pinned() {
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::signing: keyless verlangt den Katalog an einem vollen Tag"* ]]
+  [ ! -s "$WORK/out" ]
 }
 
 assert_refused() {
@@ -106,14 +116,52 @@ assert_refused() {
   assert_refused
 }
 
-@test "catalog-ref lets a branch ref and a commit ref through (the summary warns)" {
-  # Zugelassen, weil die Self-CI des Katalogs so aufruft; die Zusammenfassung des
-  # Atoms warnt, dass solche Pakete serverkraken-public nicht bestehen.
-  run run_body "$SHA" "$WF@refs/heads/main"
+@test "catalog-ref lets the self-ci of the catalog sign keyless from a pull request" {
+  # Die Self-CI ruft lokal auf (refs/pull/N/merge); die Zusammenfassung warnt dort.
+  MODE=keyless run run_body "$SHA" "$WF@refs/pull/12/merge"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$WORK/out")" == *"catalog_ref=refs/pull/12/merge"* ]]
+}
+
+@test "catalog-ref refuses keyless from a foreign repo on a branch ref" {
+  MODE=keyless REPOSITORY=serverkraken/arena-pakettest run run_body "$SHA" "$WF@refs/heads/main"
+  assert_not_pinned
+  [[ "$output" == *"refs/heads/main"* ]]
+}
+
+@test "catalog-ref refuses keyless from a foreign repo on a commit ref" {
+  MODE=keyless REPOSITORY=serverkraken/arena-pakettest run run_body "$SHA" "$WF@$SHA"
+  assert_not_pinned
+}
+
+@test "catalog-ref refuses keyless from a foreign repo on a moving or prerelease tag" {
+  for ref in refs/tags/v5 refs/tags/v5.1 refs/tags/v5.1.0-rc1 refs/tags/v05.1.0 refs/heads/v5.1.0; do
+    : > "$WORK/out"
+    MODE=keyless REPOSITORY=serverkraken/arena-pakettest run run_body "$SHA" "$WF@$ref"
+    assert_not_pinned
+  done
+}
+
+@test "catalog-ref refuses an unknown mode from a foreign repo on a branch ref (fail-closed)" {
+  MODE=keyles REPOSITORY=serverkraken/arena-pakettest run run_body "$SHA" "$WF@refs/heads/main"
+  [ "$status" -eq 1 ]
+  [ ! -s "$WORK/out" ]
+}
+
+@test "catalog-ref accepts keyless from a foreign repo on a full tag" {
+  MODE=keyless REPOSITORY=serverkraken/arena-pakettest run run_body "$SHA" "$WF@refs/tags/v5.1.0"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$WORK/out")" == *"catalog_ref=refs/tags/v5.1.0"* ]]
+  [[ "$output" != *"::warning::"* ]]
+}
+
+@test "catalog-ref lets key mode from a foreign repo through on a branch, with a warning" {
+  MODE=key REPOSITORY=serverkraken/arena-pakettest-privat run run_body "$SHA" "$WF@refs/heads/main"
   [ "$status" -eq 0 ]
   [[ "$(cat "$WORK/out")" == *"catalog_ref=refs/heads/main"* ]]
+  [[ "$output" == *"::warning::"*"vollen Tag"* ]]
   : > "$WORK/out"
-  run run_body "$SHA" "$WF@$SHA"
+  MODE=key REPOSITORY=serverkraken/arena-pakettest-privat run run_body "$SHA" "$WF@$SHA"
   [ "$status" -eq 0 ]
   [[ "$(cat "$WORK/out")" == *"catalog_ref=$SHA"* ]]
 }

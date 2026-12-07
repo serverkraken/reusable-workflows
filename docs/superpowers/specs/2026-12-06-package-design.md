@@ -53,7 +53,8 @@ guard ─► plan ─► build-game ∥ build-adapter ─► publish ─► sign
 ```
 
 - **Kein Rechteblock auf Workflow-Ebene.** Blocklos, also mit den Rechten des Aufrufers, sind nur `guard` und `sign-keyless`. Alle anderen Jobs tragen einen eigenen Block ohne `id-token`. Der Grund für die Blocklosigkeit ist in beiden Fällen dokumentiert (Kommentar im Workflow).
-- `plan`, `summary`: `contents: read`.
+- `plan`: `contents: read`, `packages: read` (Vorprüfung der Paket-Sichtbarkeit).
+- `summary`: `contents: read`.
 - `build-game`, `build-adapter`: `contents: read`, `packages: write`, `pull-requests: write`.
 - `publish`, `sign-key`: `contents: read`, `packages: write`.
 - Begründung für den Verzicht auf Workflow-Rechte: Ein privater Aufrufer ohne `id-token: write` würde sonst mit `startup_failure` abbrechen (Strict-Intersection-Regel für Rechte geschachtelter Workflows). Deshalb trägt das Atom die Rechte jeweils im Job.
@@ -85,7 +86,7 @@ Die Logik liegt in Skripten mit bats-Tests (Katalog-Konvention):
 - `scripts/package-publish.sh`
 - `scripts/package-sign.sh`
 
-**Ziel der Herkunft:** Die Skripte kommen vom selben Commit wie der aufgerufene `package.yml`, nie von einem beweglichen Tag. Der Inline-Schritt `catalog-ref` in `guard` bestimmt diesen Commit und gibt ihn als `catalog_sha` aus. Jeder Job mit Katalog-Checkout (`guard`, `plan`, `publish`, `sign-*`) checkt den Katalog genau dort aus und bricht ab, wenn `git -C .catalog rev-parse HEAD` davon abweicht. `sign-keyless` gleicht zusätzlich den OIDC-Claim `job_workflow_sha` mit `catalog_sha` ab, bevor cosign läuft.
+**Ziel der Herkunft:** Die Skripte kommen vom selben Commit wie der aufgerufene `package.yml`, nie von einem beweglichen Tag. Der Inline-Schritt `catalog-ref` in `guard` bestimmt diesen Commit und gibt ihn als `catalog_sha` aus. Jeder Job mit Katalog-Checkout (`guard`, `plan`, `publish`, `sign-*`) checkt den Katalog genau dort aus und bricht ab, wenn `git -C .catalog rev-parse HEAD` davon abweicht. `sign-keyless` gleicht zusätzlich den OIDC-Claim `job_workflow_sha` mit `catalog_sha` ab, bevor cosign läuft. Ruft ein fremdes Repo das Atom mit `signing: keyless` auf, verlangt `catalog-ref` einen vollen Tag `refs/tags/vX.Y.Z` als Katalog-Ref und bricht sonst ab: Ein Branch oder SHA ergäbe einen öffentlichen Rekor-Eintrag mit einem SAN, den die Prüfkette im Cluster ablehnt. Im Schlüssel-Modus bleibt es eine Warnung; die Self-CI des Katalogs (lokaler Aufruf) ist ausgenommen.
 
 **Offen:** Ob der Runner den Commit des aufgerufenen Workflows liefert, ist noch nicht belegt. Die Kandidaten: (a) ein Kontextwert des Workflows (`job.workflow_sha`); (b) genau eine `uses:`-Zeile mit vollem Tag aus der Aufruferdatei (`…/package.yml@vX.Y.Z`), aufgelöst zu ihrem Commit; bei einem lokalen Self-CI-Aufruf `./…` der Wert `github.sha`. Lässt sich keiner belegen, bringt der Fallback die Skripte inline in `package.yml`. Die Einzelheiten folgen bei Bedarf. Ob der Mechanismus im ersten echten Paket-Lauf hält, zeigt sich dort.
 
@@ -115,12 +116,12 @@ Die Logik liegt in Skripten mit bats-Tests (Katalog-Konvention):
 ## Jobs im Einzelnen
 
 - **`guard`** (blocklos): Runs-on-Wächter, Inline-Schritt `catalog-ref`, Katalog-Checkout an `catalog_sha` über das App-Token (ohne Marker `catalog-major-ref`, kein Aufrufer-Checkout), `package-guard.sh` mit `CHECK_TOKEN=1`. Ausgabe `catalog_sha`.
-- **`plan`:** Checkout des Aufrufers, Katalog an `catalog_sha` mit Prüfung, `package-guard.sh` mit `CHECK_TOKEN=0`, `package-manifest.sh check`. Ausgaben `tag`, `prefix`, `version`.
+- **`plan`:** Checkout des Aufrufers, Katalog an `catalog_sha` mit Prüfung, `package-guard.sh` mit `CHECK_TOKEN=0`, `package-publish.sh precheck` (in privaten Repos darf keines der Pakete `game`, `adapter`, `package` öffentlich sein, 404 = neu = in Ordnung), `package-manifest.sh check`. Ausgaben `tag`, `prefix`, `version`, `workload_kind`.
 - **`build-game`, `build-adapter`:** `docker-build.yml` mit `image_name: <prefix>/game|adapter`, `prerelease: false`, `sign: false`, `attest: false`.
 - **`publish`:** `package-manifest.sh fill`, dann `package-publish.sh`.
 - **`sign-keyless`** (blocklos, nur bei `signing: keyless`): Katalog an `catalog_sha`, GHCR-Login, cosign-Installer (`cosign-release: v3.1.4`), `package-sign.sh` mit `CHECK_TOKEN=1` und `CATALOG_SHA`.
 - **`sign-key`** (nur bei `signing: key`): wie `sign-keyless`, aber `CHECK_TOKEN=0`; ohne `sops_age_key` bricht er mit Meldung ab.
-- **`summary`** (`if: always()`): Pflichtblock in `$GITHUB_STEP_SUMMARY` mit den drei Pins, dem Modus, dem erwarteten SAN und einem Schnipsel für eine `PackageVersion`. Bei Ereignis ≠ `push` oder Ref ohne `refs/tags/v*.*.*` steht eine Warnung, dass serverkraken-public diesen Lauf nicht akzeptiert. Die Pins sind maßgeblich; ein Wiederholungslauf desselben Tags erzeugt einen neuen Paket-Digest.
+- **`summary`** (`if: always()`): Pflichtblock in `$GITHUB_STEP_SUMMARY` mit den drei Pins, dem Modus, dem erwarteten SAN und einem Schnipsel für eine `PackageVersion` (mit `workloadKind` aus `identity.workloadKind`). Bei Ereignis ≠ `push` oder Ref ohne `refs/tags/v*.*.*` steht eine Warnung, dass serverkraken-public diesen Lauf nicht akzeptiert. Die Pins sind maßgeblich; ein Wiederholungslauf desselben Tags erzeugt einen neuen Paket-Digest.
 
 Concurrency des Atoms: `package-${{ github.repository }}-${{ inputs.tag || github.ref }}-…`, `cancel-in-progress: false`. In der Self-CI des Katalogs kommt `github.run_id` dazu, damit parallele Katalog-PRs mit festem Fixture-Tag sich nicht verdrängen.
 

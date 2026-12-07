@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# scripts/package-publish.sh — Schritt "Paket-Artefakt veroeffentlichen" in package.yml
+# scripts/package-publish.sh — Schritte "Paket-Artefakt veroeffentlichen" und
+# "Sichtbarkeit vorpruefen" in package.yml
 #
-# Veroeffentlicht FILE (package.yaml) als Paket-Artefakt mit genau einem Manifest-Layer,
-# liest den Digest zurueck, prueft das Manifest am Digest (Medientyp, artifactType,
-# genau ein Layer des Manifest-Typs) und prueft die Sichtbarkeit des Pakets.
+# Ohne Argument (oder `publish`): veroeffentlicht FILE (package.yaml) als
+# Paket-Artefakt mit genau einem Manifest-Layer, liest den Digest zurueck, prueft das
+# Manifest am Digest (Medientyp, artifactType, genau ein Layer des Manifest-Typs) und
+# prueft die Sichtbarkeit des Pakets.
+#
+# `precheck` (Job plan, vor jedem Build): prueft in einem privaten Repo die
+# Sichtbarkeit der drei Pakete PREFIX/game, PREFIX/adapter und PREFIX/package mit
+# derselben Regel wie vor dem Push. Braucht nur PACKAGE_API, PREFIX, REPO, GH_TOKEN.
 #
 # Eingabe (Umgebung):
 #   PACKAGE_API     muss 1 sein
+#   PREFIX          nur precheck: ghcr.io/<prefix> (klein geschrieben)
 #   FILE            Pfad zu package.yaml
 #   REF             ghcr.io/<prefix>/package (klein geschrieben)
 #   TAG             Release-Tag
@@ -29,13 +36,61 @@ fail() { echo "::error::$*" >&2; exit 1; }
 
 [[ "${PACKAGE_API:-}" == "1" ]] || fail "PACKAGE_API must be 1"
 
+mode="${1:-publish}"
+[[ "$mode" == "publish" || "$mode" == "precheck" ]] || fail "usage: package-publish.sh [publish|precheck]"
+: "${REPO:?REPO is required}"
+
+# --- Sichtbarkeit ----------------------------------------------------------------
+# Ein bestehendes Paket behaelt seine Sichtbarkeit beim Push. Ein oeffentliches Paket
+# eines privaten Repos wird deshalb vor dem Push abgelehnt. 404 heisst: neues Paket,
+# es erbt beim Anlegen die Sichtbarkeit des Repos und wird nach dem Push geprueft.
+repo_private=""
+read_repo_visibility() {
+  repo_private="$(gh api "repos/${REPO}" --jq .private)" || fail "could not read repository visibility"
+  [[ "$repo_private" == "true" || "$repo_private" == "false" ]] || fail "could not read repository visibility"
+}
+
+# API-Pfad eines Pakets. $1 = ghcr.io/<owner>/<name...>
+package_api() {
+  local owner_and_name="${1#ghcr.io/}"
+  local owner="${owner_and_name%%/*}" pkg="${owner_and_name#*/}"
+  echo "/orgs/${owner}/packages/container/${pkg//\//%2F}"
+}
+
+errf=""
+# Prueft ein Paket vor einem Push, nur in privaten Repos. $1 = ghcr.io/<owner>/<name...>
+check_before_push() {
+  [[ "$repo_private" == "true" ]] || return 0
+  local label="${1##*/}" vis
+  if [[ -z "$errf" ]]; then
+    errf="$(mktemp)"
+    trap 'rm -f "$errf"' EXIT
+  fi
+  if vis="$(gh api "$(package_api "$1")" --jq .visibility 2>"$errf")"; then
+    [[ "$vis" == "private" ]] || fail "package visibility is not private (${label})"
+  elif grep -qF '(HTTP 404)' "$errf"; then
+    : # neues Paket: wird nach dem Push geprueft
+  else
+    fail "could not read package visibility (${label})"
+  fi
+}
+
+if [[ "$mode" == "precheck" ]]; then
+  : "${PREFIX:?PREFIX is required}"
+  read_repo_visibility
+  for role in game adapter package; do
+    check_before_push "${PREFIX}/${role}"
+  done
+  echo "package visibility checked: game, adapter, package"
+  exit 0
+fi
+
 : "${FILE:?FILE is required}"
 : "${REF:?REF is required}"
 : "${TAG:?TAG is required}"
 : "${ORAS_IMAGE:?ORAS_IMAGE is required}"
 : "${REGISTRY_USER:?REGISTRY_USER is required}"
 : "${REGISTRY_TOKEN:?REGISTRY_TOKEN is required}"
-: "${REPO:?REPO is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
 [[ -f "$FILE" ]] || fail "FILE does not exist"
@@ -62,27 +117,8 @@ oras_auth() {
 }
 
 # --- Sichtbarkeit vor dem Push --------------------------------------------------
-# Ein bestehendes Paket behaelt seine Sichtbarkeit beim Push. Ein oeffentliches Paket
-# eines privaten Repos wird deshalb vor dem Push abgelehnt. 404 heisst: neues Paket,
-# es erbt beim Anlegen die Sichtbarkeit des Repos und wird nach dem Push geprueft.
-repo_private="$(gh api "repos/${REPO}" --jq .private)" || fail "could not read repository visibility"
-[[ "$repo_private" == "true" || "$repo_private" == "false" ]] || fail "could not read repository visibility"
-owner_and_name="${REF#ghcr.io/}"
-owner="${owner_and_name%%/*}"
-pkg="${owner_and_name#*/}"
-enc="${pkg//\//%2F}"
-pkg_api="/orgs/${owner}/packages/container/${enc}"
-if [[ "$repo_private" == "true" ]]; then
-  errf="$(mktemp)"
-  trap 'rm -f "$errf"' EXIT
-  if vis="$(gh api "$pkg_api" --jq .visibility 2>"$errf")"; then
-    [[ "$vis" == "private" ]] || fail "package visibility is not private"
-  elif grep -qF '(HTTP 404)' "$errf"; then
-    : # neues Paket: wird nach dem Push geprueft
-  else
-    fail "could not read package visibility"
-  fi
-fi
+read_repo_visibility
+check_before_push "$REF"
 
 # --- Push -----------------------------------------------------------------------
 oras_auth push --artifact-type "$ARTIFACT_TYPE" \
@@ -116,8 +152,8 @@ echo "published ${REF}:${TAG}@${digest}"
 if [[ "$repo_private" == "false" ]]; then
   echo "::notice::package inherits public visibility from the public repository"
 else
-  vis="$(gh api "$pkg_api" --jq .visibility)" || fail "could not read package visibility"
-  [[ "$vis" == "private" ]] || fail "package visibility is not private"
+  vis="$(gh api "$(package_api "$REF")" --jq .visibility)" || fail "could not read package visibility"
+  [[ "$vis" == "private" ]] || fail "package visibility is not private (${REF##*/})"
 fi
 
 echo "digest=${digest}" >> "$GITHUB_OUTPUT"

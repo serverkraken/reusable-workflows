@@ -257,3 +257,24 @@ json_case() {
   [ "$status" -eq 1 ]
   [ -z "$(compgen -G "$OUT.partial.*")" ]
 }
+
+# identity.workloadKind ist im Kern Pflicht; die Zusammenfassung setzt den Wert in
+# den PackageVersion-Schnipsel. check gibt ihn deshalb aus.
+@test "check writes the workload kind of the manifest" {
+  run bash "$SCRIPT" check
+  [ "$status" -eq 0 ]
+  grep -qx "workload_kind=GameServer" "$GITHUB_OUTPUT"
+}
+
+@test "check refuses a missing or malformed workload kind" {
+  for f in 'del(.identity.workloadKind)' '.identity.workloadKind = ""' \
+           '.identity.workloadKind = "gameServer"' '.identity.workloadKind = "Game Server"' \
+           '.identity.workloadKind = "GameServer\nx=y"' '.identity.workloadKind = 3'; do
+    : > "$GITHUB_OUTPUT"
+    json_case wk "$f"
+    run bash "$SCRIPT" check
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::identity.workloadKind"* ]]
+    [ ! -s "$GITHUB_OUTPUT" ]
+  done
+}

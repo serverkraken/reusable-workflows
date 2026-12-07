@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/package-manifest.sh — Schritte "Manifest pruefen" und "Digests einsetzen" in package.yml
 #
-# check: prueft das Manifest-Template gegen Tag und Paketidentitaet und schreibt version=<X.Y.Z>.
+# check: prueft das Manifest-Template gegen Tag und Paketidentitaet und schreibt
+#        version=<X.Y.Z> und workload_kind=<identity.workloadKind>.
 # fill:  prueft wie check, ersetzt dann die Platzhalter <GAME_DIGEST> und <ADAPTER_DIGEST>
 #        textuell durch die Digests und prueft das Ergebnis. OUT entsteht erst, wenn alles stimmt.
 #
@@ -17,7 +18,7 @@
 #   GITHUB_OUTPUT     Ausgabedatei (nur check)
 #   GAME_DIGEST, ADAPTER_DIGEST   nur fill: je sha256:<64 hex>
 #   OUT               nur fill: Zieldatei
-# Ausgabe: version=<X.Y.Z> (check)
+# Ausgabe: version=<X.Y.Z>, workload_kind=<Name> (check)
 # Tests:   tests/shell/package-manifest.bats
 #
 # Das Manifest wird genau einmal per yq in JSON gewandelt; alles Weitere prueft jq.
@@ -63,6 +64,11 @@ validate() {
     || fail "identity.game must be '$GAME'"
   [[ "$(jq -r '.identity.version' <<<"$json")" == "$version" ]] \
     || fail "identity.version must be '$version' (the tag without v)"
+  # Pflicht im Kern; die Zusammenfassung setzt den Wert in den PackageVersion-Schnipsel.
+  # Hier nur die Form (ein Name in CamelCase), die erlaubten Werte prueft der Kern.
+  workload_kind="$(jq -r '.identity.workloadKind | if type == "string" then . else "" end' <<<"$json")"
+  [[ "$workload_kind" =~ ^[A-Z][A-Za-z]{1,62}$ ]] \
+    || fail "identity.workloadKind must be set to a kind name such as GameServer"
   [[ "$(jq '.images | length' <<<"$json")" == 2 ]] \
     || fail "images must have exactly 2 entries"
 
@@ -80,7 +86,10 @@ case "${1:-}" in
   check)
     : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
     validate
-    echo "version=${version}" >> "$GITHUB_OUTPUT"
+    {
+      echo "version=${version}"
+      echo "workload_kind=${workload_kind}"
+    } >> "$GITHUB_OUTPUT"
     ;;
   fill)
     : "${GAME_DIGEST:?GAME_DIGEST is required}"
