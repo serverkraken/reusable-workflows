@@ -15,7 +15,7 @@ Freigegeben wie empfohlen; so sind sie im Design umgesetzt:
 - **Skript-Herkunft:** die Skripte kommen vom selben Commit wie der aufgerufene Workflow, nie von einem beweglichen Tag.
 - **Schlüssel ohne cosign-Passwort:** geschützt nur durch SOPS mit einem age-Schlüssel im Repo-Secret; cosign liest ihn aus der Umgebung (`env://`), nie aus einer Datei.
 - **Aufruferzeile `package.yml@vX.Y.Z`:** Renovate hebt sie auf den nächsten vollen Tag, nie SHA, ohne Automerge.
-- **Major v5:** Der Katalog-Release mit `package.yml` und `docker-build.yml` Stufe B erscheint als Major v5, nicht v4. v4-Aufrufer bleiben unberührt; Renovate hebt einzelne Repos auf v5, sobald ihre CI grün ist.
+- **Major v5:** Release B als Major v5; v4-Aufrufer unberührt; Repos werden einzeln per Renovate angehoben.
 
 ## Vertrag des Atoms `package.yml`
 
@@ -87,7 +87,7 @@ Die Logik liegt in Skripten mit bats-Tests (Katalog-Konvention):
 
 **Ziel der Herkunft:** Die Skripte kommen vom selben Commit wie der aufgerufene `package.yml`, nie von einem beweglichen Tag. Der Inline-Schritt `catalog-ref` in `guard` bestimmt diesen Commit und gibt ihn als `catalog_sha` aus. Jeder Job mit Katalog-Checkout (`guard`, `plan`, `publish`, `sign-*`) checkt den Katalog genau dort aus und bricht ab, wenn `git -C .catalog rev-parse HEAD` davon abweicht. `sign-keyless` gleicht zusätzlich den OIDC-Claim `job_workflow_sha` mit `catalog_sha` ab, bevor cosign läuft.
 
-**Offen:** Ob der Runner den Commit des aufgerufenen Workflows liefert, ist noch nicht belegt. Die Kandidaten: (a) ein Kontextwert des Workflows (`job.workflow_sha`); (b) eine `uses:`-Zeile mit vollem Tag aus der Aufruferdatei (`…/package.yml@vX.Y.Z`), aufgelöst zu ihrem Commit; bei einem lokalen Self-CI-Aufruf `./…` der Wert `github.sha`. Lässt sich keiner belegen, bringt der Fallback die Skripte inline in `package.yml`. Die Einzelheiten folgen bei Bedarf. Ob der Mechanismus im ersten echten Paket-Lauf hält, zeigt sich dort.
+**Offen:** Ob der Runner den Commit des aufgerufenen Workflows liefert, ist noch nicht belegt. Die Kandidaten: (a) ein Kontextwert des Workflows (`job.workflow_sha`); (b) genau eine `uses:`-Zeile mit vollem Tag aus der Aufruferdatei (`…/package.yml@vX.Y.Z`), aufgelöst zu ihrem Commit; bei einem lokalen Self-CI-Aufruf `./…` der Wert `github.sha`. Lässt sich keiner belegen, bringt der Fallback die Skripte inline in `package.yml`. Die Einzelheiten folgen bei Bedarf. Ob der Mechanismus im ersten echten Paket-Lauf hält, zeigt sich dort.
 
 **Skript-Schnittstelle:** Jedes Skript verlangt `PACKAGE_API=1` und bricht ab, wenn die Variable fehlt oder ungleich `1` ist. Eine inkompatible Schnittstelle zwischen Workflow und Skripten fällt damit laut auf, statt still falsch zu laufen.
 
@@ -142,7 +142,7 @@ Concurrency des Atoms: `package-${{ github.repository }}-${{ inputs.tag || githu
   - Bewegliche Tags setzt `sign`, wenn signiert oder attestiert wird; sonst setzt sie `merge`.
   - `sign` signiert, attestiert und setzt danach die beweglichen Tags, ohne Checkout des Aufrufer-Repos und ohne SBOM.
 
-Restrisiko: Ein handgeschriebener Aufrufer ohne Jobblock bekommt in `sign` und `id-token-check` die breiten Rechte seines Workflows. Das betrifft nur Aufrufer, die auf v5 gehoben werden, ohne dass ihr Job einen Block trägt; v4-Aufrufer bleiben unberührt. Bedingung für Release B (v5): Jede Fundstelle von `docker-build.yml@` im Default-Branch jedes Org-Repos trägt im selben Job einen `permissions:`-Block mit höchstens `contents: read`, `packages: write`, `id-token: write`, `pull-requests: write`. Die Liste (Repo, Datei, Job, Block ja/nein) geht in den PR. Erwartet wird, dass keine Fundstelle ohne Block bleibt. Bleibt eine übrig, gibt es zwei Wege: das Repo wird nachgezogen (Block ergänzen), oder Soenne nimmt es namentlich aus; ohne einen der beiden Wege gibt es kein Release B.
+Restrisiko: Ein handgeschriebener Aufrufer ohne Jobblock bekommt in `sign` und `id-token-check` die breiten Rechte seines Workflows. Das betrifft nur Aufrufer, die auf v5 gehoben werden, ohne dass ihr Job einen Block trägt; v4-Aufrufer bleiben unberührt. Die Anhebung kommt je Repo als Renovate-PR. Den Block vor der Anhebung zu setzen ist Pflicht des Repos; nichts erzwingt das, denn die Gates R2 und R4 laufen nur im Katalog. Bedingung vor Release B (v5): Jede Fundstelle von `docker-build.yml@` im Default-Branch jedes Org-Repos trägt im selben Job einen `permissions:`-Block mit höchstens `contents: read`, `packages: write`, `id-token: write`, `pull-requests: write`. Die Liste (Repo, Datei, Job, Block ja/nein) geht in den PR. Erwartet wird, dass keine Fundstelle ohne Block bleibt. Bleibt eine übrig, gibt es zwei Wege: das Repo wird nachgezogen (Block ergänzen), oder Soenne nimmt es namentlich aus; ohne einen der beiden Wege gibt es kein Release B.
 
 ## Aufräumen (`cleanup-images.yml`)
 
