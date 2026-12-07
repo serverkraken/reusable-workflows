@@ -919,6 +919,10 @@ jobs:
     needs: [version, merge]
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
     timeout-minutes: ${{ inputs.timeout_minutes_merge }}
+    env:
+      # Nur die Bedingung, nicht der Tokenwert: `secrets` gibt es im `if` eines
+      # Schritts nicht.
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -1015,14 +1019,18 @@ jobs:
       # Docker Hub zieht; ohne Anmeldung zaehlt das gegen die geteilte
       # Egress-IP (siehe `merge`). Der Login ist optional und steht NACH der
       # Signatur: ein Docker-Hub-Ausfall darf sie nicht verhindern.
+      # `docker/login-action` statt `docker login`: sein Post-Schritt meldet ab,
+      # sonst bliebe das Token in ~/.docker/config.json auf dem dauerhaften
+      # Runner liegen. `continue-on-error`: ein gestoerter optionaler Login darf
+      # die beweglichen Tags nicht abschalten (Buildx zieht dann anonym).
       - name: Log in to Docker Hub (optional)
-        env:
-          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
-          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          if [[ -n "$DH_USER" && -n "$DH_TOKEN" ]]; then
-            printf '%s' "$DH_TOKEN" | docker login docker.io -u "$DH_USER" --password-stdin
-          fi
+        if: env.HAS_DOCKERHUB == 'true'
+        continue-on-error: true
+        uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
 

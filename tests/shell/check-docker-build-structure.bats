@@ -117,3 +117,40 @@ PY
   [ "$status" -ne 0 ]
   [[ "$output" == *"Attest build provenance"* ]]
 }
+
+# ---- Runde 2: gleichwertige Mutationen (N2) und Docker-Hub-Login (N1) -----------
+
+@test "merge with any job-level if is refused" {
+  mutate "    needs: [version, build, id-token-check]" $'    needs: [version, build, id-token-check]\n    if: ${{ !cancelled() }}'
+  run python3 "$SCRIPT" "$COPY"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"Job-"* ]]
+}
+
+@test "sign without needs merge is refused" {
+  mutate $'    if: inputs.sign || inputs.attest\n    needs: [version, merge]' $'    if: inputs.sign || inputs.attest\n    needs: [version]'
+  run python3 "$SCRIPT" "$COPY"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sign.needs fehlt: merge"* ]]
+}
+
+@test "imagetools create in an earlier step of sign is refused" {
+  mutate "      - name: Install Cosign" $'      - name: Early tag\n        run: docker buildx imagetools create -t x/y:latest x/y@sha256:0\n      - name: Install Cosign'
+  run python3 "$SCRIPT" "$COPY"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"vor dem letzten Schritt"* ]]
+}
+
+@test "an if on the moving tags step of sign is refused" {
+  mutate $'      - name: Publish moving tags onto the signed digest\n' $'      - name: Publish moving tags onto the signed digest\n        if: false\n'
+  run python3 "$SCRIPT" "$COPY"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"traegt ein `if`"* ]]
+}
+
+@test "a docker login run step in sign is refused" {
+  mutate "      - name: Install Cosign" $'      - name: Hub login\n        run: echo t | docker login -u u --password-stdin\n      - name: Install Cosign'
+  run python3 "$SCRIPT" "$COPY"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"docker login"* ]]
+}

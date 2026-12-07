@@ -17,7 +17,8 @@ WAS GEPRUEFT WIRD
 -----------------
 S1  Kein Workflow-Block `permissions:`.
 S2  `merge.needs` enthaelt `version`, `build` und `id-token-check`; `merge` traegt
-    kein `always()` (sonst liefe es trotz rotem Check).
+    gar kein Job-`if` (sonst liefe es trotz rotem Check); `sign.needs` enthaelt
+    `version` und `merge`.
 S3  `id-token-check` traegt keinen Rechteblock und kein Job-`if`; `sign` traegt
     keinen Rechteblock (beide erben die Rechte des Aufrufers).
 S4  `sign` laeuft nur bei `inputs.sign || inputs.attest`; der Schritt mit den
@@ -26,6 +27,8 @@ S4  `sign` laeuft nur bei `inputs.sign || inputs.attest`; der Schritt mit den
 S5  In `sign` ist der Schritt mit den beweglichen Tags der LETZTE und kommt nach
     "Sign image" und "Attest build provenance"; `merge` pusht sonst keine.
 S6  `sign` checkt nichts aus.
+S7  `sign` ruft kein `docker login` per run-Schritt auf (kein Abmelden, Token
+    bliebe auf dem Runner); der letzte Schritt traegt kein `if`.
 
 Aufruf: check-docker-build-structure.py [pfad/zu/docker-build.yml]
 """
@@ -116,8 +119,12 @@ def check(path):
     if missing:
         fails.append(f"S2 merge.needs fehlt: {', '.join(sorted(missing))} — ohne die "
                      f"Kante entsteht der Versions-Tag trotz rotem id-token-check")
-    if any("always()" in l for l in merge):
-        fails.append("S2 merge traegt always() — liefe trotz rotem id-token-check")
+    if any(l.startswith("    if:") for l in job_keys(merge)):
+        fails.append("S2 merge traegt ein Job-`if` (auch always() oder !cancelled()) — "
+                     "es liefe trotz rotem id-token-check")
+    missing = {"version", "merge"} - needs_of(sign)
+    if missing:
+        fails.append(f"S2 sign.needs fehlt: {', '.join(sorted(missing))}")
 
     for label, job in (("id-token-check", check_job), ("sign", sign)):
         if any(l == "    permissions:" for l in job_keys(job)):
@@ -150,6 +157,17 @@ def check(path):
             fails.append(f"S5 sign: Schritt `{before}` fehlt")
         elif MOVING_SIGNED in names and names.index(before) > names.index(MOVING_SIGNED):
             fails.append(f"S5 sign: `{before}` steht nach den beweglichen Tags")
+    for n, s in ss[:-1]:
+        if "imagetools create" in "\n".join(s):
+            fails.append(f"S5 sign: Schritt `{n}` setzt Tags vor dem letzten Schritt")
+    if ss and step_if(ss[-1][1]):
+        fails.append("S5 sign: der Schritt mit den beweglichen Tags traegt ein `if` — "
+                     "er koennte stumm entfallen")
+    for n, s in ss:
+        code = "\n".join(l for l in s if not l.lstrip().startswith("#"))
+        if re.search(r"docker login", code):
+            fails.append(f"S7 sign: Schritt `{n}` ruft `docker login` auf — ohne Abmeldung "
+                         f"bleibt das Token auf dem Runner; docker/login-action nutzen")
     if any("uses: actions/checkout" in l for l in sign):
         fails.append("S6 sign checkt etwas aus")
     return fails
