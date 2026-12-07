@@ -84,7 +84,7 @@ Der Standard-Runner ist `["self-hosted","low-performance"]` (nie `["self-hosted"
 jobs:
   crowdsec:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    uses: serverkraken/reusable-workflows/.github/workflows/crowdsec-test.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/crowdsec-test.yml@v5
     with:
       config_dir: deploy/crowdsec        # parsers/<stage>/*.yaml, scenarios/*.yaml
       samples_dir: deploy/crowdsec/samples   # <name>.log + <name>.expect
@@ -145,7 +145,7 @@ with:
 | input   | `timeout_minutes_build` | number | no | `60` | Timeout per per-arch build job (since v4.33.0). |
 | input   | `timeout_minutes_merge` | number | no | `60` | Timeout for version, merge and post-comment jobs (since v4.33.0). |
 | input   | `ref`           | string  | no       | `''`                                           | Git ref (tag/branch/SHA) to check out before building. Release callers whose run creates the bump commit and tag (release-please) should pass the released tag; empty keeps the default event-SHA checkout. |
-| input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs, von dem die Jobs ihre Composite Actions auschecken. Leer = wie bisher: die SHA des Aufrufers in der Katalog-CI, sonst der bewegliche Major `v4`. `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
+| input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs, von dem die Jobs ihre Composite Actions auschecken. Leer = wie bisher: die SHA des Aufrufers in der Katalog-CI, sonst der bewegliche Major `v5`. `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
 | input   | `build_secret_repos` | string | no    | `''`                                           | Bare names of private org repositories (comma/newline-separated) the Dockerfile may read during the build. The build job mints a second App token restricted to `contents:read` on exactly these repos, right before the build, and passes it as BuildKit secret `github_token` (`RUN --mount=type=secret,id=github_token`). Never in a layer or the cache; revoked at job end. **Trust boundary:** any `RUN` that mounts it can print it — opting in trusts the Dockerfile with read access to those repos. Since v4.x. |
 | output  | `image_ref`     | string  | —        | —                                              | `ghcr.io/<image_name>:<tag>` |
 | output  | `moving_ref`    | string  | —        | —                                              | `ghcr.io/<image_name>:<moving_tag>`, or empty when the run published no moving tag. Pushed only after signing (job `sign`), so it always resolves to the same digest as `image_ref` |
@@ -634,7 +634,7 @@ Führt bats-core-Suiten mit gepinntem bats aus (`actions/install-bats`, nie apt)
 jobs:
   bats:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    uses: serverkraken/reusable-workflows/.github/workflows/test-bats.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/test-bats.yml@v5
     secrets: inherit
     with:
       paths: |-          # eine Zeile je Eintrag, Block-Scalar `|-`
@@ -1178,7 +1178,7 @@ caller. A fork driving its own org has to change that constant.
 | input | `language` | string | no | `auto` | auto = detect, otherwise force release-type (go, python, rust, helm, node, flutter, gitops, simple) |
 | input | `dry_run` | boolean | no | `true` | Render + log diff; do NOT push or open PRs. Defaults to true here (unlike the dispatch form) so a programmatic caller has to opt IN to mutating adopter repos. |
 | input | `use_go_cli` | boolean | no | `true` | Use sk-workflows for detect, render, and repo-default application. Set false to use the Bash fallback. |
-| input | `pin_version` | string | no | `v4` | Catalog @version that rendered templates pin to |
+| input | `pin_version` | string | no | `v5` | Catalog @version that rendered templates pin to |
 | input | `rendered_against` | string | no | `''` | Full catalog tag for the lock file. Empty → fall back to pin_version. |
 | input | `add_branch_name` | string | no | `chore/onboard-reusable-workflows` | Branch for PR A (add new workflows) |
 | input | `cleanup_branch_name` | string | no | `chore/remove-legacy-workflows` | Branch for PR B (remove legacy workflows) |
@@ -1230,7 +1230,7 @@ Eine abweichende `version` **ohne** `sha` wird über den Tag geladen und mit `::
 
 | Kind   | Name                | Type   | Required | Default                          | Description |
 |--------|---------------------|--------|----------|----------------------------------|-------------|
-| input  | `version`           | string | no       | `''`                             | Catalog release tag to install, e.g. `v4.2.0`. Empty uses the action ref when it is a `v*` tag |
+| input  | `version`           | string | no       | `''`                             | Catalog release tag to install, e.g. `v5.0.0`. Empty uses the action ref when it is a `v*` tag |
 | input  | `repository`        | string | no       | `serverkraken/reusable-workflows` | Repository containing `sk-workflows` release assets |
 | input  | `github_token`      | string | no       | `''`                             | Optional token for downloading release assets from private repositories |
 | input  | `install_dir`       | string | no       | `''`                             | Install directory. Empty uses `${RUNNER_TEMP}/sk-workflows/bin` |

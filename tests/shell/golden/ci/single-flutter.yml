@@ -4,7 +4,7 @@ on:
 
 jobs:
   secscan:
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -15,12 +15,12 @@ jobs:
     secrets: inherit
 
   lint-flutter-root:
-    uses: serverkraken/reusable-workflows/.github/workflows/lint-flutter.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/lint-flutter.yml@v5
     with:
       working_directory: "."
     secrets: inherit
   test-flutter-root:
-    uses: serverkraken/reusable-workflows/.github/workflows/test-flutter.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/test-flutter.yml@v5
     with:
       working_directory: "."
       coverage_threshold: ${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}

@@ -29,7 +29,7 @@ Dieser Katalog zieht die Duplikate in eine zentrale, versionierte Sammlung von `
 ```yaml
 jobs:
   ci:
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     secrets: inherit
 ```
 
@@ -57,7 +57,7 @@ Adopter-Repos rufen den Katalog auf, der Katalog delegiert intern an seine Atome
 
 ![Architektur](docs/diagrams/architektur.png)
 
-- **Adopter-Repo:** hält nur dünne Caller-Workflows (`ci.yml`, `release.yml`, `prerelease.yml`, `cleanup.yml`), gepinnt auf den aktuellen Katalog-Major `@v4`.
+- **Adopter-Repo:** hält nur dünne Caller-Workflows (`ci.yml`, `release.yml`, `prerelease.yml`, `cleanup.yml`), gepinnt auf den aktuellen Katalog-Major `@v5`.
 - **release.yml (Orchestrator):** die opinionated Komplett-Pipeline — release-please → Tag + Release → Multi-Arch-Build → Signatur/Attestation/SBOM → Trivy-Image-Scan. Die meisten Adopter brauchen nur diesen Einstiegspunkt.
 - **Atome:** einzeln aufrufbare Workflows für Lint, Test, Scans und Builds — für Adopter mit Sonderwegen direkt komponierbar.
 - **Composite Actions:** gemeinsame Bausteine wie Toolchain-Setup und Tool-Installation, intern von den Atomen genutzt.
@@ -89,7 +89,7 @@ Voraussetzung ist nur die org-weit installierte GitHub App `serverkraken-release
 
 ### Was gerendert wird
 
-Vier Workflows landen in `.github/workflows/` des Ziel-Repos, gepinnt auf `@v4`. Die Skeleton-Quellen sind die kanonische Referenz:
+Vier Workflows landen in `.github/workflows/` des Ziel-Repos, gepinnt auf `@v5`. Die Skeleton-Quellen sind die kanonische Referenz:
 
 - [`ci.yml.tmpl`](docs/adopter-templates/skeletons/ci.yml.tmpl) — Lint + Test + trivy-fs (pull_request)
 - [`release.yml.tmpl`](docs/adopter-templates/skeletons/release.yml.tmpl) — release-please → Image-Build → trivy-image (push auf main)
@@ -106,7 +106,7 @@ Wenn das Onboarding nicht passt (Repo außerhalb der Org, Sonder-Pipeline), lass
 # Beispiel: nur der PR-Security-Scan
 jobs:
   scan:
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     secrets: inherit
 ```
 
@@ -155,15 +155,15 @@ Der Katalog folgt [Semantic Versioning](https://semver.org/), getrieben von [rel
 
 | Pin       | Workflow-Definition       | nachgeladene Actions/Skripte |
 |-----------|---------------------------|------------------------------|
-| `@v4`     | immer das neueste 4.x.y   | `v4`                         |
-| `@v4.2`   | immer das neueste 4.2.x   | `v4`                         |
-| `@v4.2.3` | unveränderlich            | `v4`                         |
+| `@v5`     | immer das neueste 5.x.y   | `v5`                         |
+| `@v5.0`   | immer das neueste 5.0.x   | `v5`                         |
+| `@v5.0.0` | unveränderlich            | `v5`                         |
 
 **Ein Pin friert die Workflow-Datei ein, nicht alles, was sie ausführt.** 25 Atome
 checken zur Laufzeit den Katalog aus, um Composite-Actions und Skripte unter
 `actions/` und `scripts/` zu laden — und zwar am **schwebenden Major-Tag**, nicht
-an der Version, mit der sie aufgerufen wurden. Ein Aufruf von `@v4.2.3` führt
-also die Workflow-Datei aus 4.2.3 aus, lädt dabei aber die Skripte, auf die `v4`
+an der Version, mit der sie aufgerufen wurden. Ein Aufruf von `@v5.0.0` führt
+also die Workflow-Datei aus 5.0.0 aus, lädt dabei aber die Skripte, auf die `v5`
 gerade zeigt.
 
 Das ist so gewollt: Adopter bekommen Sicherheitsfixes an den Skripten, ohne neu
@@ -210,7 +210,7 @@ go build -o bin/sk-workflows ./cmd/sk-workflows
 bin/sk-workflows preview \
   --repo-path ../ziel-repo \
   --out /tmp/sk-workflows-preview \
-  --pin v4
+  --pin v5
 ```
 
 Das schreibt `profile.json`, die gerenderten Workflow-Dateien und `.github/onboard.lock.json` in das Ausgabeverzeichnis — dieselben Artefakte, die der `onboard`-Workflow produzieren würde.

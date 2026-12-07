@@ -42,7 +42,7 @@ _render_with_component() {  # <pfad>
   ]
 }
 EOF
-  bash "$RENDER" "$REPO_ROOT" "$target" "$prof" v4 >/dev/null 2>&1
+  bash "$RENDER" "$REPO_ROOT" "$target" "$prof" v5 >/dev/null 2>&1
   CONFIG_KEY="$(jq -r '.packages | keys[]' "$target/release-please-config.json")"
   MANIFEST_KEY="$(jq -r 'keys[]' "$target/.release-please-manifest.json")"
   rm -rf "$WORK/out"

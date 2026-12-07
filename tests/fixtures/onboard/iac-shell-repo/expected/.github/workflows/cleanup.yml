@@ -6,4 +6,4 @@ on:
 
 jobs:
   cleanup:
-    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v5

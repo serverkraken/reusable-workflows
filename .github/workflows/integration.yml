@@ -1735,7 +1735,7 @@ jobs:
           echo "matrix: $n Eintraege, beide Felder gesetzt, Namen wie uebergeben"
 
   # ----- Audit K-16: `release.yml` ist der Einstiegspunkt, den Adopter
-  #       referenzieren (`uses: …/workflows/release.yml@v4`) — und wurde von
+  #       referenzieren (`uses: …/workflows/release.yml@v5`) — und wurde von
   #       der self-CI NIE aufgerufen. Genau hier hat schon einmal ein fehlender
   #       `permissions`-Block alle Cross-Repo-Aufrufe gebrochen; getestet war
   #       das nirgends.

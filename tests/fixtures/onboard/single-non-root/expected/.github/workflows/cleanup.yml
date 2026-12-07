@@ -6,6 +6,6 @@ on:
 
 jobs:
   cleanup-repo-svc:
-    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v5
     with:
       package_name: "${{ github.event.repository.name }}-svc"

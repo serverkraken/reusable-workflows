@@ -828,8 +828,8 @@ jobs:
           catalog_path: .
           target_path: ${{ runner.temp }}/render-target
           profile_json: ${{ steps.profile.outputs.profile_json }}
-          pin_version: v4
-          rendered_against: v4.2.0
+          pin_version: v5
+          rendered_against: v5.0.0
           use_go_cli: 'true'
       - name: Assert render outputs
         env:
@@ -841,8 +841,8 @@ jobs:
           [[ -f "$TARGET/.github/onboard.lock.json" ]]
           jq -e '
             .schema_version == 1
-            and .catalog_version == "v4"
-            and .rendered_against == "v4.2.0"
+            and .catalog_version == "v5"
+            and .rendered_against == "v5.0.0"
             and (.files[".github/workflows/ci.yml"] | test("^sha256:[a-f0-9]{64}$"))
             and (.files["release-please-config.json"] | test("^sha256:[a-f0-9]{64}$"))
           ' "$TARGET/.github/onboard.lock.json" > /dev/null
@@ -878,10 +878,10 @@ jobs:
                   text)
               if not uses:
                   sys.exit(f"::error::{name} ruft kein einziges Katalog-Atom auf")
-              wrong = sorted({p for _, p in uses if p != "v4"})
+              wrong = sorted({p for _, p in uses if p != "v5"})
               if wrong:
-                  sys.exit(f"::error::{name}: Aufrufe auf falschem Pin {wrong}, erwartet v4")
-              print(f"{name}: {njobs} Job(s), {len(uses)} Katalog-Aufruf(e), alle @v4")
+                  sys.exit(f"::error::{name}: Aufrufe auf falschem Pin {wrong}, erwartet v5")
+              print(f"{name}: {njobs} Job(s), {len(uses)} Katalog-Aufruf(e), alle @v5")
           PY
 
   # ----- onboard preview (Go path, adopter manifest): renders the manifest
@@ -916,7 +916,7 @@ jobs:
           # no -target-repo: that would call `gh` for branch/release metadata;
           # target_repo falls back to the fixture basename (deterministic).
           sk-workflows preview -catalog-path . -repo-path "$FIX" \
-            -pin-version v4 -rendered-against v4.14.0 -out "$out"
+            -pin-version v5 -rendered-against v5.0.0 -out "$out"
           rm "$out/profile.json"
           jq 'del(.rendered_at)' "$out/.github/onboard.lock.json" > "$out/lock.tmp" && mv "$out/lock.tmp" "$out/.github/onboard.lock.json"
           diff -r "$FIX/expected" "$out"

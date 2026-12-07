@@ -54,7 +54,7 @@ run_body() {
     : > "$WORK/out"
     run run_body "$n" false ""
     [ "$status" -eq 0 ]
-    [ "$(cat "$WORK/out")" = "ref=v4" ]
+    [ "$(cat "$WORK/out")" = "ref=v5" ]
     : > "$WORK/out"
     run run_body "$n" true ""
     [ "$status" -eq 0 ]

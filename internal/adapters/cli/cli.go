@@ -167,7 +167,7 @@ func runDrift(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fs.SetOutput(stderr)
 	targetPath := fs.String("target-path", "", "checked-out adopter repo path")
 	catalogPath := fs.String("catalog-path", "", "catalog repo path")
-	currentVersion := fs.String("current-version", os.Getenv("CATALOG_CURRENT_VERSION"), "current catalog major, e.g. v4")
+	currentVersion := fs.String("current-version", os.Getenv("CATALOG_CURRENT_VERSION"), "current catalog major, e.g. v5")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -273,8 +273,8 @@ func runPreview(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	targetRepo := fs.String("target-repo", os.Getenv("TARGET_REPO"), "owner/repo for GitHub metadata and substitutions")
 	fs.StringVar(targetRepo, "repo", os.Getenv("TARGET_REPO"), "owner/repo for GitHub metadata and substitutions (alias)")
 	override := fs.String("language-override", "auto", "auto or explicit language")
-	pinVersion := fs.String("pin-version", "v4", "catalog pin version")
-	fs.StringVar(pinVersion, "pin", "v4", "catalog pin version (alias)")
+	pinVersion := fs.String("pin-version", "v5", "catalog pin version")
+	fs.StringVar(pinVersion, "pin", "v5", "catalog pin version (alias)")
 	renderedAgainst := fs.String("rendered-against", os.Getenv("RENDERED_AGAINST"), "full catalog tag recorded in lock")
 	if err := fs.Parse(args); err != nil {
 		return 2

@@ -70,7 +70,7 @@ PY
 # component's own root.
 @test "manifest-declared chart resolves to its own Chart.yaml" {
   seed_chart_profile "charts/mailstack" "null"
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 0 ]
 
   run resolved_path "charts/mailstack"
@@ -80,7 +80,7 @@ PY
 # The regression itself: the entry must not repeat the package path.
 @test "the extra-files entry is package-relative, not repo-root" {
   seed_chart_profile "charts/mailstack" "null"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
 
   run python3 -c "
 import json
@@ -93,7 +93,7 @@ print('repeats-package-path' if p.startswith('charts/mailstack') else p)"
 # component root; the entry has to keep that sub-path, minus the package prefix.
 @test "a chart nested inside its component keeps the sub-path" {
   seed_chart_profile "services/api" '"services/api/deploy/chart/Chart.yaml"'
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 0 ]
 
   run resolved_path "services/api"
@@ -110,14 +110,14 @@ for c in d['components']:
     c.pop('app_version', None)
 json.dump(d, open(p, 'w'))"
 
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   run resolved_path "charts/mailstack"
   [ "$output" = "NO-EXTRA-FILES" ]
 }
 
 @test "the rendered config stays valid JSON with the entry present" {
   seed_chart_profile "charts/mailstack" "null"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
 
   run python3 -c "
 import json

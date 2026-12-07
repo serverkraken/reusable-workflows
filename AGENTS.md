@@ -4,7 +4,7 @@
 
 ## Projektziel
 
-Zentraler, versionierter Katalog wiederverwendbarer GitHub-Actions-Workflows ("Atome") der Org `serverkraken`. Adopter-Repos halten nur dünne Caller-Workflows und referenzieren den Katalog mit `uses: serverkraken/reusable-workflows/.github/workflows/<atom>.yml@v4`. `@v4` ist ein **floating major**-Tag und wandert mit jedem Release. Neue Repos werden über den `onboard`-Workflow automatisch verdrahtet (Details: README, `docs/operations.md`).
+Zentraler, versionierter Katalog wiederverwendbarer GitHub-Actions-Workflows ("Atome") der Org `serverkraken`. Adopter-Repos halten nur dünne Caller-Workflows und referenzieren den Katalog mit `uses: serverkraken/reusable-workflows/.github/workflows/<atom>.yml@v5`. `@v5` ist ein **floating major**-Tag und wandert mit jedem Release. Neue Repos werden über den `onboard`-Workflow automatisch verdrahtet (Details: README, `docs/operations.md`).
 
 ## Aufbau
 

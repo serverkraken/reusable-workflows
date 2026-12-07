@@ -121,7 +121,7 @@ permissions:
   # UNION of nested calls: semantic-release (contents/pull-requests/issues:write),
   # docker-build (packages/id-token:write + pull-requests:write),
   # trivy-image (security-events:write, packages:read, actions:read).
-  # Required so cross-repo callers (`uses: …/release.yml@v4`) don't hit the
+  # Required so cross-repo callers (`uses: …/release.yml@v5`) don't hit the
   # strict-intersection permission-ceiling on the nested workflow_call jobs.
   contents: write
   packages: write
