@@ -16,5 +16,5 @@ permissions:
 
 jobs:
   release-please:
-    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5
     secrets: inherit

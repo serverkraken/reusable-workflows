@@ -439,7 +439,7 @@ jobs:
   # Die beiden Images entstehen ohne Signatur und ohne Attestation: beides macht
   # package.yml selbst, mit einer Identitaet (ein SAN fuer alle drei Digests).
   # `catalog_ref` bindet auch den geschachtelten Build an den Katalog-Commit von
-  # package.yml; ohne ihn lueden dessen Jobs ihre Actions vom beweglichen `v4`.
+  # package.yml; ohne ihn lueden dessen Jobs ihre Actions vom beweglichen `v5`.
   # Jobblock ohne OIDC-Recht: docker-build prueft bei sign/attest dort ein Token.
   build-game:
     name: build game image

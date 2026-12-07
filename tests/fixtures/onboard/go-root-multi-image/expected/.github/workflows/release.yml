@@ -17,13 +17,13 @@ permissions:
 
 jobs:
   release-please:
-    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5
     secrets: inherit
 
   docker-build-tools:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), '.')
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -41,7 +41,7 @@ jobs:
 
   scan-tools:
     needs: [docker-build-tools]
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     with:
       image_ref: "${{ needs.docker-build-tools.outputs.image_ref }}"
       platforms: linux/amd64,linux/arm64
@@ -52,7 +52,7 @@ jobs:
   docker-build-tools-debug:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), '.')
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -70,7 +70,7 @@ jobs:
 
   scan-tools-debug:
     needs: [docker-build-tools-debug]
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     with:
       image_ref: "${{ needs.docker-build-tools-debug.outputs.image_ref }}"
       platforms: linux/amd64,linux/arm64
@@ -81,7 +81,7 @@ jobs:
   docker-build-images-api:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), 'images/api')
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -100,7 +100,7 @@ jobs:
 
   scan-images-api:
     needs: [docker-build-images-api]
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     with:
       image_ref: "${{ needs.docker-build-images-api.outputs.image_ref }}"
       platforms: linux/amd64,linux/arm64
@@ -112,7 +112,7 @@ jobs:
   docker-build-images-worker:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), 'images/worker')
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -131,7 +131,7 @@ jobs:
 
   scan-images-worker:
     needs: [docker-build-images-worker]
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     with:
       image_ref: "${{ needs.docker-build-images-worker.outputs.image_ref }}"
       scanners: "vuln,secret"
@@ -144,7 +144,7 @@ jobs:
   helm-publish-charts-demo:
     needs: [release-please]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), 'charts/demo')
-    uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@v5
     permissions:
       contents: read
       packages: write
@@ -157,7 +157,7 @@ jobs:
   chart-image-pins:
     needs: [release-please, docker-build-tools, docker-build-tools-debug, docker-build-images-api, docker-build-images-worker]
     if: ${{ !failure() && !cancelled() && needs.release-please.outputs.paths_released != '[]' }}
-    uses: serverkraken/reusable-workflows/.github/workflows/chart-image-bump.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/chart-image-bump.yml@v5
     permissions:
       contents: write
     with:
@@ -171,7 +171,7 @@ jobs:
   version-badges:
     needs: [release-please]
     if: needs.release-please.outputs.paths_released != '[]'
-    uses: serverkraken/reusable-workflows/.github/workflows/version-badges.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/version-badges.yml@v5
     permissions:
       contents: write
     secrets: inherit

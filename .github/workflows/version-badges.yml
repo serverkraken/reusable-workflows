@@ -211,7 +211,7 @@ jobs:
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
-            echo "ref=v4" >> "$GITHUB_OUTPUT"
+            echo "ref=v5" >> "$GITHUB_OUTPUT"
           fi
       - name: Checkout catalog for the generator
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6

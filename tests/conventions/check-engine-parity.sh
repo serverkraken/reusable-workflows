@@ -104,8 +104,8 @@ for dir in "$FIXTURES"/*/; do
   a=$(mktemp -d)/demo; b=$(mktemp -d)/demo
   mkdir -p "$a" "$b"
   go_render_err=$(mktemp); bash_render_err=$(mktemp)
-  "$BIN" render --catalog "$ROOT" --target "$a" --profile "$prof" --pin v4 >/dev/null 2>"$go_render_err"; go_rc=$?
-  bash "$ROOT/scripts/onboard-render.sh" "$ROOT" "$b" "$prof" v4 >/dev/null 2>"$bash_render_err"; bash_rc=$?
+  "$BIN" render --catalog "$ROOT" --target "$a" --profile "$prof" --pin v5 >/dev/null 2>"$go_render_err"; go_rc=$?
+  bash "$ROOT/scripts/onboard-render.sh" "$ROOT" "$b" "$prof" v5 >/dev/null 2>"$bash_render_err"; bash_rc=$?
 
   # Die Rueckgabewerte pruefen, NICHT bloss die Ergebnisverzeichnisse.
   #

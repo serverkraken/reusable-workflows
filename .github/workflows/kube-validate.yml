@@ -136,8 +136,8 @@ jobs:
             echo "Self-CI: catalog ref = $SELF_SHA"
           else
             # renovate-marker: catalog-major-ref
-            echo "ref=v4" >> "$GITHUB_OUTPUT"
-            echo "Cross-repo: catalog ref = v4 (floating)"
+            echo "ref=v5" >> "$GITHUB_OUTPUT"
+            echo "Cross-repo: catalog ref = v5 (floating)"
           fi
       - name: Checkout catalog for composite actions
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6

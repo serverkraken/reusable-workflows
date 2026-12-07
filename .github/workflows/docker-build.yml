@@ -82,7 +82,7 @@ on:
         description: >-
           Commit (40 hex digits) of the catalog from which the jobs check out
           their composite actions. Empty = as before: the caller's SHA in the
-          catalog's own CI, the floating major tag `v4` everywhere else. Set by
+          catalog's own CI, the floating major tag `v5` everywhere else. Set by
           atoms that pin their own catalog commit (package.yml), so the nested
           build runs no code from a moving tag. Anything but 40 hex digits
           fails the job.
@@ -281,7 +281,7 @@ jobs:
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
-            echo "ref=v4" >> "$GITHUB_OUTPUT"
+            echo "ref=v5" >> "$GITHUB_OUTPUT"
           fi
       - name: Checkout catalog for composite actions
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -489,7 +489,7 @@ jobs:
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
-            echo "ref=v4" >> "$GITHUB_OUTPUT"
+            echo "ref=v5" >> "$GITHUB_OUTPUT"
           fi
       - name: Checkout catalog for composite actions
         if: steps.check.outputs.selected == 'true'
@@ -726,7 +726,7 @@ jobs:
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
-            echo "ref=v4" >> "$GITHUB_OUTPUT"
+            echo "ref=v5" >> "$GITHUB_OUTPUT"
           fi
       - name: Checkout catalog for composite actions
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -1144,7 +1144,7 @@ jobs:
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
-            echo "ref=v4" >> "$GITHUB_OUTPUT"
+            echo "ref=v5" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:

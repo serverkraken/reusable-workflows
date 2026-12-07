@@ -4,7 +4,7 @@ on:
 
 jobs:
   secscan:
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -15,7 +15,7 @@ jobs:
     secrets: inherit
 
   lint-helm-calert:
-    uses: serverkraken/reusable-workflows/.github/workflows/lint-helm.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/lint-helm.yml@v5
     with:
       working_directory: "calert"
     secrets: inherit

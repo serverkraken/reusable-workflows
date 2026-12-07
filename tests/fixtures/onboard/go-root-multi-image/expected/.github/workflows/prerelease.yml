@@ -4,7 +4,7 @@ on:
 
 jobs:
   build-tools:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -20,7 +20,7 @@ jobs:
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
   scan-tools:
     needs: build-tools
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -34,7 +34,7 @@ jobs:
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
 
   build-tools-debug:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -50,7 +50,7 @@ jobs:
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
   scan-tools-debug:
     needs: build-tools-debug
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -63,7 +63,7 @@ jobs:
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
   build-images-api:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -80,7 +80,7 @@ jobs:
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
   scan-images-api:
     needs: build-images-api
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -94,7 +94,7 @@ jobs:
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
       fail_on_findings: false
   build-images-worker:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -111,7 +111,7 @@ jobs:
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
   scan-images-worker:
     needs: build-images-worker
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     permissions:
       contents: read
       security-events: write

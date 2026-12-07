@@ -5,7 +5,7 @@ am SCHWEBENDEN Major-Tag auschecken — und sie muss stimmen.
 Warum es das gibt (Audit D-11): die Pin-Tabelle sagte fuer `@v4.2.3` schlicht
 "unveraenderlich". Das gilt fuer die Workflow-DATEI, nicht fuer die
 Composite-Actions und Skripte, die sie zur Laufzeit nachlaedt — die kommen vom
-schwebenden `v4`. Ein Adopter, der exakt pinnt, fuehrt also mitlaufenden Code
+schwebenden `v5`. Ein Adopter, der exakt pinnt, fuehrt also mitlaufenden Code
 aus. Das Verhalten ist eine bewusste Entscheidung (Sicherheitsfixes erreichen
 gepinnte Adopter, Composite-Actions bleiben zum Major kohaerent) — falsch war
 nur das Versprechen.

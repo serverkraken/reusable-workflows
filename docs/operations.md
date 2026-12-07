@@ -99,7 +99,7 @@ UI: **Actions → onboard → Run workflow**.
 | `target_repos` | Comma-separated `serverkraken/<name>` list. Validated against `^serverkraken/[A-Za-z0-9._-]+$`. |
 | `language` | `auto` runs detection. Set explicitly to break detection ambiguity. |
 | `dry_run` | `true` renders + logs diff, no PRs opened. Use for first-time verification. |
-| `pin_version` | What `@version` the rendered templates pin to. Default `v4` on `next`. |
+| `pin_version` | What `@version` the rendered templates pin to. Default `v5` on `next`. |
 | `use_go_cli` | Default `true`. Uses `sk-workflows` for detection, rendering, and repo defaults. Set `false` only as Bash rollback during a suspected Go regression. |
 | `add_branch_name` / `cleanup_branch_name` | Escape hatches. Default branch names are bot-owned and force-pushed each run. |
 | `target_repo` | The repo to onboard. **The same expression feeds both `actions/checkout` and `TARGET_REPO`** (`onboard.yml:271` and `:445`), so the identity the scripts render *for* is always the checkout they render *from* — they cannot diverge through this workflow. Invoking `scripts/onboard-*.sh` by hand with mismatched values is outside that contract (audit H-1). |
@@ -151,14 +151,14 @@ GitHub's "Allow other repos to call this workflow" setting governs `uses:` resol
 `secrets: inherit` hands the **App private key** — not just a minted token — to
 every atom that declares those secrets, and each mints its own scoped token.
 The minted tokens are correctly scoped; the key is not. Anyone who can move the
-`v4` tag can therefore exfiltrate the key and mint tokens for every repo the
+`v5` tag can therefore exfiltrate the key and mint tokens for every repo the
 App is installed on.
 
 This is the generic shape of any *App + `secrets: inherit`* architecture, and
 it presupposes that the catalog itself is compromised. Two things already
 narrow it:
 
-- `v4` moves only through `semantic-release.yml`, which tags the released
+- `v5` moves only through `semantic-release.yml`, which tags the released
   commit (verified read-back since v4.18.2, not the checked-out HEAD).
 - Adding a new consumer of the key is a deliberate decision. `cleanup-images.yml`
   was left **without** a catalog checkout for exactly this reason — the fix for
@@ -491,13 +491,13 @@ The onboard renderer auto-detects Flutter components (a `pubspec.yaml` declaring
 ```yaml
 jobs:
   release-please:
-    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5
     secrets: inherit
 
   android-build:
     needs: [release-please]
     if: needs.release-please.outputs.release_created == 'true'
-    uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@v5
     with:
       version: ${{ needs.release-please.outputs.tag_name }}    # vX.Y.Z; atom strips the leading v
       dart_define_secret_names: "SUPABASE_URL,SUPABASE_ANON_KEY"
@@ -529,7 +529,7 @@ permissions:
   contents: write
 jobs:
   build:
-    uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@v5
     with:
       version: ${{ inputs.version }}
       create_release: true
@@ -1268,7 +1268,7 @@ jobs:
   mise-stufe2:
     permissions:
       contents: read
-    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@v5
     with:
       tasks: '["lint:codegen","lint:vertrag","lint:vertragsbruch","lint:pins","sdk:check"]'
 ```
@@ -1298,7 +1298,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: serverkraken/reusable-workflows/.github/workflows/npm-publish.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/npm-publish.yml@v5
     with:
       working_directory: sdk/typescript
       node_version: '22'
@@ -1330,7 +1330,7 @@ jobs:
     if: needs.release.outputs.release_created == 'true'
     permissions:
       contents: write       # nur der Job `upload` des Atoms nutzt es
-    uses: serverkraken/reusable-workflows/.github/workflows/python-wheel.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/python-wheel.yml@v5
     with:
       working_directory: sdk/python
       tag_name: ${{ needs.release.outputs.tag_name }}
@@ -1355,7 +1355,7 @@ Ein Go-Modul in einem Unterverzeichnis (etwa `sdk/go` mit eigener `go.mod`) wird
 ```yaml
 jobs:
   release:
-    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5
     secrets: inherit
     with:
       submodule_tag_prefixes: '["sdk/go"]'

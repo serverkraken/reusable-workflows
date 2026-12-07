@@ -203,9 +203,9 @@ golden_check() {
 # diesen Baum bricht.
 #
 # Beim Bauen habe ich mir das selbst bewiesen: ich hielt `rendered_against:
-# v4.14.0` und `ghcr.io/go-root-multi-image/...` fuer Drift eines ungepflegten
+# v5.0.0` und `ghcr.io/go-root-multi-image/...` fuer Drift eines ungepflegten
 # Baums und rendere ihn "richtig" neu — beides sind in Wahrheit bewusste
-# Parameter des CI-Jobs (`-rendered-against v4.14.0`, Zielname = Fixture-
+# Parameter des CI-Jobs (`-rendered-against v5.0.0`, Zielname = Fixture-
 # Basisname). Der Job fiel prompt durch. Deshalb spiegelt dieser Test den
 # CI-Aufruf exakt, statt einen zweiten, leicht abweichenden Renderpfad zu
 # erfinden.
@@ -221,8 +221,8 @@ go_bin() {
 # gleiche Nachbearbeitung, gleicher Vergleich.
 golden_check_preview() {
   local fixture="$1"
-  # Pin und voller Tag sind je Fixture waehlbar; Standard v4 / v4.14.0.
-  local pin="${2:-v4}" against="${3:-v4.14.0}"
+  # Pin und voller Tag sind je Fixture waehlbar; Standard v5 / v5.0.0.
+  local pin="${2:-v5}" against="${3:-v5.0.0}"
   command -v go        >/dev/null 2>&1 || skip "go nicht installiert"
   command -v gomplate  >/dev/null 2>&1 || skip "gomplate nicht installiert"
   local bin; bin="$(go_bin)" || { echo "go build fehlgeschlagen"; return 1; }
@@ -338,7 +338,7 @@ render_ci_for_profile() {
   printf '%s' "$profile_json" > "$profile"
   mkdir -p "$target"
   bash "$BATS_TEST_DIRNAME/../../scripts/onboard-render.sh" \
-    "$BATS_TEST_DIRNAME/../.." "$target" "$profile" "v4" >&2
+    "$BATS_TEST_DIRNAME/../.." "$target" "$profile" "v5" >&2
   echo "$target/.github/workflows/ci.yml"
 }
 
@@ -348,7 +348,7 @@ render_release_for_profile() {
   mkdir -p "$target"
   printf '%s' "$profile" > "$target/_profile.json"
   "$BATS_TEST_DIRNAME/../../scripts/onboard-render.sh" \
-    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v4" >&2
+    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2
   echo "$target/.github/workflows/release.yml"
 }
 
@@ -358,7 +358,7 @@ render_cleanup_for_profile() {
   mkdir -p "$target"
   printf '%s' "$profile" > "$target/_profile.json"
   "$BATS_TEST_DIRNAME/../../scripts/onboard-render.sh" \
-    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v4" >&2
+    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2
   echo "$target/.github/workflows/cleanup.yml"
 }
 
@@ -368,7 +368,7 @@ render_prerelease_for_profile() {
   mkdir -p "$target"
   printf '%s' "$profile" > "$target/_profile.json"
   "$BATS_TEST_DIRNAME/../../scripts/onboard-render.sh" \
-    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v4" >&2
+    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2
   echo "$target/.github/workflows/prerelease.yml"
 }
 
@@ -631,8 +631,8 @@ render_prerelease_for_profile() {
       "release_signals": {"goreleaser_config": null, "chart_yaml": null, "flutter_android": true}}],
     "legacy_ci": [], "warnings": []
   }')
-  grep -qF "lint-flutter.yml@v4" "$rendered"
-  grep -qF "test-flutter.yml@v4" "$rendered"
+  grep -qF "lint-flutter.yml@v5" "$rendered"
+  grep -qF "test-flutter.yml@v5" "$rendered"
   grep -qF "coverage_threshold: \${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}" "$rendered"
 }
 
@@ -663,9 +663,9 @@ render_prerelease_for_profile() {
     "gitops": {"manifests_paths": ["kubernetes/apps"],
       "has_kube_linter_config": false, "has_gitleaks_config": false, "sops": false}
   }')
-  grep -qF "kube-validate.yml@v4" "$rendered"
-  grep -qF "kube-lint.yml@v4" "$rendered"
-  grep -qF "secret-scan.yml@v4" "$rendered"
+  grep -qF "kube-validate.yml@v5" "$rendered"
+  grep -qF "kube-lint.yml@v5" "$rendered"
+  grep -qF "secret-scan.yml@v5" "$rendered"
   refute_grep -q "config_path" "$rendered"
   grep -qF "sops: false" "$rendered"
 }
@@ -697,12 +697,12 @@ render_prerelease_for_profile() {
       "has_kube_linter_config": false, "has_gitleaks_config": false, "sops": false}
   }')
   # Kein Job, der nur scheitern kann.
-  refute_grep -qF "kube-validate.yml@v4" "$rendered"
+  refute_grep -qF "kube-validate.yml@v5" "$rendered"
   refute_grep -qF "manifests_paths:" "$rendered"
 
   # Die Nachbarn bleiben — der Rest des gitops-Arms ist unberuehrt.
-  grep -qF "kube-lint.yml@v4" "$rendered"
-  grep -qF "secret-scan.yml@v4" "$rendered"
+  grep -qF "kube-lint.yml@v5" "$rendered"
+  grep -qF "secret-scan.yml@v5" "$rendered"
 
   # Und die urspruengliche Sorge bleibt geprueft: nichts wird verschluckt,
   # das Ergebnis ist gueltiges YAML.
@@ -785,7 +785,7 @@ render_prerelease_for_profile() {
       "release_signals": {"goreleaser_config": null, "chart_yaml": null, "flutter_android": true}}],
     "legacy_ci": [], "warnings": []
   }')
-  grep -qF "release-flutter-android.yml@v4" "$rendered"
+  grep -qF "release-flutter-android.yml@v5" "$rendered"
   grep -qF 'version: "${{ needs.release-please.outputs.tag_name }}"' "$rendered"
   grep -qF "dart_define_secret_names: \${{ vars.SK_FLUTTER_DART_DEFINE_SECRETS || '' }}" "$rendered"
 }
@@ -831,7 +831,7 @@ render_prerelease_for_profile() {
       "release_signals": {"goreleaser_config": null, "chart_yaml": null, "flutter_android": true}}],
     "legacy_ci": [], "warnings": []
   }' > "$target/_profile.json"
-  "$RENDER" "$REPO_ROOT" "$target" "$target/_profile.json" "v4" >&2
+  "$RENDER" "$REPO_ROOT" "$target" "$target/_profile.json" "v5" >&2
   jq -e '.packages["."]["release-type"] == "dart"' "$target/release-please-config.json"
 }
 
@@ -839,7 +839,7 @@ render_prerelease_for_profile() {
   command -v actionlint >/dev/null 2>&1 || skip "actionlint not installed"
   command -v yamllint  >/dev/null 2>&1 || skip "yamllint not installed"
   seed_profile "flutter-app"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4" >&2
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5" >&2
   yamllint -d relaxed "$TARGET/.github/workflows/ci.yml" "$TARGET/.github/workflows/release.yml"
   actionlint "$TARGET/.github/workflows/ci.yml" "$TARGET/.github/workflows/release.yml"
 }
@@ -855,7 +855,7 @@ render_prerelease_for_profile() {
       "release_signals": {"goreleaser_config": null, "chart_yaml": null, "flutter_android": true}}],
     "legacy_ci": [], "topics": [], "warnings": []
   }')
-  grep -qF "release-flutter-android.yml@v4" "$rendered"
+  grep -qF "release-flutter-android.yml@v5" "$rendered"
   grep -qF "create_release: true" "$rendered"
   grep -qF "version: \${{ inputs.version }}" "$rendered"
   grep -qF "dart_define_secret_names: \${{ vars.SK_FLUTTER_DART_DEFINE_SECRETS || '' }}" "$rendered"
@@ -939,7 +939,7 @@ render_target_for_profile() {
   rm -rf "$target"; mkdir -p "$target"
   printf '%s' "$profile" > "$target/_profile.json"
   "$BATS_TEST_DIRNAME/../../scripts/onboard-render.sh" \
-    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v4" >&2 || return 1
+    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2 || return 1
   echo "$target"
 }
 
@@ -956,7 +956,7 @@ render_target_for_profile() {
   grep -qF "on:" "$tgt/.github/workflows/prerelease-on-push.yml"
   # Gequotet seit J-25/J-20: der Wert landet in einer YAML-Flow-Sequenz.
   grep -qF 'branches: ["develop"]' "$tgt/.github/workflows/prerelease-on-push.yml"
-  grep -qF "release-flutter-android.yml@v4" "$tgt/.github/workflows/prerelease-on-push.yml"
+  grep -qF "release-flutter-android.yml@v5" "$tgt/.github/workflows/prerelease-on-push.yml"
   jq -e '.files[".github/workflows/prerelease-on-push.yml"]' "$tgt/.github/onboard.lock.json"
 }
 
@@ -981,7 +981,7 @@ render_go_profile() {
   rm -rf "$target"; mkdir -p "$target"
   printf '%s' "$profile" > "$target/_profile.json"
   "$bin" render -catalog-path "$REPO_ROOT" -target-path "$target" \
-    -profile-json-path "$target/_profile.json" -pin-version v4 >&2 || return 1
+    -profile-json-path "$target/_profile.json" -pin-version v5 >&2 || return 1
   echo "$target"
 }
 
@@ -1084,7 +1084,7 @@ e2e_profile_with() {
     "legacy_ci": [], "topics": ["sk-prerelease-on-push"], "warnings": []
   }')
   [ -f "$tgt/.github/workflows/prerelease-on-push.yml" ]
-  grep -qF "docker-build.yml@v4" "$tgt/.github/workflows/prerelease-on-push.yml"
+  grep -qF "docker-build.yml@v5" "$tgt/.github/workflows/prerelease-on-push.yml"
   grep -qF "prerelease: true" "$tgt/.github/workflows/prerelease-on-push.yml"
 }
 
@@ -1104,7 +1104,7 @@ e2e_profile_with() {
   }')
   [ -f "$tgt/.github/workflows/prerelease-on-push.yml" ]
   refute_grep -q "release-flutter-android" "$tgt/.github/workflows/prerelease-on-push.yml"
-  grep -qF "docker-build.yml@v4" "$tgt/.github/workflows/prerelease-on-push.yml"
+  grep -qF "docker-build.yml@v5" "$tgt/.github/workflows/prerelease-on-push.yml"
 }
 
 @test "prerelease-on-push.yml multi-docker variant scans every image it pushes" {
@@ -1133,8 +1133,8 @@ e2e_profile_with() {
   # Zwei Images -> zwei Builds, zwei Scans, unter gueltigen Job-IDs.
   [ "$(grep -cE '^  build-[A-Za-z0-9_-]+:$' "$wf")" -eq 2 ]
   [ "$(grep -cE '^  scan-[A-Za-z0-9_-]+:$' "$wf")" -eq 2 ]
-  [ "$(grep -c "trivy-image.yml@v4" "$wf")" -eq 2 ]
-  [ "$(grep -c "docker-build.yml@v4" "$wf")" -eq 2 ]
+  [ "$(grep -c "trivy-image.yml@v5" "$wf")" -eq 2 ]
+  [ "$(grep -c "docker-build.yml@v5" "$wf")" -eq 2 ]
   grep -qF "prerelease: true" "$wf"
   # Beide Architekturen scannen: Trivy nimmt sonst nur linux/amd64.
   [ "$(grep -c "platforms: linux/amd64,linux/arm64" "$wf")" -eq 2 ]
@@ -1166,16 +1166,16 @@ e2e_profile_with() {
 
 @test "render: lock rendered_against uses RENDERED_AGAINST env when set" {
   seed_profile "go-repo"
-  RENDERED_AGAINST="v4.7.0" "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  RENDERED_AGAINST="v5.0.0" "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   v=$(jq -r '.rendered_against' "$TARGET/.github/onboard.lock.json")
-  [ "$v" = "v4.7.0" ]
+  [ "$v" = "v5.0.0" ]
 }
 
 # ---- gitops variant render set (Task 5) ----
 
 @test "render: gitops profile produces ci.yml only (no release-please set)" {
   seed_profile "gitops-cluster"
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 0 ]
   [ -f "$TARGET/.github/workflows/ci.yml" ]
   [ ! -f "$TARGET/.github/workflows/release.yml" ]
@@ -1188,7 +1188,7 @@ e2e_profile_with() {
 
 @test "render: gitops lock file lists ci.yml only" {
   seed_profile "gitops-cluster"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   files=$(jq -r '.files | keys[]' "$TARGET/.github/onboard.lock.json")
   [ "$files" = ".github/workflows/ci.yml" ]
 }
@@ -1273,7 +1273,7 @@ e2e_profile_with() {
    "release_signals":{"goreleaser_config":null,"chart_yaml":null,"flutter_android":false}}],
  "legacy_ci":[],"topics":[],"warnings":[]}
 EOF2
-  run "$RENDER" "$REPO_ROOT" "$work/t" "$work/p.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$work/t" "$work/p.json" "v5"
   rm -rf "$work"
   [ "$status" -ne 0 ]
   [[ "$output" == *"dieselbe Job-ID"* ]]
@@ -1296,7 +1296,7 @@ EOF2
   jq '. + {workflows: {e2e: {script: "./scripts/e2e.sh", schedule: "0 3 * * *"}}}' \
     "$TARGET/profile.json" > "$TARGET/profile-e2e.json"
 
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile-e2e.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile-e2e.json" "v5"
   [ "$status" -eq 1 ]
   [[ "$output" == *".workflows"* ]]
   # Der Grund muss im Text stehen: ein blosses rc=1 laesst offen, ob gomplate
@@ -1314,7 +1314,7 @@ EOF2
   jq '. + {workflows: {package: {game: "pakettest", signing: "keyless"}}}' \
     "$TARGET/profile.json" > "$TARGET/profile-package.json"
 
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile-package.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile-package.json" "v5"
   [ "$status" -eq 1 ]
   [[ "$output" == *".workflows.package"* ]]
   [[ "$output" == *"use_go_cli"* ]]
@@ -1328,7 +1328,7 @@ EOF2
   # abgewiesen, die zu Recht durch diese Engine rendern.
   seed_profile "go-repo"
   jq '. + {workflows: {}}' "$TARGET/profile.json" > "$TARGET/profile-empty.json"
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile-empty.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile-empty.json" "v5"
   [ "$status" -eq 0 ]
   [ -f "$TARGET/.github/workflows/ci.yml" ]
 }
@@ -1337,7 +1337,7 @@ EOF2
   # Gegenprobe zur Abweisung — sonst koennte der Guard alles ablehnen und beide
   # Tests waeren trotzdem gruen.
   seed_profile "go-repo"
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 0 ]
   [ -f "$TARGET/.github/workflows/ci.yml" ]
   [ ! -f "$TARGET/.github/workflows/e2e.yml" ]
@@ -1360,7 +1360,7 @@ EOF2
   seed_profile "go-repo"
   ln -s "$outside" "$TARGET/.github"
 
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 1 ]
   [[ "$output" == *"refusing to write outside the target"* ]]
 
@@ -1376,7 +1376,7 @@ EOF2
   mkdir -p "$TARGET/.github/workflows"
   ln -s "$outside" "$TARGET/.github/workflows/ci.yml"
 
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 1 ]
   [[ "$output" == *"refusing to write through the symlink"* ]]
   [ "$(cat "$outside")" = "gehoert mir nicht" ]
@@ -1385,7 +1385,7 @@ EOF2
 @test "render: ein Ziel ohne Symlinks rendert unveraendert" {
   # Gegenprobe: die Pruefung darf den Normalfall nicht treffen.
   seed_profile "go-repo"
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v4"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 0 ]
   [ -f "$TARGET/.github/workflows/ci.yml" ]
   [ -f "$TARGET/.github/onboard.lock.json" ]
@@ -1406,7 +1406,7 @@ _render_bad_profile() {  # <profil-inhalt>
   local prof="$BATS_TEST_TMPDIR/bad.json" target="$BATS_TEST_TMPDIR/out/demo"
   rm -rf "$BATS_TEST_TMPDIR/out"; mkdir -p "$target"
   printf '%s' "$1" > "$prof"
-  run "$RENDER" "$REPO_ROOT" "$target" "$prof" v4
+  run "$RENDER" "$REPO_ROOT" "$target" "$prof" v5
   LEFTOVER=$(cd "$target" && ls -A | wc -l | tr -d ' ')
 }
 

@@ -13,7 +13,7 @@ set -euo pipefail
 
 DOC="${1:-}"
 RESULT="${2:-}"
-PIN="${3:-v4}"
+PIN="${3:-v5}"
 
 if [[ -z "$DOC" || -z "$RESULT" ]]; then
   echo "usage: $0 <doc> <result.json> [pin_version]" >&2
