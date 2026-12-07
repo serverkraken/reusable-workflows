@@ -88,7 +88,7 @@ jobs:
       - name: Resolve catalog ref
         # Self-CI (caller == catalog): use the caller's SHA so feature-branch
         # composite-action changes are exercised. Cross-repo (adopters):
-        # pin to the floating major tag `v4`. Bump this hardcoded major when
+        # pin to the floating major tag `v5`. Bump this hardcoded major when
         # a new major releases.
         id: catalog-ref
         env:
@@ -99,7 +99,7 @@ jobs:
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
-            echo "ref=v4" >> "$GITHUB_OUTPUT"
+            echo "ref=v5" >> "$GITHUB_OUTPUT"
           fi
       - name: Checkout catalog (for composite actions)
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6

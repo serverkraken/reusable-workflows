@@ -391,7 +391,7 @@ make_release_asset_without_binary() {
 # ---- Float-Tag-Aufloesung (Audit H-19) ----
 #
 # Die Action sichert zu: "Empty uses the action ref when it is a v* tag", und
-# der Katalog ist auf `@v4` als Pin ausgelegt. Genau der Fall ging nicht:
+# der Katalog ist auf `@v5` als Pin ausgelegt. Genau der Fall ging nicht:
 # `v4` und `v4.21` sind TAGS, keine Releases, und die Assets tragen immer die
 # volle Version. `gh release download v4` antwortete "release not found".
 #

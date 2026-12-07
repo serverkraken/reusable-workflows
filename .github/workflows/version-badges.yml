@@ -200,7 +200,7 @@ jobs:
           repositories: reusable-workflows
       - name: Resolve catalog ref
         # Self-CI (caller == catalog): the caller's SHA is a catalog commit.
-        # Cross-repo: the floating major tag, so adopters at @v4.x.y get the
+        # Cross-repo: the floating major tag, so adopters at @v5.x.y get the
         # matching generator. Bump the hardcoded major on a new major release.
         id: catalog-ref
         env:
@@ -211,7 +211,7 @@ jobs:
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
-            echo "ref=v4" >> "$GITHUB_OUTPUT"
+            echo "ref=v5" >> "$GITHUB_OUTPUT"
           fi
       - name: Checkout catalog for the generator
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6

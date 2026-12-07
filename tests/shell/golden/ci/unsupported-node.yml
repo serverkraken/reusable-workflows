@@ -4,7 +4,7 @@ on:
 
 jobs:
   secscan:
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     permissions:
       contents: read
       security-events: write

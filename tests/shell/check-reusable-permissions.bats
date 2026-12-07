@@ -251,7 +251,7 @@ YAML
 on: push
 jobs:
   build:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     secrets: inherit
 YAML
   run python3 "$SCRIPT"
@@ -429,7 +429,7 @@ YAML
 on: push
 jobs:
   build:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -448,7 +448,7 @@ on: push
 jobs:
   # gate: expects-missing-id-token
   build:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -723,7 +723,7 @@ YAML
 on: push
 jobs:
   build:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write

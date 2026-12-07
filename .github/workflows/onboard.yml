@@ -35,7 +35,7 @@ on:
         description: 'Catalog @version that rendered templates pin to'
         required: false
         type: string
-        default: v4
+        default: v5
       rendered_against:
         description: 'Full catalog tag for the lock file. Empty → fall back to pin_version.'
         required: false
@@ -76,7 +76,7 @@ on:
         description: 'Catalog @version that rendered templates pin to'
         required: false
         type: string
-        default: v4
+        default: v5
       rendered_against:
         description: 'Full catalog tag for the lock file. Empty → fall back to pin_version.'
         required: false
@@ -1012,7 +1012,7 @@ jobs:
             # Workspace-Root aus (ref: main), weil er in den Katalog selbst
             # zurueckschreibt.
             if ! scripts/onboarding-status-row.sh \
-                   "$DOC" "$f" "${PIN_VERSION:-v4}"; then
+                   "$DOC" "$f" "${PIN_VERSION:-v5}"; then
               echo "::warning::could not build a status row from $f"
               continue
             fi

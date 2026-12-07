@@ -99,7 +99,7 @@ UI: **Actions → onboard → Run workflow**.
 | `target_repos` | Comma-separated `serverkraken/<name>` list. Validated against `^serverkraken/[A-Za-z0-9._-]+$`. |
 | `language` | `auto` runs detection. Set explicitly to break detection ambiguity. |
 | `dry_run` | `true` renders + logs diff, no PRs opened. Use for first-time verification. |
-| `pin_version` | What `@version` the rendered templates pin to. Default `v4` on `next`. |
+| `pin_version` | What `@version` the rendered templates pin to. Default `v5` on `next`. |
 | `use_go_cli` | Default `true`. Uses `sk-workflows` for detection, rendering, and repo defaults. Set `false` only as Bash rollback during a suspected Go regression. |
 | `add_branch_name` / `cleanup_branch_name` | Escape hatches. Default branch names are bot-owned and force-pushed each run. |
 | `target_repo` | The repo to onboard. **The same expression feeds both `actions/checkout` and `TARGET_REPO`** (`onboard.yml:271` and `:445`), so the identity the scripts render *for* is always the checkout they render *from* — they cannot diverge through this workflow. Invoking `scripts/onboard-*.sh` by hand with mismatched values is outside that contract (audit H-1). |
@@ -151,14 +151,14 @@ GitHub's "Allow other repos to call this workflow" setting governs `uses:` resol
 `secrets: inherit` hands the **App private key** — not just a minted token — to
 every atom that declares those secrets, and each mints its own scoped token.
 The minted tokens are correctly scoped; the key is not. Anyone who can move the
-`v4` tag can therefore exfiltrate the key and mint tokens for every repo the
+`v5` tag can therefore exfiltrate the key and mint tokens for every repo the
 App is installed on.
 
 This is the generic shape of any *App + `secrets: inherit`* architecture, and
 it presupposes that the catalog itself is compromised. Two things already
 narrow it:
 
-- `v4` moves only through `semantic-release.yml`, which tags the released
+- `v5` moves only through `semantic-release.yml`, which tags the released
   commit (verified read-back since v4.18.2, not the checked-out HEAD).
 - Adding a new consumer of the key is a deliberate decision. `cleanup-images.yml`
   was left **without** a catalog checkout for exactly this reason — the fix for
@@ -216,7 +216,7 @@ Every job that calls `docker-build.yml` carries its own block. The gate `check-r
 
 **Residual risk of hand-written callers.** The gate reads callers in this repo and the rendered goldens. A caller written by hand in an adopter repo that sets `sign: ${{ … }}` or leaves the default and omits `id-token: write` is only caught at run time, by `id-token-check`. The `build` jobs run in parallel to that check and push untagged digests before it fails; no version tag and no moving tag exist at that point. `docker-build.yml` needs neither `attestations` nor `artifact-metadata` (signing and attestation run through cosign).
 
-**Gate KS2 for v5 callers (V10c, stage B).** The release with `package.yml` and `docker-build.yml` stage B is major **v5**, not v4. Callers on `@v4` stay untouched. Before the v5 release every `docker-build.yml@` call in the default branch of every org repo is checked: each job must carry a `permissions:` block within `contents: read`, `packages: write`, `id-token: write`, `pull-requests: write`; the list goes into the release PR. The list does not block the v5 release: callers on `@v4` stay untouched, and repos with a call lacking such a block stay on v4. Each repo is raised to v5 individually, as a Renovate PR. Setting the job permissions block before that raise is the duty of the repo, and nothing enforces it: gates R2 and R4 run only in this catalog. The residual risk: a caller raised to v5 **without** such a block in its job hands the broad rights of its workflow to `sign` and `id-token-check`.
+**Gate KS2 for v5 callers (V10c, stage B).** The release with `package.yml` and `docker-build.yml` stage B is major **v5**, not v4. Callers on `@v4` stay untouched. Before the v5 release every `docker-build.yml@` call in the default branch of every org repo is checked: each job must carry a `permissions:` block within `contents: read`, `packages: write`, `id-token: write`, `pull-requests: write`; the list goes into the release PR. The list does not block the v5 release: callers on `@v4` stay untouched, and repos with a call lacking such a block stay on v4. Existing callers are raised either by the Monday sweep drift PR (onboarded repos; the rendered template carries the job permissions block) or by a Renovate PR; the sweep does not merge automatically and skips repos with local changes (`behind+modified`), which stay on v4. Hand-written `docker-build` callers need the job permissions block before they move to v5, and nothing enforces it: gates R2 and R4 run only in this catalog. The residual risk: a caller raised to v5 **without** such a block in its job hands the broad rights of its workflow to `sign` and `id-token-check`.
 
 These are the maxima the atoms ever request; if you tighten any of them, the corresponding feature breaks (e.g. dropping `security-events: write` silently disables SARIF upload).
 
@@ -491,13 +491,13 @@ The onboard renderer auto-detects Flutter components (a `pubspec.yaml` declaring
 ```yaml
 jobs:
   release-please:
-    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5
     secrets: inherit
 
   android-build:
     needs: [release-please]
     if: needs.release-please.outputs.release_created == 'true'
-    uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@v5
     with:
       version: ${{ needs.release-please.outputs.tag_name }}    # vX.Y.Z; atom strips the leading v
       dart_define_secret_names: "SUPABASE_URL,SUPABASE_ANON_KEY"
@@ -529,7 +529,7 @@ permissions:
   contents: write
 jobs:
   build:
-    uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@v5
     with:
       version: ${{ inputs.version }}
       create_release: true
@@ -1268,7 +1268,7 @@ jobs:
   mise-stufe2:
     permissions:
       contents: read
-    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@v5
     with:
       tasks: '["lint:codegen","lint:vertrag","lint:vertragsbruch","lint:pins","sdk:check"]'
 ```
@@ -1298,7 +1298,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: serverkraken/reusable-workflows/.github/workflows/npm-publish.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/npm-publish.yml@v5
     with:
       working_directory: sdk/typescript
       node_version: '22'
@@ -1330,7 +1330,7 @@ jobs:
     if: needs.release.outputs.release_created == 'true'
     permissions:
       contents: write       # nur der Job `upload` des Atoms nutzt es
-    uses: serverkraken/reusable-workflows/.github/workflows/python-wheel.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/python-wheel.yml@v5
     with:
       working_directory: sdk/python
       tag_name: ${{ needs.release.outputs.tag_name }}
@@ -1355,7 +1355,7 @@ Ein Go-Modul in einem Unterverzeichnis (etwa `sdk/go` mit eigener `go.mod`) wird
 ```yaml
 jobs:
   release:
-    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5
     secrets: inherit
     with:
       submodule_tag_prefixes: '["sdk/go"]'

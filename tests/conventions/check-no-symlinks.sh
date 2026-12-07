@@ -3,7 +3,7 @@
 #
 # Gate: kein getrackter Symlink im Repo.
 #
-# Warum: ein Adopter laedt `serverkraken/reusable-workflows/actions/<name>@v4`
+# Warum: ein Adopter laedt `serverkraken/reusable-workflows/actions/<name>@v5`
 # als Composite-Action. Der Runner holt dafuer das Archiv des GANZEN Commits
 # und entpackt es in "Set up job". Drei absichtlich kaputte Symlinks in
 # tests/fixtures liessen genau das mit "Could not find file …" abbrechen — fuer

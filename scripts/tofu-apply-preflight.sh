@@ -64,8 +64,8 @@ if [[ "$got_key" != "$WANT_KEY" ]]; then
   fail=1
 fi
 
-# 3. Katalog-Revision. Adopter pinnen den beweglichen `v4`; laeuft der Apply
-#    Stunden nach dem Plan, kann `v4` weitergerueckt sein. Bewusst VERGLEICHEN
+# 3. Katalog-Revision. Adopter pinnen den beweglichen `v5`; laeuft der Apply
+#    Stunden nach dem Plan, kann `v5` weitergerueckt sein. Bewusst VERGLEICHEN
 #    und abbrechen, statt den Katalog auf den alten Stand zurueckzuchecken:
 #    einen Plan mit veralteter Katalogversion anzuwenden hiesse, einen
 #    womoeglich bereits behobenen Fehler noch einmal auszufuehren.

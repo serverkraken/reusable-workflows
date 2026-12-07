@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   e2e:
-    uses: serverkraken/reusable-workflows/.github/workflows/e2e-kind.yml@v4
+    uses: serverkraken/reusable-workflows/.github/workflows/e2e-kind.yml@v5
     permissions:
       contents: read
       packages: read
