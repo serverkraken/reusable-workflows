@@ -1,0 +1,6 @@
+{
+  "mediaType": "application/vnd.dev.sigstore.signingconfig.v0.2+json",
+  "caUrls": [], "oidcUrls": [], "rekorTlogUrls": [],
+  "tsaUrls": [{"url": "https://timestamp.sigstore.dev/api/v1/timestamp", "majorApiVersion": 1, "validFor": {"start": "2025-01-01T00:00:00Z"}, "operator": "sigstore.dev"}],
+  "rekorTlogConfig": {"selector": "ANY"}, "tsaConfig": {"selector": "ANY"}
+}
