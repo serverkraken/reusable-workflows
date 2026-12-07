@@ -101,6 +101,9 @@ type RepoMetadata struct {
 	HasProjects              bool   `json:"has_projects"`
 	HasIssues                bool   `json:"has_issues"`
 	HasDiscussions           bool   `json:"has_discussions"`
+	// Private entscheidet, ob ein 403 auf Rulesets nur gemeldet wird (privat)
+	// oder das Onboarding abbricht (oeffentlich). Nur gelesen, nie geschrieben.
+	Private bool `json:"private"`
 }
 
 type RepoDefaultsResult struct {

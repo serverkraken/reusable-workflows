@@ -83,7 +83,7 @@ resolve() {
 }
 
 @test "resolve refuses a game name that is not a plain lowercase name" {
-  for bad in "No" "a b" 'a`b' "-x" "x-" "a: b" "123 "; do
+  for bad in "No" "Foo" "a b" 'a`b' "-x" "-foo" "x-" "foo-" "a: b" "123 " "1spiel" "a$(printf 'b%.0s' {1..63})"; do
     GAME="$bad" run resolve
     [ "$status" -eq 1 ]
     [[ "$output" == *"game muss"* ]]
@@ -91,7 +91,7 @@ resolve() {
 }
 
 @test "resolve accepts plain game names" {
-  for ok in pakettest openarena ut2004 a q3-arena; do
+  for ok in pakettest openarena ut2004 a q3-arena "a$(printf 'b%.0s' {1..62})"; do
     GAME="$ok" run resolve
     [ "$status" -eq 0 ]
   done

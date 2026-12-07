@@ -56,7 +56,7 @@ func (s Service) Apply(ctx context.Context, req Request) (domain.RepoDefaultsRes
 	if err := s.applyTopics(ctx, req, cfg, &res); err != nil {
 		return domain.RepoDefaultsResult{}, err
 	}
-	if err := s.applyTagRuleset(ctx, req, cfg, &res); err != nil {
+	if err := s.applyTagRuleset(ctx, req, cfg, meta, &res); err != nil {
 		return domain.RepoDefaultsResult{}, err
 	}
 	if req.PrevMarker == "" {
@@ -160,8 +160,11 @@ func (s Service) applyTopics(ctx context.Context, req Request, cfg domain.RepoDe
 
 // applyTagRuleset haelt in Repos mit workflows.package die Release-Tags fest
 // (Kern-ADR-0123): das SAN der Signatur haengt am Tag. Ein Ruleset gleichen Namens
-// wird per PUT angeglichen, fremde Rulesets bleiben unberuehrt.
-func (s Service) applyTagRuleset(ctx context.Context, req Request, cfg domain.RepoDefaults, res *domain.RepoDefaultsResult) error {
+// wird per PUT angeglichen, fremde Rulesets bleiben unberuehrt. Ein 403 ist nur in
+// privaten Repos ein Plan-Limit und wird gemeldet; in oeffentlichen Repos traegt
+// das Ruleset die Unbeweglichkeit der Tags hinter der keyless-Signatur, dort
+// bricht das Onboarding ab.
+func (s Service) applyTagRuleset(ctx context.Context, req Request, cfg domain.RepoDefaults, meta domain.RepoMetadata, res *domain.RepoDefaultsResult) error {
 	target := cfg.TagRuleset
 	if target == nil {
 		return nil
@@ -175,6 +178,9 @@ func (s Service) applyTagRuleset(ctx context.Context, req Request, cfg domain.Re
 	}
 	err = s.syncRuleset(ctx, req, *target, res)
 	if errors.Is(err, domain.ErrRulesetsForbidden) {
+		if !meta.Private {
+			return fmt.Errorf("ruleset %s could not be applied to public repo %s: %w", target.Name, req.Repo, err)
+		}
 		res.Notices = append(res.Notices, "::warning::ruleset "+target.Name+" could not be applied to "+req.Repo+
 			": GitHub refuses rulesets here (HTTP 403, e.g. private repo without a matching plan). "+
 			"Release tags stay movable until the ruleset is set by hand.")

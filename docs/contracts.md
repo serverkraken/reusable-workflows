@@ -514,7 +514,7 @@ Die Zusammenfassung ist einheitlich englisch wie die übrigen Katalog-Zusammenfa
 
 | Kind | Name | Type | Required | Default | Description |
 |------|------|------|----------|---------|-------------|
-| input | `game` | string | **yes** | — | Spielidentität; muss `identity.game` im Manifest entsprechen. Erlaubt sind Kleinbuchstaben, Ziffern und `-`, Anfang und Ende Buchstabe oder Ziffer (`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`); `plan` bricht sonst ab. |
+| input | `game` | string | **yes** | — | Spielidentität; muss `identity.game` im Manifest entsprechen. Erlaubt sind Kleinbuchstaben, Ziffern und `-`, höchstens 63 Zeichen, Anfang ein Buchstabe, Ende ein Buchstabe oder eine Ziffer (`^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`, dieselbe Regel wie `workflows.package.game` im Onboarding); `plan` bricht sonst ab. |
 | input | `signing` | string | **yes** | — | Signatur-Modus: `keyless` (nur öffentliche Repos) oder `key` (private Repos, SOPS-Schlüssel). Kein Standard. |
 | input | `tag` | string | no | `''` | Release-Tag `vX.Y.Z`. Leer = Ref-Name des aufrufenden Laufs. |
 | input | `manifest` | string | no | `'package.yaml'` | Pfad der Manifest-Vorlage (mit Platzhaltern `<GAME_DIGEST>` und `<ADAPTER_DIGEST>`) im aufrufenden Repo. |

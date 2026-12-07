@@ -138,3 +138,75 @@ func TestPackageDetectionRejectsAnInvalidManifest(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+const packageKeyManifest = `schema: 1
+workflows:
+  package:
+    game: pakettest
+    signing: key
+    key_file: .cosign/cosign.key.sops
+    images:
+      game:
+        dockerfile: images/game/Containerfile
+      adapter:
+        dockerfile: images/adapter/Containerfile
+`
+
+func declaredMissingPaths(t *testing.T, repo string) []string {
+	t.Helper()
+	res, err := detectRepo(t, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, w := range res.Profile.Warnings {
+		if w.Code == "declared_file_missing" {
+			if !strings.Contains(w.Message, "workflows.package") {
+				t.Fatalf("Warnung nennt das Feld nicht: %+v", w)
+			}
+			paths = append(paths, w.Path)
+		}
+	}
+	return paths
+}
+
+// Ein fehlendes Paket-Manifest, Containerfile oder key_file faellt sonst erst im
+// Release-Lauf von package.yml auf, im Repo des Adopters.
+func TestPackageDeclaredButMissingFilesAreReported(t *testing.T) {
+	repo := t.TempDir()
+	writeFiles(t, repo, map[string]string{".github/onboard.yml": packageKeyManifest})
+	got := strings.Join(declaredMissingPaths(t, repo), " ")
+	want := "package.yaml images/game/Containerfile images/adapter/Containerfile .cosign/cosign.key.sops"
+	if got != want {
+		t.Fatalf("erwartet %q, bekommen %q", want, got)
+	}
+}
+
+func TestPackageDeclaredFilesThatExistAreSilent(t *testing.T) {
+	repo := t.TempDir()
+	writeFiles(t, repo, map[string]string{
+		".github/onboard.yml":          packageKeyManifest,
+		"package.yaml":                 "identity: {}\n",
+		"images/game/Containerfile":    "FROM scratch\n",
+		"images/adapter/Containerfile": "FROM scratch\n",
+		".cosign/cosign.key.sops":      "{}\n",
+	})
+	if got := declaredMissingPaths(t, repo); len(got) != 0 {
+		t.Fatalf("vorhandene Dateien duerfen nicht gemeldet werden: %v", got)
+	}
+}
+
+func TestPackageKeylessNeedsNoKeyFile(t *testing.T) {
+	repo := t.TempDir()
+	keyless := strings.Replace(strings.Replace(packageKeyManifest, "signing: key\n", "signing: keyless\n", 1),
+		"    key_file: .cosign/cosign.key.sops\n", "", 1)
+	writeFiles(t, repo, map[string]string{
+		".github/onboard.yml":          keyless,
+		"package.yaml":                 "identity: {}\n",
+		"images/game/Containerfile":    "FROM scratch\n",
+		"images/adapter/Containerfile": "FROM scratch\n",
+	})
+	if got := declaredMissingPaths(t, repo); len(got) != 0 {
+		t.Fatalf("keyless verlangt kein key_file: %v", got)
+	}
+}

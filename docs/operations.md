@@ -1406,7 +1406,7 @@ Standard ist der self-hosted Pool (`["self-hosted","Linux","low-performance"]` f
 
 ### Ruleset `release-tags`
 
-Beim Onboarding legt die Go-Engine in Repos mit `workflows.package` das Ruleset `release-tags` an (Muster `refs/tags/v*.*.*`, Regeln `deletion`, `update`, `non_fast_forward`, keine Umgehung). Ein Release-Tag ist damit unbeweglich und nicht löschbar; ein verschobener Tag würde ein Paket tragen, dessen Signatur den alten Commit nennt. Im Katalog selbst setzt der Projektverantwortliche es von Hand (`jq '.tag_ruleset' catalog/onboard-defaults.json | gh api -X POST repos/serverkraken/reusable-workflows/rulesets --input -`), bevor Release B erscheint. Bewegliche Tags wie `v5` passen nicht auf das Muster. Verweigert die Org-Plan-Stufe Rulesets in privaten Repos (HTTP 403), meldet das Onboarding es und scheitert nicht.
+Beim Onboarding legt die Go-Engine in Repos mit `workflows.package` das Ruleset `release-tags` an (Muster `refs/tags/v*.*.*`, Regeln `deletion`, `update`, `non_fast_forward`, keine Umgehung). Ein Release-Tag ist damit unbeweglich und nicht löschbar; ein verschobener Tag würde ein Paket tragen, dessen Signatur den alten Commit nennt. Im Katalog selbst setzt der Projektverantwortliche es von Hand (`jq '.tag_ruleset' catalog/onboard-defaults.json | gh api -X POST repos/serverkraken/reusable-workflows/rulesets --input -`), bevor Release B erscheint. Bewegliche Tags wie `v5` passen nicht auf das Muster. Verweigert die Org-Plan-Stufe Rulesets in privaten Repos (HTTP 403), meldet das Onboarding es als Warnung und scheitert nicht. In öffentlichen Repos bricht ein 403 das Onboarding ab: dort hängt die Unbeweglichkeit der Tags hinter der keyless-Signatur am Ruleset.
 
 ### Kein Cleanup
 

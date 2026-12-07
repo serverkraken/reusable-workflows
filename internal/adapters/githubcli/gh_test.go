@@ -121,7 +121,7 @@ func TestClientRepoDefaultsAPI(t *testing.T) {
 	withFakeGH(t, `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$*" == "api /repos/o/r" ]]; then
-  echo '{"default_branch":"trunk","delete_branch_on_merge":false,"allow_merge_commit":true,"has_issues":true}'
+  echo '{"default_branch":"trunk","delete_branch_on_merge":false,"allow_merge_commit":true,"has_issues":true,"private":true}'
 elif [[ "$*" == "api /repos/o/r/branches/trunk/protection" ]]; then
   echo '{"enforce_admins":{"enabled":false}}'
 elif [[ "$*" == "api -X PUT /repos/o/r/branches/trunk/protection --input -" ]]; then
@@ -143,7 +143,7 @@ fi
 `)
 	c := Client{}
 	meta, err := c.RepoMetadata(context.Background(), "o/r")
-	if err != nil || meta.DefaultBranch != "trunk" || !meta.AllowMergeCommit {
+	if err != nil || meta.DefaultBranch != "trunk" || !meta.AllowMergeCommit || !meta.Private {
 		t.Fatalf("meta=%+v err=%v", meta, err)
 	}
 	raw, missing, err := c.BranchProtection(context.Background(), "o/r", "trunk")

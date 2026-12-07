@@ -1,6 +1,8 @@
 package manifest
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -98,6 +100,9 @@ workflows:
 		{"game grossgeschrieben", strings.Replace(packageBase, "pakettest", "Pakettest", 1), "game must match"},
 		{"game beginnt mit Ziffer", strings.Replace(packageBase, "pakettest", "1spiel", 1), "game must match"},
 		{"game zu lang", strings.Replace(packageBase, "pakettest", "a"+strings.Repeat("b", 63), 1), "game must match"},
+		{"game endet mit Bindestrich", strings.Replace(packageBase, "pakettest", "foo-", 1), "game must match"},
+		{"game beginnt mit Bindestrich", strings.Replace(packageBase, "pakettest", "\"-foo\"", 1), "game must match"},
+		{"game Foo", strings.Replace(packageBase, "pakettest", "Foo", 1), "game must match"},
 		{"platforms ungueltig", strings.Replace(packageBase, "    signing: keyless\n", "    signing: keyless\n    platforms: amd64\n", 1), "platforms must be"},
 		{"manifest ausserhalb", strings.Replace(packageBase, "    signing: keyless\n", "    signing: keyless\n    manifest: ../package.yaml\n", 1), "must stay inside the repository"},
 		{"dockerfile absolut", strings.Replace(packageBase, "images/game/Containerfile", "/etc/Containerfile", 1), "must stay inside the repository"},
@@ -213,5 +218,26 @@ func TestPackageWorkflowsAreOptionalAlongsideOtherKeys(t *testing.T) {
 	}
 	if m.Workflows.Package == nil || len(m.Workflows.Keep) != 1 {
 		t.Fatalf("workflows=%+v", m.Workflows)
+	}
+}
+
+// Eine Regel fuer den Spielnamen: das Onboarding (GamePattern) und der Schritt
+// `resolve` in package.yml pruefen dasselbe. Sonst besteht `game: foo-` das
+// Onboarding und scheitert erst beim Release.
+func TestGamePatternAcceptsDNSLabelsUpTo63(t *testing.T) {
+	for _, ok := range []string{"a", "pakettest", "q3-arena", "ut2004", "a" + strings.Repeat("b", 62)} {
+		if _, err := Parse([]byte(strings.Replace(packageBase, "pakettest", ok, 1))); err != nil {
+			t.Fatalf("%q: %v", ok, err)
+		}
+	}
+}
+
+func TestGamePatternIsTheRuleOfThePackageWorkflow(t *testing.T) {
+	wf, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "package.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `[[ ! "$GAME" =~ ` + GamePattern + ` ]]`; !strings.Contains(string(wf), want) {
+		t.Fatalf("package.yml prueft game nicht mit %s", GamePattern)
 	}
 }

@@ -151,7 +151,7 @@ Ein Tag `sha256-<hex>` (mit oder ohne `.sig`, `.att`, `.sbom`) bleibt, solange d
 
 ## Onboarding
 
-- **`workflows.package`** im Manifest (`.github/onboard.yml`): `game` (`^[a-z][a-z0-9-]{0,62}$`), `signing` (`keyless` oder `key`), optional `manifest`, `platforms`, `adapter_build_secret_repos`, `key_file` (Pflicht genau bei `signing: key`, sonst verboten) und `images.game`/`images.adapter` mit `dockerfile` und `context` (Standard-Kontext: Verzeichnis des Dockerfiles).
+- **`workflows.package`** im Manifest (`.github/onboard.yml`): `game` (`^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`, dieselbe Regel wie die Eingabe `game` von `package.yml`), `signing` (`keyless` oder `key`), optional `manifest`, `platforms`, `adapter_build_secret_repos`, `key_file` (Pflicht genau bei `signing: key`, sonst verboten) und `images.game`/`images.adapter` mit `dockerfile` und `context` (Standard-Kontext: Verzeichnis des Dockerfiles).
 - Repo mit `workflows.package` ist **eine** Wurzelkomponente (`path: .`, `release_please_type: simple`). Paket-Dockerfiles stehen in keiner anderen Komponente. Zusammen mit mehr als einer Komponente im Manifest ist das ein Parserfehler.
 - **Vorlage `package.yml.tmpl`:** Workflow `name: package`, `on: push: tags: ['v*.*.*']`, `concurrency: {group: package-${{ github.ref }}, cancel-in-progress: false}`, ein Job `package` mit `uses: serverkraken/reusable-workflows/.github/workflows/package.yml@<rendered_against>`. Das Rendern scheitert, wenn der Wert nicht `^v\d+\.\d+\.\d+$` ist. Kein SHA, kein Major-Tag (nie `@v5`, immer der volle Tag): Das SAN trägt diesen Ref.
   - Öffentliches Repo (`keyless`): Rechte `contents: read`, `packages: write`, `pull-requests: write`, `id-token: write`; `secrets: inherit`.
@@ -179,5 +179,5 @@ Beim Onboarding legt die Go-Engine in Repos mit `workflows.package` ein Ruleset 
 
 - **Mechanismus für den Katalog-Ref** (siehe „Skript-Herkunft“): nicht belegt, Fallback vorgesehen.
 - **Referrer oder Fallback-Tag auf GHCR** (siehe „Signatur-Format“): offen; die Entscheidung bei Stopp trifft der Projektverantwortliche.
-- **Rulesets in privaten Repos:** ob die Org-Plan-Stufe Rulesets für private Repos erlaubt (mögliche 403). Das Onboarding soll in diesem Fall melden und nicht scheitern.
+- **Rulesets in privaten Repos:** ob die Org-Plan-Stufe Rulesets für private Repos erlaubt (mögliche 403). Das Onboarding meldet einen 403 in privaten Repos als Warnung und scheitert nicht; in öffentlichen Repos bricht es ab, weil dort das Ruleset die Tags hinter der keyless-Signatur festhält.
 - **Form von `package_ref`:** legt die Implementierung im Vertrag fest.

@@ -27,8 +27,9 @@ type ImageSpec struct {
 var (
 	signingModes = []string{"keyless", "key"}
 	// GamePattern ist der Spielname im Paket: er steht in `identity.game` und
-	// im Namen des OCI-Artefakts.
-	GamePattern = `^[a-z][a-z0-9-]{0,62}$`
+	// im Namen des OCI-Artefakts. DNS-Label mit Buchstaben am Anfang, hoechstens
+	// 63 Zeichen; der Schritt `resolve` in package.yml prueft dieselbe Regel.
+	GamePattern = `^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`
 	gameRe      = regexp.MustCompile(GamePattern)
 	// Wie docker-build `build_secret_repos` es prueft: blanke Repo-Namen, durch
 	// Komma getrennt, ohne Leerzeichen und ohne `owner/`.

@@ -198,6 +198,7 @@ func TestTagRulesetForbiddenIsReportedNotFatal(t *testing.T) {
 	// Offener Punkt der Spec: private Repos ohne Rulesets (403). Melden, nicht
 	// scheitern.
 	gh := cleanFakeGitHub()
+	gh.meta.Private = true
 	gh.rulesetsErr = domain.ErrRulesetsForbidden
 	res, err := rulesetService(gh, true).Apply(context.Background(), rulesetRequest(false))
 	if err != nil {
@@ -208,6 +209,30 @@ func TestTagRulesetForbiddenIsReportedNotFatal(t *testing.T) {
 	}
 	if len(res.Modified) != 0 {
 		t.Fatalf("Modified=%v", res.Modified)
+	}
+}
+
+func TestTagRulesetForbiddenInPublicRepoAborts(t *testing.T) {
+	// In einem oeffentlichen Repo traegt das Ruleset die Unbeweglichkeit der
+	// Release-Tags, auf die sich das SAN der keyless-Signatur stuetzt. Ein 403
+	// ist dort kein Plan-Limit, sondern ein Fehler.
+	for _, step := range []string{"list", "create"} {
+		t.Run(step, func(t *testing.T) {
+			gh := cleanFakeGitHub()
+			gh.meta.Private = false
+			if step == "list" {
+				gh.rulesetsErr = domain.ErrRulesetsForbidden
+			} else {
+				gh.createRulesetErr = domain.ErrRulesetsForbidden
+			}
+			res, err := rulesetService(gh, true).Apply(context.Background(), rulesetRequest(false))
+			if err == nil || !errors.Is(err, domain.ErrRulesetsForbidden) || !strings.Contains(err.Error(), "release-tags") || !strings.Contains(err.Error(), "public") {
+				t.Fatalf("err=%v", err)
+			}
+			if got := strings.Join(res.Notices, "\n"); strings.Contains(got, "::warning::") {
+				t.Fatalf("oeffentliches Repo darf nur scheitern, nicht warnen: %q", got)
+			}
+		})
 	}
 }
 
