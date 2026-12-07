@@ -1,6 +1,6 @@
 # Onboarding Status
 
-_Last updated by the onboarding workflow: 2026-12-07T07:16:05Z_
+_Last updated by the onboarding workflow: 2026-12-07T07:17:05Z_
 
 This document tracks which `serverkraken/*` repositories have been onboarded to the reusable-workflows catalog. The `onboard.yml` workflow updates rows for repos it touches. Run `scripts/seed-onboarding-status.sh` once to populate `not onboarded` rows for all org repos.
 
@@ -60,3 +60,5 @@ This document tracks which `serverkraken/*` repositories have been onboarded to 
 | serverkraken/hadal | 2026-12-07 | v4 | [PR](https://github.com/serverkraken/hadal/pull/1) | — | add-open, no-legacy | — |
 | serverkraken/arena | 2026-12-07 | v4 | [PR](https://github.com/serverkraken/arena/pull/70) | — | add-open, no-legacy | — |
 | serverkraken/helm-chart-app | 2026-12-07 | v4 | [PR](https://github.com/serverkraken/helm-chart-app/pull/7) | — | add-open, no-legacy | — |
+| serverkraken/pqc-haertung | 2026-12-07 | v4 | [PR](https://github.com/serverkraken/pqc-haertung/pull/1) | — | add-open, no-legacy | — |
+| serverkraken/werkbank | 2026-12-07 | v4 | [PR](https://github.com/serverkraken/werkbank/pull/13) | — | add-open, no-legacy | — |
