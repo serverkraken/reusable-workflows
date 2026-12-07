@@ -11,11 +11,11 @@
 ![license](docs/badges/license.svg)
 
 <!-- version-badges:start -->
-![reusable-workflows: v5.0.0](docs/badges/reusable-workflows.svg)
+![reusable-workflows: v5.0.1](docs/badges/reusable-workflows.svg)
 
 | Component | Version | Tag |
 |---|---|---|
-| reusable-workflows | 5.0.0 | [v5.0.0](https://github.com/serverkraken/reusable-workflows/releases/tag/v5.0.0) |
+| reusable-workflows | 5.0.1 | [v5.0.1](https://github.com/serverkraken/reusable-workflows/releases/tag/v5.0.1) |
 <!-- version-badges:end -->
 
 Versionierter, getesteter Katalog wiederverwendbarer GitHub-Actions-Workflows für die `serverkraken`-Organisation. Statt CI-Workflows zwischen Repos zu kopieren, referenziert jedes Repo den Katalog mit einer einzigen `uses:`-Zeile — und bekommt Updates über semantische Versionen.
