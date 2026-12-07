@@ -1,0 +1,6 @@
+# Fixture fuer package.yml (Integration und Fehlerpfade). Das Image wird nie
+# gestartet; es muss nur bauen und fuer amd64 und arm64 existieren.
+# busybox 1.38.0, Basis vom 2026-10-28 (mehr als 14 Tage alt), per Digest gepinnt.
+FROM busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+USER 65534
+CMD ["sleep","3600"]

@@ -1,0 +1,11 @@
+identity:
+  game: pakettest
+  version: "0.1.0" # x-release-please-version
+  workloadKind: GameServer
+images:
+  - name: server
+    role: server
+    ref: ghcr.io/<image_prefix>/game@<GAME_DIGEST>
+  - name: adapter
+    role: adapter
+    ref: ghcr.io/<image_prefix>/adapter@<ADAPTER_DIGEST>

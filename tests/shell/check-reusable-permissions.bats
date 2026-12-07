@@ -491,3 +491,246 @@ YAML
   [ "$status" -ne 0 ]
   [[ "$output" == *"id-token: write"* ]]
 }
+
+# ---- Stufe B: docker-build.yml ohne Workflow-Block (Task 3b) ---------------------
+# Der Callee traegt Jobbloecke ohne id-token; `sign` und `id-token-check` tragen
+# keinen und erben die Rechte des Aufrufers. R1 bildet die Vereinigung nur aus
+# den vorhandenen Bloecken, also ohne id-token: R1 laesst den Aufruf durch, und
+# R3 entscheidet allein, ob er signieren darf.
+
+write_blockless_sign_callee() {
+  cat > .github/workflows/docker-build.yml <<'YAML'
+on:
+  workflow_call:
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - run: echo hi
+  id-token-check:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+  merge:
+    needs: [version, id-token-check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - run: echo hi
+  sign:
+    needs: [version, merge]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+YAML
+}
+
+@test "blockless sign job: a non-signing caller without id-token passes" {
+  write_blockless_sign_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      sign: false
+      attest: false
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "blockless sign job: a signing caller without id-token is still refused" {
+  write_blockless_sign_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      sign: false
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"R3"* ]]
+}
+
+# ---- Veraltete Markierung (Ledger M2) -----------------------------------------
+# Gegenprobe zu "marked failure path may omit id-token": dort verletzt der Job R3
+# und die Markierung ist berechtigt. Hier verletzt er R3 nicht, die Markierung
+# stellt nichts mehr frei und muss weg.
+
+@test "stale marker above a call that grants id-token is refused" {
+  write_docker_build_callee
+  cat > .github/workflows/failure-paths-nightly.yml <<'YAML'
+on: push
+jobs:
+  # gate: expects-missing-id-token
+  test-missing-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"stale marker"* ]]
+}
+
+@test "stale marker above a call with literal sign false and attest false is refused" {
+  write_docker_build_callee
+  cat > .github/workflows/failure-paths-nightly.yml <<'YAML'
+on: push
+jobs:
+  # gate: expects-missing-id-token
+  test-missing-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      sign: false
+      attest: false
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"stale marker"* ]]
+}
+
+@test "stale marker above a job that does not call docker-build is refused" {
+  cat > .github/workflows/failure-paths-nightly.yml <<'YAML'
+on: push
+jobs:
+  # gate: expects-missing-id-token
+  test-something:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"stale marker"* ]]
+}
+
+@test "a justified marker is not reported as stale" {
+  write_docker_build_callee
+  cat > .github/workflows/failure-paths-nightly.yml <<'YAML'
+on: push
+jobs:
+  # gate: expects-missing-id-token
+  test-missing-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"stale"* ]]
+}
+
+# ---- R4: Obergrenze fuer den Aufrufer-Block (Review I2) -------------------------
+# `sign` und `id-token-check` erben die Rechte des Aufrufers ungekappt. Der Block
+# eines docker-build-Aufrufers darf deshalb nur contents: read, packages: write,
+# id-token: write und pull-requests: write enthalten.
+
+@test "R4: docker-build caller with the four rights passes" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "R4: a weaker level than the ceiling passes" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      pull-requests: read
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+}
+
+@test "R4: contents write is refused" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"R4"* ]]
+  [[ "$output" == *"contents: write"* ]]
+}
+
+@test "R4: a foreign scope is refused" {
+  write_docker_build_callee
+  cat > .github/workflows/caller.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      actions: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"R4"* ]]
+  [[ "$output" == *"actions: write"* ]]
+}
+
+@test "R4: applies to a remote caller in a golden too" {
+  mkdir -p tests/fixtures/onboard/demo/expected/.github/workflows
+  cat > tests/fixtures/onboard/demo/expected/.github/workflows/release.yml <<'YAML'
+on: push
+jobs:
+  build:
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v4
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      issues: write
+YAML
+  run python3 "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"issues: write"* ]]
+}

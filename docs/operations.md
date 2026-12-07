@@ -210,7 +210,13 @@ The atom callers in `ci.yml`, `prerelease.yml`, and `release.yml` ship with expl
 | `prerelease.yml :: scan` | `contents: read`, `security-events: write`, `packages: read`, `actions: read` |
 | `release.yml :: release` | union of all of the above (orchestrator runs every sub-atom) |
 
-Every job that calls `docker-build.yml` carries its own block. The gate `check-reusable-permissions.py` rejects a call without `permissions:` (R2). A call may omit `id-token: write` only when `sign` and `attest` are literal `false` (R3); while `docker-build.yml` still carries the workflow-level `id-token: write`, such a call ends in `startup_failure` anyway. `docker-build.yml` needs neither `attestations` nor `artifact-metadata` (signing and attestation run through cosign).
+Every job that calls `docker-build.yml` carries its own block. The gate `check-reusable-permissions.py` rejects a call without `permissions:` (R2). A call may omit `id-token: write` only when `sign` and `attest` are literal `false` (R3). `docker-build.yml` has no workflow-level block since V10c stage B: `version`, `build`, `merge` and `post-comment` carry their own, while `id-token-check` and `sign` carry none and inherit the calling job's rights. A call that signs without `id-token: write` therefore starts, and `id-token-check` stops it before anything is published (`sign/attest verlangt id-token: write im aufrufenden Job`).
+
+**Ceiling (gate R4).** `sign` and `id-token-check` inherit the calling job's rights uncapped, so the gate limits a caller block to the four rights above; a broader block (`contents: write`, any other scope) fails the gate in this repo and the goldens, but reaches `sign` unchanged in a hand-written adopter caller.
+
+**Residual risk of hand-written callers.** The gate reads callers in this repo and the rendered goldens. A caller written by hand in an adopter repo that sets `sign: ${{ … }}` or leaves the default and omits `id-token: write` is only caught at run time, by `id-token-check`. The `build` jobs run in parallel to that check and push untagged digests before it fails; no version tag and no moving tag exist at that point. `docker-build.yml` needs neither `attestations` nor `artifact-metadata` (signing and attestation run through cosign).
+
+**Gate KS2 for v5 callers (V10c, stage B).** The release with `package.yml` and `docker-build.yml` stage B is major **v5**, not v4. Callers on `@v4` stay untouched. Before the v5 release every `docker-build.yml@` call in the default branch of every org repo is checked: each job must carry a `permissions:` block within `contents: read`, `packages: write`, `id-token: write`, `pull-requests: write`; the list goes into the release PR. The list does not block the v5 release: callers on `@v4` stay untouched, and repos with a call lacking such a block stay on v4. Each repo is raised to v5 individually, as a Renovate PR. Setting the job permissions block before that raise is the duty of the repo, and nothing enforces it: gates R2 and R4 run only in this catalog. The residual risk: a caller raised to v5 **without** such a block in its job hands the broad rights of its workflow to `sign` and `id-token-check`.
 
 These are the maxima the atoms ever request; if you tighten any of them, the corresponding feature breaks (e.g. dropping `security-events: write` silently disables SARIF upload).
 
@@ -1368,3 +1374,52 @@ Die Ausgabe `submodule_tags` nennt die gesetzten Tags (`["sdk/go/v1.0.0"]`).
 - Mit `dry_run: true` laufen nur die `go.mod`-Prüfungen (gegen den ausgecheckten HEAD); es entsteht kein Tag.
 - **Grenze:** Scheitert der Schritt nach dem Release (etwa beim Push), überspringt ein erneuter Lauf desselben Commits ihn, weil `release_created` dann `false` ist. Die Fehlermeldung nennt die Befehle zum Nachholen von Hand (`git tag <präfix>/vX.Y.Z <commit> && git push origin refs/tags/<präfix>/vX.Y.Z`).
 - Verbraucher brauchen für ein privates Repo `GOPRIVATE=github.com/<org>/*` und Zugriff auf das Repo.
+
+## 17. Arena-Pakete (`package.yml`)
+
+Das Atom `package.yml` baut aus einem Spiel-Repo das Spiel- und das Adapter-Image, veröffentlicht `package.yaml` als OCI-Artefakt und signiert alle drei Digests selbst. Vertrag: [`contracts.md`](contracts.md#packageyml). Es erscheint mit dem Katalog-Major **v5**; v4-Aufrufer bleiben unberührt. Der Aufrufer entsteht beim Onboarding aus `workflows.package`.
+
+### Aufrufer
+
+Die Vorlage `package.yml.tmpl` rendert `on: push: tags: ['v*.*.*']` und einen Job `package`:
+
+- **keyless** (öffentliches Repo): Rechte `contents: read`, `packages: write`, `pull-requests: write`, `id-token: write`; `secrets: inherit`.
+- **key** (privates Repo): dieselben Rechte **ohne** `id-token`; die drei Secrets stehen einzeln (`release_please_app_client_id`, `release_please_app_private_key`, `sops_age_key: ${{ secrets.SOPS_AGE_KEY }}`). Ein privater Aufrufer, der `id-token` nicht gewähren darf, würde sonst mit `startup_failure` enden.
+
+**Voller Tag, nie SHA, nie Major-Tag.** Die Zeile heißt `…/package.yml@vX.Y.Z`, nie `@v5`, nie ein SHA oder Branch: Das SAN der keyless-Signatur trägt diesen Ref (Kern-ADR-0123), ein anderer Ref bricht die Prüfkette der Abnehmer. Der Drift-Vergleich ignoriert in dieser einen Zeile nur den Tag und erkennt ausschließlich `…package.yml@vX.Y.Z` am Zeilenende. Ein angehängter Kommentar (etwa `# v5.1.0`) macht die Zeile zu `modified`, also zu einer lauten Meldung.
+
+**Renovate (Voraussetzung):** Renovate hebt die Zeile auf den nächsten vollen Tag, ohne Automerge. Dafür braucht das Org-Preset eine Regel für `serverkraken/reusable-workflows` in `.github/workflows/package.yml` mit `pinDigests: false` und `automerge: false`. Ohne sie pinnt Renovate die Zeile auf `@<sha> # vX.Y.Z`, und das SAN bräche. Die Regel steht **nach** der Automerge-Regel für `github-actions`, damit sie gewinnt.
+
+### Secrets
+
+| Secret | Wo | Zweck |
+|--------|----|-------|
+| `RELEASE_PLEASE_APP_CLIENT_ID`, `RELEASE_PLEASE_APP_PRIVATE_KEY` | Aufrufer-Repo; keyless-Vorlage über `secrets: inherit`, key-Vorlage einzeln weitergegeben | App-Token für den Katalog-Checkout |
+| `SOPS_AGE_KEY` | nur Repos mit `signing: key` | age-Schlüssel, der `key_file` entschlüsselt |
+| `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | optional, nur keyless-Vorlage (über `secrets: inherit`) | an `docker-build.yml` durchgereicht; die key-Vorlage gibt nur die drei Secrets `release_please_app_client_id`, `release_please_app_private_key` und `sops_age_key` weiter |
+
+`key_file` (Standard `.cosign/cosign.key.sops`) ist eine SOPS-JSON-Datei mit dem cosign-Schlüssel als Binärinhalt, mit age verschlüsselt, ohne cosign-Passwort. Der Schlüssel liegt nur im Speicher: `sign-key` entschlüsselt ihn in eine Shell-Variable (`COSIGN_PRIVATE_KEY`), cosign liest ihn über `env://`, danach wird sie gelöscht. Es entsteht nie eine Schlüsseldatei. `plan` prüft vor jedem Build, dass `SOPS_AGE_KEY` gesetzt ist und `key_file` existiert, damit kein unsigniertes Paket bleibt. Außerdem prüft `plan` in privaten Repos vor jedem Build, dass keines der Pakete `game`, `adapter`, `package` öffentlich ist; wurde ein öffentliches Repo privat, muss ein Mensch die alten Pakete zuerst auf privat stellen. Der Dateiname darf nur `A-Za-z0-9._/-` enthalten.
+
+### Runner
+
+Standard ist der self-hosted Pool (`["self-hosted","Linux","low-performance"]` für die Jobs, `X64`/`performance` und `ARM64` für die Builds), überschreibbar über `runs_on*`. Die Runner-Gruppe `Default` gilt heute für alle Repos der Org und erlaubt öffentliche Repos (gelesen 2026-12-06). Ein neues Paket-Repo braucht daher keine eigene Freigabe; ändert sich die Gruppe, vorher prüfen.
+
+### Ruleset `release-tags`
+
+Beim Onboarding legt die Go-Engine in Repos mit `workflows.package` das Ruleset `release-tags` an (Muster `refs/tags/v*.*.*`, Regeln `deletion`, `update`, `non_fast_forward`, keine Umgehung). Ein Release-Tag ist damit unbeweglich und nicht löschbar; ein verschobener Tag würde ein Paket tragen, dessen Signatur den alten Commit nennt. Im Katalog selbst setzt der Projektverantwortliche es von Hand (`jq '.tag_ruleset | del(._doc)' catalog/onboard-defaults.json | gh api -X POST repos/serverkraken/reusable-workflows/rulesets --input -`), bevor Release B erscheint. Bewegliche Tags wie `v5` passen nicht auf das Muster. Verweigert die Org-Plan-Stufe Rulesets in privaten Repos (HTTP 403), meldet das Onboarding es als Warnung und scheitert nicht. In öffentlichen Repos bricht ein 403 das Onboarding ab: dort hängt die Unbeweglichkeit der Tags hinter der keyless-Signatur am Ruleset.
+
+### Kein Cleanup
+
+Paket-Repos bekommen kein `cleanup.yml`. Die Images sind per Digest gepinnt, und ein gelöschtes Signatur-Bundle fehlt endgültig (`NoBundle`). Entsprechend gilt für Paket-Images, Referrer und Fallback-Tags `sha256-<hex>`: nie von Hand löschen. `cleanup-images.yml` behält Fallback-Tags, solange ihr Subjekt existiert, und entfernt nie unmarkierte Referrer.
+
+### Zusammenfassung ist maßgeblich
+
+Die Step Summary nennt die drei Pins (Paket, Spiel, Adapter) und einen `PackageVersion`-Schnipsel samt `workloadKind` aus dem Manifest. Nur diese Pins gelten: Ein Wiederholungslauf desselben Tags erzeugt einen **neuen** Paket-Digest. `latest` der Paket-Images zeigt zwischen Bauen und Signieren kurz auf ein noch unsigniertes Image; Abnehmer pinnen per Digest, nie per `latest`. Bei `keyless` steht eine Warnung, wenn das Paket `serverkraken-public` nicht besteht (kein `push`, Ref kein Tag `vX.Y.Z`, Eingabe `tag` weicht ab, Katalog-Ref kein voller Tag); der Schnipsel lässt `trustPolicy` dann weg.
+
+### Skripte vom Commit des aufgerufenen Workflows
+
+Alle Jobs checken `scripts/package-*.sh` am Commit des aufgerufenen `package.yml` aus (`catalog_sha`, bestimmt im Schritt `catalog-ref` des Jobs `guard`), nie an einem beweglichen Tag. Ein leerer oder fremder Wert bricht ab, einen Rückfall gibt es nicht. Jedes Skript verlangt `PACKAGE_API=1` (setzt das Atom); Workflow und Skripte desselben Commits passen so immer zusammen, und eine unpassende Schnittstelle bricht laut.
+
+### Betriebshinweis: Concurrency
+
+Die Gruppe des Atoms lautet `package-<repo>-<inputs.tag oder github.ref>`. Bei einem Tag-Push ist `github.ref` `refs/tags/v1.2.3`, bei der Eingabe `tag` steht `v1.2.3`. Zwei Läufe für denselben Release, einer per Tag-Push und einer mit gesetzter Eingabe `tag`, liegen deshalb in **verschiedenen** Gruppen und sperren sich nicht. Daraus folgen zwei Paket-Digests für denselben Tag; maßgeblich ist der Lauf, dessen Pins ein Abnehmer übernimmt. Darum einen Release nie parallel auf beiden Wegen auslösen. Läuft ein Lauf, wartet ein zweiter derselben Gruppe. GitHub hält je Gruppe aber nur **einen** wartenden Lauf: ein dritter ersetzt den wartenden, der dann abgebrochen wird. Ein begonnener Lauf wird nie abgebrochen (`cancel-in-progress: false`).

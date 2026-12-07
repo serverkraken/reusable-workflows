@@ -41,10 +41,22 @@
      machte weiter. Bei einer einzelnen Wurzelkomponente ist der Pfad gleich;
      ausserhalb der Wurzel (Audit A-2) macht es den Unterschied. */}}
 {{- $c := index .profile.components 0 }}
+{{- /* Ein Array, auch wenn zwei Quellen etwas beitragen: ein zweiter
+     "extra-files"-Schluessel waere doppeltes JSON. workflows.package haengt das
+     Paket-Manifest an, damit release-please dessen Zeile
+     `version: "x" # x-release-please-version` mit dem Release hebt. Die
+     Komponente ist dort die Wurzel, der Pfad also repo- und paketrelativ zugleich. */}}
+{{- $extra := coll.Slice }}
 {{- if (index $c "app_version") }}
 {{- $chartRel := "Chart.yaml" }}
 {{- if $c.release_signals.chart_yaml }}{{ $chartRel = strings.TrimPrefix (printf "%s/" $c.path) $c.release_signals.chart_yaml }}{{ end }}
-      "extra-files": [{ "type": "generic", "path": "{{ $chartRel }}" }],
+{{- $extra = coll.Append (printf "{ \"type\": \"generic\", \"path\": \"%s\" }" $chartRel) $extra }}
+{{- end }}
+{{- if and (has .profile "workflows") .profile.workflows (has .profile.workflows "package") }}
+{{- $extra = coll.Append (printf "{ \"type\": \"generic\", \"path\": %s }" (.profile.workflows.package.manifest | data.ToJSON)) $extra }}
+{{- end }}
+{{- if gt (len $extra) 0 }}
+      "extra-files": [{{ join $extra ", " }}],
 {{- end }}
       "changelog-sections": [
         { "type": "feat", "section": "Features" },

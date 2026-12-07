@@ -221,6 +221,8 @@ go_bin() {
 # gleiche Nachbearbeitung, gleicher Vergleich.
 golden_check_preview() {
   local fixture="$1"
+  # Pin und voller Tag sind je Fixture waehlbar; Standard v4 / v4.14.0.
+  local pin="${2:-v4}" against="${3:-v4.14.0}"
   command -v go        >/dev/null 2>&1 || skip "go nicht installiert"
   command -v gomplate  >/dev/null 2>&1 || skip "gomplate nicht installiert"
   local bin; bin="$(go_bin)" || { echo "go build fehlgeschlagen"; return 1; }
@@ -230,7 +232,7 @@ golden_check_preview() {
   # faellt target_repo auf den Fixture-Basisnamen zurueck und bleibt
   # deterministisch — genau wie in der CI.
   "$bin" preview -catalog-path "$REPO_ROOT" -repo-path "$FIX/$fixture" \
-    -pin-version v4 -rendered-against v4.14.0 -out "$out"
+    -pin-version "$pin" -rendered-against "$against" -out "$out"
   rm -f "$out/profile.json"
 
   local lock="$out/.github/onboard.lock.json"
@@ -276,6 +278,13 @@ golden_check_preview() {
 # Monorepo-Variante ihn laengst ausgab. Ohne den Eintrag friert appVersion ein.
 @test "golden: single-chart-app-version (Audit A-5)" {
   golden_check_preview "single-chart-app-version"
+}
+
+# Arena-Spiel-Repo (workflows.package): EINE Wurzelkomponente trotz zweier
+# Containerfiles in Unterverzeichnissen, package.yml mit vollem Katalog-Tag,
+# kein cleanup.yml, das Paket-Manifest als extra-file in release-please-config.
+@test "golden: arena-package (workflows.package)" {
+  golden_check_preview "arena-package" v5 v5.0.0
 }
 
 @test "golden: gitops-bootstrap-only"  { golden_check "gitops-bootstrap-only"; }
@@ -1296,6 +1305,19 @@ EOF2
 
   # Nichts angefangen: kein halb gerenderter Baum, kein Lock, der einen
   # unvollstaendigen Stand als vollstaendig ausweist.
+  [ ! -f "$TARGET/.github/workflows/ci.yml" ]
+  [ ! -f "$TARGET/.github/onboard.lock.json" ]
+}
+
+@test "render: profile with .workflows.package is refused, not silently truncated" {
+  seed_profile "go-repo"
+  jq '. + {workflows: {package: {game: "pakettest", signing: "keyless"}}}' \
+    "$TARGET/profile.json" > "$TARGET/profile-package.json"
+
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile-package.json" "v4"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *".workflows.package"* ]]
+  [[ "$output" == *"use_go_cli"* ]]
   [ ! -f "$TARGET/.github/workflows/ci.yml" ]
   [ ! -f "$TARGET/.github/onboard.lock.json" ]
 }

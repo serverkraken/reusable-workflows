@@ -29,15 +29,16 @@ type Adapter struct {
 
 // Render writes the full plan into targetPath.
 //
-// RenderedAgainst is deliberately left empty: drift renders into a scratch
-// directory purely to diff against the adopter's files, and the lock it writes
-// there is thrown away. Stamping a catalog tag into a lock nobody keeps would
-// only invite confusion if that scratch directory were ever inspected.
-func (a Adapter) Render(ctx context.Context, catalogPath, targetPath, profilePath, pinVersion string) error {
+// renderedAgainst is the catalog tag the adopter's lock recorded. Most
+// templates only need the pin, but the package caller pins the FULL tag, so
+// drift must render with the same value the adopter was onboarded with. Empty
+// falls back to the pin, as everywhere else.
+func (a Adapter) Render(ctx context.Context, catalogPath, targetPath, profilePath, pinVersion, renderedAgainst string) error {
 	return (renderapp.Service{Templates: a.Templates}).Render(ctx, renderapp.Request{
 		CatalogPath:     catalogPath,
 		TargetPath:      targetPath,
 		ProfileJSONPath: profilePath,
 		PinVersion:      pinVersion,
+		RenderedAgainst: renderedAgainst,
 	})
 }

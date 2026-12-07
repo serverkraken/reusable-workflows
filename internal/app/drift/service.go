@@ -159,7 +159,7 @@ func (s Service) renderCompare(ctx context.Context, req Request, lock domain.Onb
 		return
 	}
 	renderedPath := filepath.Join(scratch, "rendered")
-	if err := s.Renderer.Render(ctx, req.CatalogPath, renderedPath, profilePath, req.CurrentVersion); err != nil {
+	if err := s.Renderer.Render(ctx, req.CatalogPath, renderedPath, profilePath, req.CurrentVersion, lock.RenderedAgainst); err != nil {
 		res.RenderError = renderError("render-failed", err)
 		return
 	}
@@ -238,7 +238,7 @@ func modifiedFiles(targetPath string, lock domain.OnboardLock) ([]string, error)
 		} else if err != nil {
 			return nil, err
 		}
-		actual, err := sha256File(full)
+		actual, err := sha256Masked(p, full)
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +267,7 @@ func staleFiles(targetPath, renderedPath string, lock domain.OnboardLock) ([]str
 		} else if err != nil {
 			return nil, err
 		}
-		same, err := sameBytes(filepath.Join(targetPath, filepath.FromSlash(p)), rendered)
+		same, err := sameMasked(p, filepath.Join(targetPath, filepath.FromSlash(p)), rendered)
 		if err != nil {
 			return nil, err
 		}
@@ -332,12 +332,36 @@ func sameBytes(a, b string) (bool, error) {
 	return string(left) == string(right), nil
 }
 
+// sameMasked vergleicht zwei Dateien, fuer package.yml mit maskiertem
+// Katalog-Tag (Entscheidung 9: Renovate hebt die Zeile, das ist kein Drift).
+func sameMasked(rel, a, b string) (bool, error) {
+	left, err := os.ReadFile(a)
+	if err != nil {
+		return false, err
+	}
+	right, err := os.ReadFile(b)
+	if err != nil {
+		return false, err
+	}
+	return string(domain.MaskCatalogTag(rel, left)) == string(domain.MaskCatalogTag(rel, right)), nil
+}
+
 func sha256File(path string) (string, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// sha256Masked hasht die Datei so, wie der Renderer den Lock-Eintrag bildet.
+func sha256Masked(rel, path string) (string, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(domain.MaskCatalogTag(rel, content))
 	return hex.EncodeToString(sum[:]), nil
 }
 

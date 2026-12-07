@@ -1468,6 +1468,235 @@ jobs:
           fi
           echo "docker-build-multi correctly failed for empty images array"
 
+  # ----- docker-build: sign ohne id-token (V10c, Stufe B) -----
+  # Der Aufruf signiert (`sign: true`), gewaehrt aber kein `id-token`. Der
+  # Workflow selbst startet (er traegt keinen Rechteblock mehr), `id-token-check`
+  # bricht ab, und `merge` laeuft nicht — es entsteht kein Versions-Tag und kein
+  # beweglicher Tag. Die Markierung nimmt genau diesen Aufruf von R3 aus, siehe
+  # docs/conventions/reusable-permissions.md.
+  # gate: expects-missing-id-token
+  test-docker-build-sign-no-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    secrets: inherit
+    with:
+      tag: ''
+      prerelease: true
+      context: tests/fixtures/minimal-go
+      dockerfile: tests/fixtures/minimal-go/Dockerfile
+      image_name: ${{ github.repository }}/nightly-sign-no-id-token
+      platforms: linux/amd64
+      sign: true
+      attest: false
+      sbom: false
+      runs_on_amd64: '["ubuntu-latest"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  assert-docker-build-sign-no-id-token:
+    needs: test-docker-build-sign-no-id-token
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - name: Assert id-token-check failed and merge never ran
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          CALLER: test-docker-build-sign-no-id-token
+          RESULT: ${{ needs.test-docker-build-sign-no-id-token.result }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion}' | jq -s '.')
+          conclusion_of() {
+            jq -r --arg n "$CALLER / $1" '[.[] | select(.name == $n)][0].conclusion // "absent"' <<<"$jobs"
+          }
+          check=$(conclusion_of "check id-token")
+          merge=$(conclusion_of "merge manifest list")
+          echo "caller=$RESULT id-token-check=$check merge=$merge"
+          if [[ "$RESULT" != "failure" ]]; then
+            echo "::error::expected the call to fail, got result=$RESULT" >&2
+            exit 1
+          fi
+          if [[ "$check" != "failure" ]]; then
+            echo "::error::expected id-token-check to fail, got $check" >&2
+            exit 1
+          fi
+          if [[ "$merge" != "skipped" && "$merge" != "absent" ]]; then
+            echo "::error::merge must not run after a failed id-token-check, got $merge" >&2
+            exit 1
+          fi
+          echo "docker-build: sign without id-token stopped at id-token-check, nothing published"
+
+  # ----- package.yml: Fehlerpfade (V10c) -----
+  # Beide Aufrufe sollen scheitern, und zwar frueh: noch bevor ein Image gebaut
+  # oder ein Paket veroeffentlicht wird. Die Asserts lesen die Jobs und Schritte
+  # des Laufs, denn nur dort steht, WO der Aufruf gescheitert ist.
+  # Nicht aufgenommen: ein Aufruf mit beweglichem Ref (`@main`). Der Katalog-Commit
+  # kommt aus `job.workflow_sha`; die Fehlerfaelle dieses Wertes decken die bats-Tests
+  # von package-catalog-ref ab.
+  #
+  # Version im Manifest (0.0.2) passt nicht zum Tag (v0.0.1): `plan` scheitert
+  # im Schritt `Check manifest`. keyless mit `id-token`, damit der Waechter gruen ist.
+  test-package-version-mismatch:
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+      id-token: write
+    secrets: inherit
+    with:
+      game: katalogtest
+      signing: keyless
+      tag: v0.0.1
+      manifest: tests/fixtures/arena-package/package.badversion.yaml
+      image_prefix: serverkraken/reusable-workflows/test-package-badversion
+      game_dockerfile: tests/fixtures/arena-package/game/Containerfile
+      game_context: tests/fixtures/arena-package/game
+      adapter_dockerfile: tests/fixtures/arena-package/adapter/Containerfile
+      adapter_context: tests/fixtures/arena-package/adapter
+      sbom: false
+      runs_on: '["ubuntu-latest"]'
+      runs_on_amd64: '["ubuntu-24.04"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  assert-package-version-mismatch:
+    needs: test-package-version-mismatch
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - name: Assert plan failed at the manifest check and nothing was built
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          CALLER: test-package-version-mismatch
+          RESULT: ${{ needs.test-package-version-mismatch.result }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[]? | {name, conclusion}]}' | jq -s '.')
+          conclusion_of() {
+            jq -r --arg n "$CALLER / $1" '[.[] | select(.name == $n)][0].conclusion // "absent"' <<<"$jobs"
+          }
+          guard=$(conclusion_of "guard")
+          plan=$(conclusion_of "plan")
+          check=$(jq -r --arg n "$CALLER / plan" \
+            '[.[] | select(.name == $n)][0].steps // [] | map(select(.name == "Check manifest"))[0].conclusion // "absent"' <<<"$jobs")
+          built=$(jq -r --arg p "$CALLER / build " \
+            '[.[] | select(.name | startswith($p)) | select(.conclusion != "skipped")] | length' <<<"$jobs")
+          echo "caller=$RESULT guard=$guard plan=$plan check-manifest=$check built-jobs=$built"
+          if [[ "$RESULT" != "failure" ]]; then
+            echo "::error::expected the call to fail, got result=$RESULT" >&2
+            exit 1
+          fi
+          if [[ "$guard" != "success" ]]; then
+            echo "::error::guard must pass here (keyless with id-token), got $guard" >&2
+            exit 1
+          fi
+          if [[ "$plan" != "failure" ]]; then
+            echo "::error::expected plan to fail, got $plan" >&2
+            exit 1
+          fi
+          if [[ "$check" != "failure" ]]; then
+            echo "::error::plan must fail at the manifest check, got $check" >&2
+            exit 1
+          fi
+          if [[ "$built" != "0" ]]; then
+            echo "::error::no image may be built after a failed plan, but $built build job(s) ran" >&2
+            exit 1
+          fi
+          echo "package: a version that is not the tag stopped at plan, nothing built"
+
+  # keyless ohne `id-token`: der Waechter in `guard` erkennt, dass der Aufrufer das
+  # Token nicht gewaehrt. Der Workflow startet (kein Rechteblock), `plan` und die
+  # Builds laufen nicht.
+  test-package-keyless-no-id-token:
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    secrets: inherit
+    with:
+      game: katalogtest
+      signing: keyless
+      tag: v0.0.1
+      manifest: tests/fixtures/arena-package/package.keyless.yaml
+      image_prefix: serverkraken/reusable-workflows/test-package-keyless
+      game_dockerfile: tests/fixtures/arena-package/game/Containerfile
+      game_context: tests/fixtures/arena-package/game
+      adapter_dockerfile: tests/fixtures/arena-package/adapter/Containerfile
+      adapter_context: tests/fixtures/arena-package/adapter
+      sbom: false
+      runs_on: '["ubuntu-latest"]'
+      runs_on_amd64: '["ubuntu-24.04"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  assert-package-keyless-no-id-token:
+    needs: test-package-keyless-no-id-token
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - name: Assert guard failed at the token check and nothing else ran
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          CALLER: test-package-keyless-no-id-token
+          RESULT: ${{ needs.test-package-keyless-no-id-token.result }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[]? | {name, conclusion}]}' | jq -s '.')
+          conclusion_of() {
+            jq -r --arg n "$CALLER / $1" '[.[] | select(.name == $n)][0].conclusion // "absent"' <<<"$jobs"
+          }
+          guard=$(conclusion_of "guard")
+          plan=$(conclusion_of "plan")
+          step=$(jq -r --arg n "$CALLER / guard" \
+            '[.[] | select(.name == $n)][0].steps // [] | map(select(.name == "Guard visibility, mode and token"))[0].conclusion // "absent"' <<<"$jobs")
+          built=$(jq -r --arg p "$CALLER / build " \
+            '[.[] | select(.name | startswith($p)) | select(.conclusion != "skipped")] | length' <<<"$jobs")
+          echo "caller=$RESULT guard=$guard guard-step=$step plan=$plan built-jobs=$built"
+          if [[ "$RESULT" != "failure" ]]; then
+            echo "::error::expected the call to fail, got result=$RESULT" >&2
+            exit 1
+          fi
+          if [[ "$guard" != "failure" ]]; then
+            echo "::error::expected guard to fail, got $guard" >&2
+            exit 1
+          fi
+          if [[ "$step" != "failure" ]]; then
+            echo "::error::guard must fail at the token check, got $step" >&2
+            exit 1
+          fi
+          if [[ "$plan" != "skipped" && "$plan" != "absent" ]]; then
+            echo "::error::plan must not run after a failed guard, got $plan" >&2
+            exit 1
+          fi
+          if [[ "$built" != "0" ]]; then
+            echo "::error::no image may be built after a failed guard, but $built build job(s) ran" >&2
+            exit 1
+          fi
+          echo "package: keyless without id-token stopped at guard, nothing built"
+
   # ----- goreleaser: fail-path -----
   # Fixture has a deliberately broken .goreleaser.yaml (version: 99,
   # unknown top-level key, invalid build targets). Atom exits non-zero
@@ -1961,6 +2190,9 @@ jobs:
       - assert-semantic-release-submodule-replace
       - assert-cleanup-images-fail
       - assert-docker-build-multi-fail
+      - assert-docker-build-sign-no-id-token
+      - assert-package-version-mismatch
+      - assert-package-keyless-no-id-token
       - assert-goreleaser-fail
       - assert-helm-publish-fail
       - assert-helm-render-broken

@@ -189,6 +189,99 @@ jobs:
           fi
           echo "single-platform path intact."
 
+  # ----- Aufruf ohne id-token (V10c, Stufe B) -----
+  #
+  # `docker-build.yml` traegt keinen Workflow-Rechteblock mehr. Ein Aufrufer,
+  # der `sign: false` und `attest: false` setzt, darf `id-token` deshalb
+  # weglassen. Mit dem alten Block endete genau dieser Lauf mit
+  # `startup_failure`: die Aufrufer-Rechte decken den Workflow-Block nicht,
+  # und der ganze Lauf wird beim Start abgewiesen. Dass der Aufruf jetzt durchlaeuft
+  # (kein startup_failure, `post-comment` gelaufen, `sign` uebersprungen), zeigt
+  # erst ein echter Lauf; actionlint erkennt den Unterschied nicht.
+  test-docker-build-no-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    secrets: inherit
+    with:
+      tag: ''
+      prerelease: true
+      context: tests/fixtures/minimal-go
+      dockerfile: tests/fixtures/minimal-go/Dockerfile
+      image_name: ${{ github.repository }}/test-fixture-noid
+      platforms: linux/amd64
+      sign: false
+      attest: false
+      sbom: false
+      runs_on_amd64: '["ubuntu-latest"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  assert-docker-build-no-id-token:
+    needs: test-docker-build-no-id-token
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      packages: read
+    steps:
+      - name: GHCR login (read-only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+      # Pfad ohne sign und attest: `merge` setzt die beweglichen Tags selbst
+      # (Schritt "Publish moving tags (no signing requested)"). Der Tag muss auf
+      # den ausgegebenen Digest zeigen, sonst ist der Schritt tot oder falsch.
+      - name: Assert the unsigned moving tag points at the built digest
+        env:
+          MOVING_REF: ${{ needs.test-docker-build-no-id-token.outputs.moving_ref }}
+          DIGEST: ${{ needs.test-docker-build-no-id-token.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$MOVING_REF" || -z "$DIGEST" ]]; then
+            echo "::error::moving_ref or digest empty — the prerelease must publish a moving tag" >&2
+            exit 1
+          fi
+          actual=$(docker buildx imagetools inspect "$MOVING_REF" --format '{{.Manifest.Digest}}')
+          echo "moving tag $MOVING_REF -> $actual (expected $DIGEST)"
+          if [[ "$actual" != "$DIGEST" ]]; then
+            echo "::error::the moving tag does not point at the built digest" >&2
+            exit 1
+          fi
+      - name: Assert post-comment ran and sign was skipped
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          CALLER: test-docker-build-no-id-token
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion}' | jq -s '.')
+          # Jobs eines aufgerufenen Workflows heissen "<Aufrufer> / <Jobname>".
+          conclusion_of() {
+            jq -r --arg n "$CALLER / $1" '[.[] | select(.name == $n)][0].conclusion // "absent"' <<<"$jobs"
+          }
+          post=$(conclusion_of "post-comment")
+          sign=$(conclusion_of "sign and publish moving tags")
+          check=$(conclusion_of "check id-token")
+          echo "post-comment=$post sign=$sign id-token-check=$check"
+          if [[ "$check" != "success" ]]; then
+            echo "::error::id-token-check did not succeed (got $check)" >&2
+            exit 1
+          fi
+          if [[ "$post" != "success" ]]; then
+            echo "::error::post-comment did not run to success (got $post) — the call without id-token did not complete" >&2
+            exit 1
+          fi
+          if [[ "$sign" != "skipped" && "$sign" != "absent" ]]; then
+            echo "::error::sign must be skipped for sign=false and attest=false (got $sign)" >&2
+            exit 1
+          fi
+
   # ----- attestation verification (proves the cosign attest step produced
   # a sigstore-bundled SLSA predicate at the OCI sidecar location) -----
   assert-attestation-verifies:
@@ -255,6 +348,134 @@ jobs:
             --certificate-identity-regexp '^https://github\.com/serverkraken/reusable-workflows/\.github/workflows/docker-build\.yml@' \
             "$MOVING_REF" > /dev/null
           echo "Moving tag $MOVING_REF carries the signature from the version tag"
+
+  # ----- package.yml: Arena-Paket keyless und mit Schluessel -----
+  # Beide Aufrufe bauen die Fixture-Images (Game und Adapter), veroeffentlichen
+  # das Paket-Artefakt und signieren alle drei Digests. Die Pfade verwenden
+  # getrennte Image-Praefixe, damit sich ihre Referrer nicht mischen. Der Aufruf
+  # mit Schluessel gewaehrt bewusst kein `id-token`, wie ihn ein privates Repo
+  # sieht. Was die Signaturen wirklich belegen, prueft erst der echte Lauf
+  # (assert-package-*): actionlint und die Gates erkennen es nicht.
+  test-package-keyless:
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+      id-token: write
+    secrets: inherit
+    with:
+      game: katalogtest
+      signing: keyless
+      tag: v0.0.1
+      manifest: tests/fixtures/arena-package/package.keyless.yaml
+      image_prefix: serverkraken/reusable-workflows/test-package-keyless
+      game_dockerfile: tests/fixtures/arena-package/game/Containerfile
+      game_context: tests/fixtures/arena-package/game
+      adapter_dockerfile: tests/fixtures/arena-package/adapter/Containerfile
+      adapter_context: tests/fixtures/arena-package/adapter
+      sbom: false
+      runs_on: '["ubuntu-latest"]'
+      runs_on_amd64: '["ubuntu-24.04"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  test-package-key:
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    secrets:
+      release_please_app_client_id: ${{ secrets.RELEASE_PLEASE_APP_CLIENT_ID }}
+      release_please_app_private_key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+      sops_age_key: ${{ secrets.PACKAGE_TEST_AGE_KEY }}
+    with:
+      game: katalogtest
+      signing: key
+      tag: v0.0.1
+      manifest: tests/fixtures/arena-package/package.key.yaml
+      image_prefix: serverkraken/reusable-workflows/test-package-key
+      key_file: tests/fixtures/arena-package/cosign.key.sops
+      game_dockerfile: tests/fixtures/arena-package/game/Containerfile
+      game_context: tests/fixtures/arena-package/game
+      adapter_dockerfile: tests/fixtures/arena-package/adapter/Containerfile
+      adapter_context: tests/fixtures/arena-package/adapter
+      sbom: false
+      runs_on: '["ubuntu-latest"]'
+      runs_on_amd64: '["ubuntu-24.04"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  # Die Pruefungen stehen in scripts/package-assert.sh (Tests: tests/shell/package-assert.bats).
+  # Das SAN nennt package.yml samt Ref des Aufrufs (`github.ref`, im PR refs/pull/N/merge).
+  assert-package-keyless:
+    needs: test-package-keyless
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.4
+      - name: GHCR login (read-only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | cosign login ghcr.io -u "$ACTOR" --password-stdin
+      - name: Assert signatures, package manifest and sigstore bundles
+        env:
+          PACKAGE_API: '1'
+          MODE: keyless
+          SIGNER_REF: ${{ github.ref }}
+          PACKAGE_REF: ${{ needs.test-package-keyless.outputs.package_ref }}
+          GAME_IMAGE: ${{ needs.test-package-keyless.outputs.game_image }}
+          ADAPTER_IMAGE: ${{ needs.test-package-keyless.outputs.adapter_image }}
+          ORAS_IMAGE: ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/package-assert.sh
+
+  assert-package-key:
+    needs: test-package-key
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.4
+      - name: GHCR login (read-only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | cosign login ghcr.io -u "$ACTOR" --password-stdin
+      # Ohne Rekor-Eintrag: die Pruefung stuetzt sich auf den Schluessel und den
+      # signierten Zeitstempel (RFC 3161).
+      - name: Assert signatures, package manifest and sigstore bundles
+        env:
+          PACKAGE_API: '1'
+          MODE: key
+          PUBLIC_KEY: tests/fixtures/arena-package/cosign.pub
+          PACKAGE_REF: ${{ needs.test-package-key.outputs.package_ref }}
+          GAME_IMAGE: ${{ needs.test-package-key.outputs.game_image }}
+          ADAPTER_IMAGE: ${{ needs.test-package-key.outputs.adapter_image }}
+          ORAS_IMAGE: ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/package-assert.sh
 
   # ----- trivy-image happy path (no findings against clean fixture) -----
   test-trivy-image-happy:
@@ -1741,6 +1962,12 @@ jobs:
       - test-docker-build-secret
       - assert-attestation-verifies
       - assert-docker-build-single-platform
+      - test-docker-build-no-id-token
+      - assert-docker-build-no-id-token
+      - test-package-keyless
+      - test-package-key
+      - assert-package-keyless
+      - assert-package-key
       - assert-flutter-release-has-apk-and-aab
       - assert-onboard-engines-agree
       - assert-secret-scan-git-mode

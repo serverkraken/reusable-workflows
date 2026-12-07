@@ -93,6 +93,15 @@ if jq -e '(.workflows.e2e // null) != null' "$PROFILE" >/dev/null 2>&1; then
   exit 1
 fi
 
+# `.workflows.package`: der Go-Renderer rendert daraus package.yml, nimmt es in
+# den Lock auf, laesst cleanup.yml weg und haengt das Paket-Manifest an die
+# release-please-Konfiguration. Diese Engine kennt nichts davon. Wie bei e2e
+# abgewiesen statt nachgebaut, damit kein Lock entsteht, der die Datei verschweigt.
+if jq -e '(.workflows.package // null) != null' "$PROFILE" >/dev/null 2>&1; then
+  echo "::error::profile declares .workflows.package; the shell renderer cannot render package.yml. Re-run with use_go_cli: true." >&2
+  exit 1
+fi
+
 MONOREPO=$(jq -r '.monorepo' "$PROFILE")
 
 # GitOps profiles render ci.yml ONLY — never release-please / prerelease /

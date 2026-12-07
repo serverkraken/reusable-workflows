@@ -65,6 +65,8 @@ type Workflows struct {
 	// really runs ansible-lint, yamllint, shellcheck and the Ansible tests,
 	// none of which the catalog covers.
 	Keep []string
+	// Package marks an Arena game repository: see Package.
+	Package *Package
 }
 type E2E struct{ Script, Schedule string }
 type Release struct {
@@ -294,7 +296,7 @@ func decode(root *Node) (*Manifest, error) {
 		}
 	}
 	if n, ok := root.Map["workflows"]; ok {
-		if err := allowKeys(n, "e2e", "keep"); err != nil {
+		if err := allowKeys(n, "e2e", "keep", "package"); err != nil {
 			return nil, err
 		}
 		m.Workflows = &Workflows{}
@@ -339,6 +341,14 @@ func decode(root *Node) (*Manifest, error) {
 				}
 			}
 			m.Workflows.E2E = e2e
+		}
+		if pn, ok := n.Map["package"]; ok {
+			if m.Workflows.Package, err = decodePackage(pn); err != nil {
+				return nil, err
+			}
+			if err := checkPackageComponents(m.Workflows.Package, m.Components); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if n, ok := root.Map["release"]; ok {

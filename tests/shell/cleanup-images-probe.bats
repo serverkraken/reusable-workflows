@@ -26,33 +26,9 @@ setup() {
   WORK="$(mktemp -d)"
   mkdir -p "$WORK/bin"
 
-  # run-Rumpf des Schritts `id: stale` aus der YAML ziehen. Bewusst ohne
-  # YAML-Bibliothek und ohne yq — beides ist in CI nicht vorhanden; die
-  # Blockskalar-Regel (einruecken bis zur ersten flacheren Zeile) reicht.
-  python3 - "$REPO_ROOT/.github/workflows/cleanup-images.yml" > "$WORK/body.sh" <<'PY'
-import sys
-
-lines = open(sys.argv[1]).read().splitlines()
-start = None
-for i, line in enumerate(lines):
-    if line.strip() == "id: stale":
-        start = i
-        break
-if start is None:
-    sys.exit("step with `id: stale` not found")
-
-for i in range(start, len(lines)):
-    if lines[i].strip() in ("run: |", "run: |-"):
-        indent = len(lines[i]) - len(lines[i].lstrip()) + 2
-        body = []
-        for raw in lines[i + 1:]:
-            if raw.strip() and len(raw) - len(raw.lstrip()) < indent:
-                break
-            body.append(raw[indent:] if len(raw) >= indent else "")
-        print("\n".join(body))
-        sys.exit(0)
-sys.exit("no run block under `id: stale`")
-PY
+  # run-Rumpf des Schritts `id: stale` aus der YAML ziehen (gemeinsames Skript).
+  python3 "$BATS_TEST_DIRNAME/lib/extract-run-body.py" \
+    "$REPO_ROOT/.github/workflows/cleanup-images.yml" stale > "$WORK/body.sh"
   [ -s "$WORK/body.sh" ]
 }
 

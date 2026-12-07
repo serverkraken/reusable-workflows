@@ -78,3 +78,43 @@ func TestShippedConfigPassesValidation(t *testing.T) {
 		t.Fatalf("catalog/onboard-defaults.json besteht die eigene Pruefung nicht: %v", err)
 	}
 }
+
+// Ein Ruleset ohne Namen koennte der Abgleich nicht wiederfinden und legte bei
+// jedem Lauf ein neues an.
+func TestSchemaRejectsTagRulesetWithoutName(t *testing.T) {
+	body := `{"_schema_version": 1, "tag_ruleset": {"target": "tag", "enforcement": "active"}}`
+	_, err := Store{}.ReadDefaults(writeConfig(t, body))
+	if err == nil {
+		t.Fatal("tag_ruleset ohne name muss abgelehnt werden")
+	}
+	if !strings.Contains(err.Error(), "tag_ruleset") || !strings.Contains(err.Error(), "name") {
+		t.Fatalf("Fehler soll die Ursache benennen, war: %v", err)
+	}
+}
+
+func TestReadDefaultsReadsTagRuleset(t *testing.T) {
+	cfg, err := Store{}.ReadDefaults(writeConfig(t, `{"_schema_version": 1, "tag_ruleset": {"name": "release-tags", "target": "tag", "enforcement": "active"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TagRuleset == nil || cfg.TagRuleset.Name != "release-tags" {
+		t.Fatalf("TagRuleset=%+v", cfg.TagRuleset)
+	}
+}
+
+func TestShippedConfigCarriesTheTagRuleset(t *testing.T) {
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Store{}.ReadDefaults(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cfg.TagRuleset
+	if r == nil || r.Name != "release-tags" || r.Target != "tag" || r.Enforcement != "active" ||
+		len(r.Conditions.RefName.Include) != 1 || r.Conditions.RefName.Include[0] != "refs/tags/v*.*.*" ||
+		len(r.Rules) != 3 || len(r.BypassActors) != 0 {
+		t.Fatalf("tag_ruleset=%+v", r)
+	}
+}
