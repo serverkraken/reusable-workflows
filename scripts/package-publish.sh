@@ -77,7 +77,7 @@ if [[ "$repo_private" == "true" ]]; then
   trap 'rm -f "$errf"' EXIT
   if vis="$(gh api "$pkg_api" --jq .visibility 2>"$errf")"; then
     [[ "$vis" == "private" ]] || fail "package visibility is not private"
-  elif grep -q 'HTTP 404' "$errf"; then
+  elif grep -qF '(HTTP 404)' "$errf"; then
     : # neues Paket: wird nach dem Push geprueft
   else
     fail "could not read package visibility"

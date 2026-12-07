@@ -24,10 +24,12 @@ assert_silent_pass() {
   [ -z "$output" ]
 }
 
-# Ablehnung: rc 1, Meldung $1, URL-Wert nie in der Ausgabe.
+# Ablehnung: rc 1, die GANZE Ausgabe ist genau die Meldung $1 (kein Teilstring:
+# eine zusaetzliche Zeile, etwa ein Workflow-Befehl aus einer Eingabe, wird rot),
+# URL-Wert nie in der Ausgabe.
 assert_refused() {
   [ "$status" -eq 1 ]
-  [[ "$output" == *"::error::$1"* ]]
+  [ "$output" = "::error::$1" ]
   [[ -z "$ID_TOKEN_URL" || "$output" != *"$ID_TOKEN_URL"* ]]
 }
 
@@ -317,6 +319,15 @@ MSG_KEY_PRIVATE='private Repos gewähren kein id-token: write (Vorlage)'
 
 # --- Ausgabe und Trace -------------------------------------------------------
 
+@test "guard never echoes an input into a workflow command" {
+  # MODE kommt aus dem Aufrufer. Eine Zeile `::notice::` darin darf nie als
+  # eigene Zeile in der Ausgabe landen: GitHub wuerde sie als Befehl auswerten.
+  export MODE=$'x\n::notice::injected'
+  run bash "$SCRIPT"
+  assert_refused "$MSG_MODE"
+  [[ "$output" != *"::notice::"* ]]
+}
+
 @test "guard does not trace the token url" {
   # SHELLOPTS=xtrace aus der Umgebung darf die URL nicht in den Trace bringen.
   run env SHELLOPTS=xtrace bash "$SCRIPT"
@@ -329,5 +340,8 @@ MSG_KEY_PRIVATE='private Repos gewähren kein id-token: write (Vorlage)'
   export VISIBILITY=private
   export PRIVATE=true
   run env SHELLOPTS=xtrace bash "$SCRIPT"
-  assert_refused "$MSG_KEY_PRIVATE"
+  # Der Trace zeigt nur das eigene `set +x`; danach ist er aus.
+  [ "$status" -eq 1 ]
+  [ "$output" = "+ set +x"$'\n'"::error::$MSG_KEY_PRIVATE" ]
+  [[ "$output" != *"$ID_TOKEN_URL"* ]]
 }

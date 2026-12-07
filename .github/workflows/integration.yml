@@ -349,6 +349,252 @@ jobs:
             "$MOVING_REF" > /dev/null
           echo "Moving tag $MOVING_REF carries the signature from the version tag"
 
+  # ----- package.yml: Arena-Paket keyless und mit Schluessel -----
+  # Beide Aufrufe bauen die Fixture-Images (Game und Adapter), veroeffentlichen
+  # das Paket-Artefakt und signieren alle drei Digests. Die Pfade verwenden
+  # getrennte Image-Praefixe, damit sich ihre Referrer nicht mischen. Der Aufruf
+  # mit Schluessel gewaehrt bewusst kein `id-token`, wie ihn ein privates Repo
+  # sieht. Was die Signaturen wirklich belegen, prueft erst der echte Lauf
+  # (assert-package-*): actionlint und die Gates erkennen es nicht.
+  test-package-keyless:
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+      id-token: write
+    secrets: inherit
+    with:
+      game: katalogtest
+      signing: keyless
+      tag: v0.0.1
+      manifest: tests/fixtures/arena-package/package.keyless.yaml
+      image_prefix: serverkraken/reusable-workflows/test-package-keyless
+      game_dockerfile: tests/fixtures/arena-package/game/Containerfile
+      game_context: tests/fixtures/arena-package/game
+      adapter_dockerfile: tests/fixtures/arena-package/adapter/Containerfile
+      adapter_context: tests/fixtures/arena-package/adapter
+      sbom: false
+      runs_on: '["ubuntu-latest"]'
+      runs_on_amd64: '["ubuntu-24.04"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  test-package-key:
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    secrets:
+      release_please_app_client_id: ${{ secrets.RELEASE_PLEASE_APP_CLIENT_ID }}
+      release_please_app_private_key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+      sops_age_key: ${{ secrets.PACKAGE_TEST_AGE_KEY }}
+    with:
+      game: katalogtest
+      signing: key
+      tag: v0.0.1
+      manifest: tests/fixtures/arena-package/package.key.yaml
+      image_prefix: serverkraken/reusable-workflows/test-package-key
+      key_file: tests/fixtures/arena-package/cosign.key.sops
+      game_dockerfile: tests/fixtures/arena-package/game/Containerfile
+      game_context: tests/fixtures/arena-package/game
+      adapter_dockerfile: tests/fixtures/arena-package/adapter/Containerfile
+      adapter_context: tests/fixtures/arena-package/adapter
+      sbom: false
+      runs_on: '["ubuntu-latest"]'
+      runs_on_amd64: '["ubuntu-24.04"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  assert-package-keyless:
+    needs: test-package-keyless
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.4
+      - name: GHCR login (read-only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | cosign login ghcr.io -u "$ACTOR" --password-stdin
+      # Die Identitaet nennt package.yml, nicht integration.yml: das SAN der
+      # keyless-Signatur kommt vom aufgerufenen Workflow.
+      - name: Verify the signatures of all three digests
+        env:
+          PACKAGE_REF: ${{ needs.test-package-keyless.outputs.package_ref }}
+          GAME_IMAGE: ${{ needs.test-package-keyless.outputs.game_image }}
+          ADAPTER_IMAGE: ${{ needs.test-package-keyless.outputs.adapter_image }}
+        run: |
+          set -euo pipefail
+          issuer=https://token.actions.githubusercontent.com
+          for ref in "$PACKAGE_REF" "$GAME_IMAGE" "$ADAPTER_IMAGE"; do
+            if [[ -z "$ref" ]]; then
+              echo "::error::package.yml gave an empty output; signing did not succeed" >&2
+              exit 1
+            fi
+            cosign verify \
+              --certificate-oidc-issuer "$issuer" \
+              --certificate-identity-regexp '^https://github\.com/serverkraken/reusable-workflows/\.github/workflows/package\.yml@' \
+              "$ref" > /dev/null
+            echo "verified: $ref"
+          done
+          # Gegenprobe: dieselbe Signatur gehoert nicht zu docker-build.yml.
+          if cosign verify \
+            --certificate-oidc-issuer "$issuer" \
+            --certificate-identity-regexp '^https://github\.com/serverkraken/reusable-workflows/\.github/workflows/docker-build\.yml@' \
+            "$GAME_IMAGE" > /dev/null 2>&1; then
+            echo "::error::the game image verifies against docker-build.yml; package.yml must be the only signer" >&2
+            exit 1
+          fi
+          echo "the game image does not verify against docker-build.yml"
+      - name: Assert package manifest and sigstore bundles
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          ORAS_IMAGE: ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+          PACKAGE_REF: ${{ needs.test-package-keyless.outputs.package_ref }}
+          GAME_IMAGE: ${{ needs.test-package-keyless.outputs.game_image }}
+          ADAPTER_IMAGE: ${{ needs.test-package-keyless.outputs.adapter_image }}
+        run: |
+          set -euo pipefail
+          oras() {
+            printf '%s' "$GH_TOKEN" | docker run --rm -i --user "$(id -u):$(id -g)" \
+              "$ORAS_IMAGE" "$@" --username "$ACTOR" --password-stdin
+          }
+          layer_type=application/vnd.serverkraken.arena.manifest.v1+yaml
+          bundle_type=application/vnd.dev.sigstore.bundle.v0.3+json
+          manifest="$(oras manifest fetch "$PACKAGE_REF")"
+          jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json"' <<<"$manifest" > /dev/null
+          jq -e '.artifactType == "application/vnd.serverkraken.arena.package.v1"' <<<"$manifest" > /dev/null
+          jq -e --arg l "$layer_type" '[.layers[] | select(.mediaType == $l)] | length == 1' <<<"$manifest" > /dev/null
+          layer="$(jq -er --arg l "$layer_type" '[.layers[] | select(.mediaType == $l)][0].digest' <<<"$manifest")"
+          content="$(oras blob fetch --output - "${PACKAGE_REF%@*}@${layer}")"
+          for img in "$GAME_IMAGE" "$ADAPTER_IMAGE"; do
+            if ! grep -qF "$img" <<<"$content"; then
+              echo "::error::the manifest layer does not name $img" >&2
+              exit 1
+            fi
+          done
+          echo "the manifest layer names both image digests"
+          for ref in "$PACKAGE_REF" "$GAME_IMAGE" "$ADAPTER_IMAGE"; do
+            repo="${ref%@*}"
+            found="$(oras discover --artifact-type "$bundle_type" --format json "$ref")"
+            mapfile -t digests < <(jq -r --arg t "$bundle_type" \
+              '(.referrers // .manifests // [])[] | select(.artifactType == $t) | .digest' <<<"$found")
+            if [[ "${#digests[@]}" -lt 1 ]]; then
+              echo "::error::no sigstore bundle hangs at $ref" >&2
+              exit 1
+            fi
+            for d in "${digests[@]}"; do
+              bmanifest="$(oras manifest fetch "${repo}@${d}")"
+              bdigest="$(jq -er '.layers[0].digest' <<<"$bmanifest")"
+              bundle="$(oras blob fetch --output - "${repo}@${bdigest}")"
+              jq -e --arg t "$bundle_type" '.mediaType == $t' <<<"$bundle" > /dev/null
+              jq -e '.dsseEnvelope.payload | @base64d | fromjson | .predicateType == "https://sigstore.dev/cosign/sign/v1"' <<<"$bundle" > /dev/null
+              jq -e '.verificationMaterial.timestampVerificationData.rfc3161Timestamps | length == 1' <<<"$bundle" > /dev/null
+              jq -e '.verificationMaterial.tlogEntries | length >= 1' <<<"$bundle" > /dev/null
+              echo "bundle ok: ${repo}@${d}"
+            done
+          done
+
+  assert-package-key:
+    needs: test-package-key
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.4
+      - name: GHCR login (read-only)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | cosign login ghcr.io -u "$ACTOR" --password-stdin
+      # Ohne Rekor-Eintrag: die Pruefung stuetzt sich auf den Schluessel und den
+      # signierten Zeitstempel (RFC 3161).
+      - name: Verify the signatures of all three digests
+        env:
+          PACKAGE_REF: ${{ needs.test-package-key.outputs.package_ref }}
+          GAME_IMAGE: ${{ needs.test-package-key.outputs.game_image }}
+          ADAPTER_IMAGE: ${{ needs.test-package-key.outputs.adapter_image }}
+        run: |
+          set -euo pipefail
+          for ref in "$PACKAGE_REF" "$GAME_IMAGE" "$ADAPTER_IMAGE"; do
+            if [[ -z "$ref" ]]; then
+              echo "::error::package.yml gave an empty output; signing did not succeed" >&2
+              exit 1
+            fi
+            cosign verify \
+              --key tests/fixtures/arena-package/cosign.pub \
+              --insecure-ignore-tlog=true \
+              --use-signed-timestamps \
+              "$ref" > /dev/null
+            echo "verified: $ref"
+          done
+      - name: Assert package manifest and sigstore bundles
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          ORAS_IMAGE: ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+          PACKAGE_REF: ${{ needs.test-package-key.outputs.package_ref }}
+          GAME_IMAGE: ${{ needs.test-package-key.outputs.game_image }}
+          ADAPTER_IMAGE: ${{ needs.test-package-key.outputs.adapter_image }}
+        run: |
+          set -euo pipefail
+          oras() {
+            printf '%s' "$GH_TOKEN" | docker run --rm -i --user "$(id -u):$(id -g)" \
+              "$ORAS_IMAGE" "$@" --username "$ACTOR" --password-stdin
+          }
+          layer_type=application/vnd.serverkraken.arena.manifest.v1+yaml
+          bundle_type=application/vnd.dev.sigstore.bundle.v0.3+json
+          manifest="$(oras manifest fetch "$PACKAGE_REF")"
+          jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json"' <<<"$manifest" > /dev/null
+          jq -e '.artifactType == "application/vnd.serverkraken.arena.package.v1"' <<<"$manifest" > /dev/null
+          jq -e --arg l "$layer_type" '[.layers[] | select(.mediaType == $l)] | length == 1' <<<"$manifest" > /dev/null
+          layer="$(jq -er --arg l "$layer_type" '[.layers[] | select(.mediaType == $l)][0].digest' <<<"$manifest")"
+          content="$(oras blob fetch --output - "${PACKAGE_REF%@*}@${layer}")"
+          for img in "$GAME_IMAGE" "$ADAPTER_IMAGE"; do
+            if ! grep -qF "$img" <<<"$content"; then
+              echo "::error::the manifest layer does not name $img" >&2
+              exit 1
+            fi
+          done
+          echo "the manifest layer names both image digests"
+          for ref in "$PACKAGE_REF" "$GAME_IMAGE" "$ADAPTER_IMAGE"; do
+            repo="${ref%@*}"
+            found="$(oras discover --artifact-type "$bundle_type" --format json "$ref")"
+            mapfile -t digests < <(jq -r --arg t "$bundle_type" \
+              '(.referrers // .manifests // [])[] | select(.artifactType == $t) | .digest' <<<"$found")
+            if [[ "${#digests[@]}" -lt 1 ]]; then
+              echo "::error::no sigstore bundle hangs at $ref" >&2
+              exit 1
+            fi
+            for d in "${digests[@]}"; do
+              bmanifest="$(oras manifest fetch "${repo}@${d}")"
+              bdigest="$(jq -er '.layers[0].digest' <<<"$bmanifest")"
+              bundle="$(oras blob fetch --output - "${repo}@${bdigest}")"
+              jq -e --arg t "$bundle_type" '.mediaType == $t' <<<"$bundle" > /dev/null
+              jq -e '.dsseEnvelope.payload | @base64d | fromjson | .predicateType == "https://sigstore.dev/cosign/sign/v1"' <<<"$bundle" > /dev/null
+              jq -e '.verificationMaterial.timestampVerificationData.rfc3161Timestamps | length == 1' <<<"$bundle" > /dev/null
+              jq -e '.verificationMaterial.tlogEntries | length == 0' <<<"$bundle" > /dev/null
+              echo "bundle ok: ${repo}@${d}"
+            done
+          done
+
   # ----- trivy-image happy path (no findings against clean fixture) -----
   test-trivy-image-happy:
     needs: test-docker-build
@@ -1836,6 +2082,10 @@ jobs:
       - assert-docker-build-single-platform
       - test-docker-build-no-id-token
       - assert-docker-build-no-id-token
+      - test-package-keyless
+      - test-package-key
+      - assert-package-keyless
+      - assert-package-key
       - assert-flutter-release-has-apk-and-aab
       - assert-onboard-engines-agree
       - assert-secret-scan-git-mode

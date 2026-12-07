@@ -47,6 +47,7 @@ echo "cosign $*" >> "$ARGLOG"
   echo "cosign-registry-env=${REGISTRY_TOKEN:+set}"
   echo "cosign-oidc-token-env=[${ACTIONS_ID_TOKEN_REQUEST_TOKEN:+set}]"
   echo "cosign-oidc-url-env=[${ACTIONS_ID_TOKEN_REQUEST_URL:+set}]"
+  echo "cosign-sigstore-token-env=[${SIGSTORE_ID_TOKEN:+set}]"
 } >> "$ENVLOG"
 if [[ "${COSIGN_FAIL_ON:-}" == "$(grep -c '^cosign ' "$ARGLOG")" ]]; then
   echo "cosign: signing failed" >&2; exit 1
@@ -182,6 +183,15 @@ assert_no_secret_leak() {
   # cosign braucht Request-Token und -URL fuer den GitHub-Provider (sonst Device-Flow)
   [ "$(grep -c '^cosign-oidc-token-env=\[set\]$' "$ENVLOG")" -eq 3 ]
   [ "$(grep -c '^cosign-oidc-url-env=\[set\]$' "$ENVLOG")" -eq 3 ]
+}
+
+@test "keyless keeps a foreign SIGSTORE_ID_TOKEN away from cosign" {
+  # Ein gesetztes SIGSTORE_ID_TOKEN wuerde cosign statt des GitHub-Providers nutzen.
+  SIGSTORE_ID_TOKEN='foreign-sigstore-token' run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^cosign-sigstore-token-env=\[\]$' "$ENVLOG")" -eq 3 ]
+  [[ "$output" != *"foreign-sigstore-token"* ]]
+  refute_grep -qF -- "foreign-sigstore-token" "$ARGLOG"
 }
 
 @test "keyless stops at the guard for a private repository" {
@@ -406,6 +416,15 @@ url = "https://evil.invalid/' 'abc def' 'abc"x'; do
   refute_grep -q '^curl ' "$ARGLOG"
 }
 
+@test "key keeps a foreign SIGSTORE_ID_TOKEN away from cosign" {
+  use_key_mode
+  SIGSTORE_ID_TOKEN='foreign-sigstore-token' run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^cosign-sigstore-token-env=\[\]$' "$ENVLOG")" -eq 3 ]
+  [[ "$output" != *"foreign-sigstore-token"* ]]
+  refute_grep -qF -- "foreign-sigstore-token" "$ARGLOG"
+}
+
 @test "key decrypts with sops in a container that gets the age key by name" {
   use_key_mode
   run bash "$SCRIPT"
@@ -572,12 +591,14 @@ url = "https://evil.invalid/' 'abc def' 'abc"x'; do
   [ "$(grep -c ' discover ' "$ARGLOG")" -eq 5 ]
   [ "$(grep -c '^::notice::' <<<"$output")" -eq 2 ]
   [[ "$output" != *"::error::"* ]]
+  assert_no_secret_leak
 }
 
 @test "retries the bundle check after a failing discover" {
   DISCOVER_FAIL_UNTIL=2 run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$(grep -c ' discover ' "$ARGLOG")" -eq 5 ]
+  assert_no_secret_leak
 }
 
 @test "gives up after five attempts with the NoBundle message" {
@@ -587,6 +608,7 @@ url = "https://evil.invalid/' 'abc def' 'abc"x'; do
   # ein Versuch fuer S1, fuenf fuer S2, S3 wird nie erreicht
   [ "$(grep -c ' discover ' "$ARGLOG")" -eq 6 ]
   [ "$(grep -c '^::notice::' <<<"$output")" -eq 4 ]
+  assert_no_secret_leak
 }
 
 @test "gives up after five failing discover calls" {
@@ -594,6 +616,7 @@ url = "https://evil.invalid/' 'abc def' 'abc"x'; do
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::oras discover failed"* ]]
   [ "$(grep -c ' discover ' "$ARGLOG")" -eq 5 ]
+  assert_no_secret_leak
 }
 
 @test "waits attempt times two seconds between the attempts" {

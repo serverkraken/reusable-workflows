@@ -270,11 +270,25 @@ manifest_json() {
 
 @test "refuses a package that is not private in a private repository" {
   for v in null '' internal; do
+    # Jeder Lauf zaehlt fuer sich: ein Push aus einem frueheren Durchgang darf den
+    # Beleg nicht verdecken.
+    : > "$ARGLOG"
     REPO_PRIVATE=true PKG_VIS="$v" run bash "$SCRIPT"
     [ "$status" -eq 1 ]
     [[ "$output" == *"::error::package visibility is not private"* ]]
+    refute_grep -q ' push ' "$ARGLOG"
     [ ! -s "$GITHUB_OUTPUT" ]
   done
+}
+
+@test "only the status line HTTP 404 means a new package" {
+  # Der Fehlertext nennt 404 an anderer Stelle (Proxy-Seite, Request-ID): das ist
+  # kein neues Paket, sondern ein Lesefehler, und nichts darf gepusht werden.
+  REPO_PRIVATE=true GH_PKG_EXIT=1 PKG_STDERR='gh: upstream said HTTP 404 in a cached page, request 404-abc (HTTP 502)' run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::could not read package visibility"* ]]
+  refute_grep -q ' push ' "$ARGLOG"
+  [ ! -s "$GITHUB_OUTPUT" ]
 }
 
 @test "public repository allows a public package" {
