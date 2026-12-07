@@ -1,0 +1,9 @@
+# WEGWERF-PROBE (V10c Task 9 Step 0), wird vor dem Merge von PR B wieder entfernt.
+name: zz-probe-caller
+on:
+  pull_request:
+    paths: ['.github/workflows/zz-probe-*.yml']
+permissions: {}
+jobs:
+  local:
+    uses: ./.github/workflows/zz-probe-callee.yml

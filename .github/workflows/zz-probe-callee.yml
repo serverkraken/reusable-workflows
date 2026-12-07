@@ -1,0 +1,32 @@
+# WEGWERF-PROBE (V10c Task 9 Step 0): welcher Kontextwert nennt den Commit des aufgerufenen Workflows?
+# Wird vor dem Merge von PR B wieder entfernt.
+name: zz-probe-callee
+on:
+  workflow_call: {}
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kontextwerte
+        env:
+          JOB_CTX: ${{ toJSON(job) }}
+          JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
+          GH_JOB_WORKFLOW_SHA: ${{ github.job_workflow_sha }}
+          GH_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GH_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GH_SHA: ${{ github.sha }}
+        run: |
+          {
+            echo '## Probe Katalog-Ref'
+            echo '```'
+            echo "job=$JOB_CTX"
+            echo "job.workflow_sha=$JOB_WORKFLOW_SHA"
+            echo "job.workflow_ref=$JOB_WORKFLOW_REF"
+            echo "github.job_workflow_sha=$GH_JOB_WORKFLOW_SHA"
+            echo "github.workflow_sha=$GH_WORKFLOW_SHA"
+            echo "github.workflow_ref=$GH_WORKFLOW_REF"
+            echo "github.sha=$GH_SHA"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
