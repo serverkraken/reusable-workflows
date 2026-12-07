@@ -64,10 +64,11 @@ Fehler. Jeder Aufrufer nennt seine Rechte selbst: `contents: read`,
 
 **R3 – `id-token`.** Ein solcher Job muss `id-token: write` enthalten, es sei
 denn, er setzt `sign: false` **und** `attest: false` als Literale. Ein Ausdruck
-(`${{ inputs.sign }}`) oder ein fehlender Input zählt als signierend. Solange
-`docker-build.yml` den Workflow-Block mit `id-token: write` trägt, meldet R1
-einen Aufruf ohne `id-token` trotzdem; nutzbar ist die Variante erst, wenn der
-Workflow-Block entfallen ist.
+(`${{ inputs.sign }}`) oder ein fehlender Input zählt als signierend. Seit
+Stufe B trägt `docker-build.yml` keinen Workflow-Block mehr; die Jobs `sign` und
+`id-token-check` erben die Rechte des Aufrufers. Die Vereinigung aus R1 enthält
+damit kein `id-token`: Ein nicht signierender Aufruf ohne `id-token` besteht R1,
+und R3 allein lässt einen signierenden ohne `id-token` durchfallen.
 
 R2 und R3 gelten für die Katalog-Workflows und für die gerenderten Goldens
 (`tests/fixtures/onboard/*/expected/.github/workflows/*.yml`).
@@ -75,4 +76,7 @@ R2 und R3 gelten für die Katalog-Workflows und für die gerenderten Goldens
 **Ausnahme (N4).** Die Kommentarzeile `# gate: expects-missing-id-token`
 direkt über dem Job hebt R3 auf, nur in `.github/workflows/failure-paths-nightly.yml`
 (ein Test, der beweist, dass der Aufruf ohne `id-token` scheitert). Anderswo ist
-die Markierung selbst ein Fehler.
+die Markierung selbst ein Fehler, und ebenso eine veraltete: Über einem Job, der
+R3 gar nicht verletzt (mit `id-token: write`, mit `sign: false` und
+`attest: false` als Literalen oder ohne Aufruf von `docker-build.yml`), meldet
+das Gate „stale marker".

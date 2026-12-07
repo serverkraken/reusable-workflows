@@ -189,6 +189,74 @@ jobs:
           fi
           echo "single-platform path intact."
 
+  # ----- Aufruf ohne id-token (V10c, Stufe B) -----
+  #
+  # `docker-build.yml` traegt keinen Workflow-Rechteblock mehr. Ein Aufrufer,
+  # der `sign: false` und `attest: false` setzt, darf `id-token` deshalb
+  # weglassen. Mit dem alten Block endete genau dieser Lauf mit
+  # `startup_failure`: die Aufrufer-Rechte decken den Workflow-Block nicht,
+  # und der ganze Lauf wird beim Start abgewiesen. Dass der Aufruf jetzt durchlaeuft
+  # (kein startup_failure, `post-comment` gelaufen, `sign` uebersprungen), zeigt
+  # erst ein echter Lauf; actionlint erkennt den Unterschied nicht.
+  test-docker-build-no-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    secrets: inherit
+    with:
+      tag: ''
+      prerelease: true
+      context: tests/fixtures/minimal-go
+      dockerfile: tests/fixtures/minimal-go/Dockerfile
+      image_name: ${{ github.repository }}/test-fixture-noid
+      platforms: linux/amd64
+      sign: false
+      attest: false
+      sbom: false
+      runs_on_amd64: '["ubuntu-latest"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  assert-docker-build-no-id-token:
+    needs: test-docker-build-no-id-token
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - name: Assert post-comment ran and sign was skipped
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          CALLER: test-docker-build-no-id-token
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion}' | jq -s '.')
+          # Jobs eines aufgerufenen Workflows heissen "<Aufrufer> / <Jobname>".
+          conclusion_of() {
+            jq -r --arg n "$CALLER / $1" '[.[] | select(.name == $n)][0].conclusion // "absent"' <<<"$jobs"
+          }
+          post=$(conclusion_of "post-comment")
+          sign=$(conclusion_of "sign and publish moving tags")
+          check=$(conclusion_of "check id-token")
+          echo "post-comment=$post sign=$sign id-token-check=$check"
+          if [[ "$check" != "success" ]]; then
+            echo "::error::id-token-check did not succeed (got $check)" >&2
+            exit 1
+          fi
+          if [[ "$post" != "success" ]]; then
+            echo "::error::post-comment did not run to success (got $post) — the call without id-token did not complete" >&2
+            exit 1
+          fi
+          if [[ "$sign" != "skipped" && "$sign" != "absent" ]]; then
+            echo "::error::sign must be skipped for sign=false and attest=false (got $sign)" >&2
+            exit 1
+          fi
+
   # ----- attestation verification (proves the cosign attest step produced
   # a sigstore-bundled SLSA predicate at the OCI sidecar location) -----
   assert-attestation-verifies:
@@ -1741,6 +1809,8 @@ jobs:
       - test-docker-build-secret
       - assert-attestation-verifies
       - assert-docker-build-single-platform
+      - test-docker-build-no-id-token
+      - assert-docker-build-no-id-token
       - assert-flutter-release-has-apk-and-aab
       - assert-onboard-engines-agree
       - assert-secret-scan-git-mode

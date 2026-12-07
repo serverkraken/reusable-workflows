@@ -147,13 +147,26 @@ with:
 | input   | `ref`           | string  | no       | `''`                                           | Git ref (tag/branch/SHA) to check out before building. Release callers whose run creates the bump commit and tag (release-please) should pass the released tag; empty keeps the default event-SHA checkout. |
 | input   | `build_secret_repos` | string | no    | `''`                                           | Bare names of private org repositories (comma/newline-separated) the Dockerfile may read during the build. The build job mints a second App token restricted to `contents:read` on exactly these repos, right before the build, and passes it as BuildKit secret `github_token` (`RUN --mount=type=secret,id=github_token`). Never in a layer or the cache; revoked at job end. **Trust boundary:** any `RUN` that mounts it can print it — opting in trusts the Dockerfile with read access to those repos. Since v4.x. |
 | output  | `image_ref`     | string  | —        | —                                              | `ghcr.io/<image_name>:<tag>` |
-| output  | `moving_ref`    | string  | —        | —                                              | `ghcr.io/<image_name>:<moving_tag>`, or empty when the run published no moving tag. Pushed only after signing, so it always resolves to the same digest as `image_ref` |
+| output  | `moving_ref`    | string  | —        | —                                              | `ghcr.io/<image_name>:<moving_tag>`, or empty when the run published no moving tag. Pushed only after signing (job `sign`), so it always resolves to the same digest as `image_ref` |
 | output  | `digest`        | string  | —        | —                                              | Manifest-list digest `sha256:…` |
 | output  | `tag`           | string  | —        | —                                              | Final tag (auto-computed if input was empty) |
 | secret  | `release_please_app_client_id`  | — | **yes** | — | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |
 | secret  | `release_please_app_private_key`| — | **yes** | — | App private key for the catalog-checkout token (since v2.0.0) |
 | secret  | `dockerhub_username`            | — | no | — | Docker Hub username. Empty skips the login and base-image pulls fall back to anonymous — rate-limited **per egress IP**, which a whole runner pool shares. |
 | secret  | `dockerhub_token`               | — | no | — | Docker Hub PAT. See `dockerhub_username`. Authenticated pulls count against the **account** instead. |
+
+**Permissions (since V10c stage B).** The workflow has no workflow-level `permissions:` block. Jobs and their rights:
+
+| Job | Rights | Runs |
+|---|---|---|
+| `version` | `contents: read` | always |
+| `id-token-check` | none declared, inherits the caller | always; fails when `sign` or `attest` is set and the caller grants no `id-token: write` |
+| `build` (per arch) | `contents: read`, `packages: write` | after `version` |
+| `merge` | `contents: read`, `packages: write` | after `version`, `build`, `id-token-check`; pushes the version tag and the SBOM, and the moving tags when neither `sign` nor `attest` is set |
+| `sign` | none declared, inherits the caller (needs `id-token: write`) | only with `sign` or `attest`, after `merge`; signs, attests, then pushes the moving tags |
+| `post-comment` | `contents: read`, `pull-requests: write` | prerelease on `pull_request` |
+
+A call with `sign: false` and `attest: false` may omit `id-token: write`; every other call must grant it (gate R3, `docs/conventions/reusable-permissions.md`). The moving tags never point at an unsigned image when `sign` or `attest` is on: they are the last step of `sign`.
 
 ---
 

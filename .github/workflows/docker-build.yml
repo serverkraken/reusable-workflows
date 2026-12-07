@@ -140,17 +140,23 @@ on:
         description: >-
           Docker Hub PAT. Optional — see dockerhub_username.
 
-permissions:
-  contents: read
-  packages: write
-  id-token: write
-  pull-requests: write
+# Kein Workflow-Rechteblock (V10c, Stufe B): Jeder Job nennt seine Rechte selbst.
+# `version`, `build`, `merge` und `post-comment` tragen einen eigenen Block.
+# `id-token-check` und `sign` tragen keinen und erben damit die Rechte des
+# aufrufenden Jobs. Nur `sign` braucht `id-token: write` (cosign, keyless), und
+# nur wenn `sign` oder `attest` an ist. Ein Aufrufer mit `sign: false` und
+# `attest: false` darf `id-token` deshalb weglassen; sonst bricht `id-token-check`
+# ab, bevor ein Image veroeffentlicht wird. Gate (R3):
+# tests/conventions/check-reusable-permissions.py
 
 concurrency:
   # Include image_name so multiple callers building DIFFERENT images from the
   # same ref (e.g. integration tests building both minimal-go and with-cve
   # fixtures in parallel) don't cancel each other.
-  group: docker-build-${{ inputs.image_name || github.repository }}-${{ inputs.tag || github.ref }}
+  # In Self-CI (Katalog-PRs mit festem Fixture-Tag) zusaetzlich die Lauf-ID:
+  # parallele PRs verdraengen sich sonst gegenseitig. Adopter behalten die
+  # Gruppe unveraendert.
+  group: docker-build-${{ inputs.image_name || github.repository }}-${{ inputs.tag || github.ref }}${{ github.repository == 'serverkraken/reusable-workflows' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ inputs.prerelease }}
 
 jobs:
@@ -174,6 +180,8 @@ jobs:
     name: resolve tag
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
     timeout-minutes: ${{ inputs.timeout_minutes_merge }}
+    permissions:
+      contents: read
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       moving_tag: ${{ steps.resolve.outputs.moving_tag }}
@@ -305,6 +313,50 @@ jobs:
             echo "image_name=$IMG"
           } >> "$GITHUB_OUTPUT"
 
+  # Prueft VOR jeder Veroeffentlichung, ob der aufrufende Job `id-token: write`
+  # gewaehrt, wenn `sign` oder `attest` an ist. Der Job traegt bewusst keinen
+  # Rechteblock und keine Job-`if`: er erbt die Rechte des Aufrufers und laeuft
+  # immer, damit `merge` ohne `always()` von ihm abhaengen kann. Ohne Recht fehlt
+  # `ACTIONS_ID_TOKEN_REQUEST_URL`; cosign scheiterte sonst erst NACH dem
+  # Versions-Tag (siehe `merge`).
+  id-token-check:
+    name: check id-token
+    needs: version
+    runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
+    timeout-minutes: ${{ inputs.timeout_minutes_merge }}
+    steps:
+      # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
+      # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
+      # arbeiten. `fromJSON` oben faengt nur KAPUTTES JSON ab — `[]` ist
+      # gueltiges JSON und kommt hier an.
+      # Hintergrund und der gemessene Lauf: tests/conventions/check-runs-on-guard.py
+      - name: Reject an empty runs_on
+        # Fest auf den Workspace: der Waechter laeuft VOR dem Checkout, und ein
+        # Job-Ebene `defaults.run.working-directory` (goreleaser.yml) zeigt auf
+        # ein Verzeichnis, das es dann noch nicht gibt. Ohne diese Zeile
+        # scheitert der Schritt mit "No such file or directory", statt den Wert
+        # zu pruefen — gemessen an Lauf 33062297620.
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on_merge }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      - name: Require id-token for sign/attest
+        if: inputs.sign || inputs.attest
+        run: |
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "::error::sign/attest verlangt id-token: write im aufrufenden Job" >&2
+            echo "Der Aufruf von docker-build.yml muss id-token: write gewaehren, oder sign: false und attest: false setzen." >&2
+            exit 1
+          fi
+
   build:
     # Die Matrix-Werte gehoeren in den Namen: sonst heissen beide Laeufe
     # `build (linux/amd64)` bzw. `(linux/arm64)` nur ueber die
@@ -323,6 +375,9 @@ jobs:
             runs_on_input: runs_on_arm64
     runs-on: ${{ fromJSON(matrix.runs_on_input == 'runs_on_amd64' && inputs.runs_on_amd64 || inputs.runs_on_arm64) }}
     timeout-minutes: ${{ inputs.timeout_minutes_build }}
+    permissions:
+      contents: read
+      packages: write
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -354,7 +409,7 @@ jobs:
         # caller-supplied `platforms` is pasted into the shell SOURCE before
         # bash parses it, so a crafted value can close the `[[ ]]` and append
         # its own commands — executed on a long-lived self-hosted runner, in a
-        # job holding `packages: write` and `id-token: write`.
+        # job holding `packages: write`.
         env:
           PLATFORMS: ${{ inputs.platforms }}
           PLATFORM: ${{ matrix.platform }}
@@ -553,10 +608,16 @@ jobs:
     needs: [version, build]
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
     timeout-minutes: ${{ inputs.timeout_minutes_merge }}
+    permissions:
+      contents: read
+      packages: write
     outputs:
       image_ref: ${{ steps.compose.outputs.image_ref }}
       moving_ref: ${{ steps.compose.outputs.moving_ref }}
       digest: ${{ steps.merge_step.outputs.digest }}
+      # Fuer `sign`: der gebaute Commit und die noch ausstehenden beweglichen Tags.
+      source_sha: ${{ steps.source.outputs.sha }}
+      deferred_tag_args: ${{ steps.tags.outputs.deferred_tag_args }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -687,8 +748,8 @@ jobs:
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
 
       # Die beweglichen Tags werden hier NICHT mitgepusht. Sie kommen erst,
-      # nachdem Signatur und Attestation stehen — siehe den Zwei-Phasen-Block
-      # weiter unten.
+      # nachdem Signatur und Attestation stehen — im Job `sign`, oder, ohne
+      # sign und attest, im Schritt weiter unten.
       - name: Compose deferred tag list
         id: tags
         env:
@@ -716,7 +777,7 @@ jobs:
       # echten Tags. Ein Staging-Tag bliebe also fuer immer an jedem Release
       # kleben. Der Rest-Spalt ist damit der Versions-Tag waehrend der
       # Signaturphase; wer verifiziert, bekommt dort ein sauberes Nein, und
-      # schlaegt cosign fehl, ist der Job rot.
+      # schlaegt cosign fehl, ist der Job `sign` rot.
       - name: Create manifest list under the version tag and capture digest
         id: merge_step
         working-directory: /tmp/digests
@@ -790,71 +851,11 @@ jobs:
             echo "moving_ref=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install Cosign
-        if: inputs.sign || inputs.attest
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-
-      - name: Sign image
-        if: inputs.sign
-        env:
-          IMG: ghcr.io/${{ needs.version.outputs.image_name }}
-          DIGEST: ${{ steps.merge_step.outputs.digest }}
-        run: cosign sign --yes "$IMG@$DIGEST"
-
-      - name: Attest build provenance (cosign SLSA v0.2)
-        if: inputs.attest
-        env:
-          IMG: ghcr.io/${{ needs.version.outputs.image_name }}
-          DIGEST: ${{ steps.merge_step.outputs.digest }}
-          REPO: ${{ github.repository }}
-          # Der gebaute Ref/Commit, nicht der ausloesende — siehe den Schritt
-          # "Resolve the commit that was actually built".
-          REF: ${{ inputs.ref || github.ref }}
-          SHA: ${{ steps.source.outputs.sha }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          BUILD_STARTED="$(date -u -Iseconds)"
-          cat > predicate.json <<EOF
-          {
-            "buildType": "https://github.com/actions/runner/buildTypes/workflow/v1",
-            "builder": {
-              "id": "https://github.com/serverkraken/reusable-workflows/.github/workflows/docker-build.yml"
-            },
-            "invocation": {
-              "configSource": {
-                "uri": "git+https://github.com/${REPO}@${REF}",
-                "digest": {"sha1": "${SHA}"},
-                "entryPoint": ".github/workflows/docker-build.yml"
-              },
-              "parameters": {},
-              "environment": {}
-            },
-            "metadata": {
-              "buildInvocationId": "${REPO}/actions/runs/${RUN_ID}",
-              "buildStartedOn": "${BUILD_STARTED}",
-              "completeness": {"parameters": true, "environment": false, "materials": false},
-              "reproducible": false
-            },
-            "materials": [
-              {
-                "uri": "git+https://github.com/${REPO}@${REF}",
-                "digest": {"sha1": "${SHA}"}
-              }
-            ]
-          }
-          EOF
-          # Defensive: ensure variable expansion produced well-formed JSON.
-          jq empty predicate.json
-          cosign attest --yes --type slsaprovenance \
-            --predicate predicate.json "${IMG}@${DIGEST}"
-
-      # ----- Zwei-Phasen-Veroeffentlichung (Phase 2 von 2) ------------------
-      # Erst jetzt bekommen `latest` und der bewegliche Major-Tag ihren Zeiger.
-      # Der Digest ist derselbe wie in Phase 1 — ein Tag ist nur ein Verweis,
-      # also gilt die eben erzeugte Signatur unveraendert weiter.
-      - name: Publish moving tags onto the signed digest
-        if: steps.tags.outputs.deferred_tag_args != ''
+      # Ohne sign und attest gibt es nichts abzuwarten: die beweglichen Tags
+      # folgen sofort. Sonst uebernimmt sie der Job `sign`, erst nach Signatur
+      # und Attestation.
+      - name: Publish moving tags (no signing requested)
+        if: steps.tags.outputs.deferred_tag_args != '' && !(inputs.sign || inputs.attest)
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
           TAG_ARGS: ${{ steps.tags.outputs.deferred_tag_args }}
@@ -913,6 +914,161 @@ jobs:
             echo "| Attest | $(glyph_bool "$ATTEST") SLSA provenance |"
             echo "| SBOM | $(glyph_bool "$SBOM") SPDX-JSON |"
           } >> "$GITHUB_STEP_SUMMARY" || true
+
+  # Signatur, Attestation und bewegliche Tags (Phase 2 der Veroeffentlichung).
+  # Laeuft nur, wenn signiert oder attestiert wird, und erst nach `merge`. Kein
+  # Rechteblock: der Job erbt `id-token: write` vom aufrufenden Job (geprueft
+  # von `id-token-check`). Kein Checkout des Adopter-Repos; der gebaute Commit
+  # kommt als `source_sha` aus `merge`.
+  #
+  # Kein halber Zustand: `latest` und der Major-Tag entstehen als LETZTER
+  # Schritt dieses Jobs. Scheitert cosign, bleibt es beim Versions-Tag aus
+  # `merge`, und die beweglichen Tags zeigen weiter auf das vorige Image.
+  sign:
+    name: sign and publish moving tags
+    if: inputs.sign || inputs.attest
+    needs: [version, merge]
+    runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
+    timeout-minutes: ${{ inputs.timeout_minutes_merge }}
+    steps:
+      # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
+      # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
+      # arbeiten. `fromJSON` oben faengt nur KAPUTTES JSON ab — `[]` ist
+      # gueltiges JSON und kommt hier an.
+      # Hintergrund und der gemessene Lauf: tests/conventions/check-runs-on-guard.py
+      - name: Reject an empty runs_on
+        # Fest auf den Workspace: der Waechter laeuft VOR dem Checkout, und ein
+        # Job-Ebene `defaults.run.working-directory` (goreleaser.yml) zeigt auf
+        # ein Verzeichnis, das es dann noch nicht gibt. Ohne diese Zeile
+        # scheitert der Schritt mit "No such file or directory", statt den Wert
+        # zu pruefen — gemessen an Lauf 33062297620.
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on_merge }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
+            exit 1
+          fi
+
+      - name: Mint catalog-scoped App token
+        id: catalog-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: reusable-workflows
+      - name: Resolve catalog ref
+        # Self-CI: caller's SHA. Cross-repo: floating v4.
+        id: catalog-ref
+        env:
+          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
+          SELF_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$IS_SELF_CI" == "true" ]]; then
+            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
+          else
+            # renovate-marker: catalog-major-ref
+            echo "ref=v4" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout catalog for composite actions
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ steps.catalog-ref.outputs.ref }}
+          token: ${{ steps.catalog-token.outputs.token }}
+          path: .catalog
+      - name: Log in to GHCR
+        uses: ./.catalog/actions/ghcr-login
+
+      # Nur fuer die beweglichen Tags: `imagetools create` legt ueber
+      # `docker/setup-buildx-action` einen Builder an, der sein Image von
+      # Docker Hub zieht (siehe `merge`).
+      - name: Log in to Docker Hub
+        if: needs.merge.outputs.deferred_tag_args != ''
+        uses: ./.catalog/actions/dockerhub-login
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - if: needs.merge.outputs.deferred_tag_args != ''
+        uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Sign image
+        if: inputs.sign
+        env:
+          IMG: ghcr.io/${{ needs.version.outputs.image_name }}
+          DIGEST: ${{ needs.merge.outputs.digest }}
+        run: cosign sign --yes "$IMG@$DIGEST"
+
+      - name: Attest build provenance (cosign SLSA v0.2)
+        if: inputs.attest
+        env:
+          IMG: ghcr.io/${{ needs.version.outputs.image_name }}
+          DIGEST: ${{ needs.merge.outputs.digest }}
+          REPO: ${{ github.repository }}
+          # Der gebaute Ref/Commit, nicht der ausloesende — siehe den Schritt
+          # "Resolve the commit that was actually built".
+          REF: ${{ inputs.ref || github.ref }}
+          SHA: ${{ needs.merge.outputs.source_sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          BUILD_STARTED="$(date -u -Iseconds)"
+          cat > predicate.json <<EOF
+          {
+            "buildType": "https://github.com/actions/runner/buildTypes/workflow/v1",
+            "builder": {
+              "id": "https://github.com/serverkraken/reusable-workflows/.github/workflows/docker-build.yml"
+            },
+            "invocation": {
+              "configSource": {
+                "uri": "git+https://github.com/${REPO}@${REF}",
+                "digest": {"sha1": "${SHA}"},
+                "entryPoint": ".github/workflows/docker-build.yml"
+              },
+              "parameters": {},
+              "environment": {}
+            },
+            "metadata": {
+              "buildInvocationId": "${REPO}/actions/runs/${RUN_ID}",
+              "buildStartedOn": "${BUILD_STARTED}",
+              "completeness": {"parameters": true, "environment": false, "materials": false},
+              "reproducible": false
+            },
+            "materials": [
+              {
+                "uri": "git+https://github.com/${REPO}@${REF}",
+                "digest": {"sha1": "${SHA}"}
+              }
+            ]
+          }
+          EOF
+          # Defensive: ensure variable expansion produced well-formed JSON.
+          jq empty predicate.json
+          cosign attest --yes --type slsaprovenance \
+            --predicate predicate.json "${IMG}@${DIGEST}"
+
+      # ----- Zwei-Phasen-Veroeffentlichung (Phase 2 von 2) ------------------
+      # Erst jetzt bekommen `latest` und der bewegliche Major-Tag ihren Zeiger.
+      # Der Digest ist derselbe wie in Phase 1 — ein Tag ist nur ein Verweis,
+      # also gilt die eben erzeugte Signatur unveraendert weiter.
+      - name: Publish moving tags onto the signed digest
+        if: needs.merge.outputs.deferred_tag_args != ''
+        env:
+          IMG: ghcr.io/${{ needs.version.outputs.image_name }}
+          TAG_ARGS: ${{ needs.merge.outputs.deferred_tag_args }}
+          DIGEST: ${{ needs.merge.outputs.digest }}
+        run: |
+          # shellcheck disable=SC2086
+          docker buildx imagetools create $TAG_ARGS "$IMG@$DIGEST"
 
   post-comment:
     if: inputs.prerelease && github.event_name == 'pull_request'

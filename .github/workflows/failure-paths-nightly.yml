@@ -1468,6 +1468,73 @@ jobs:
           fi
           echo "docker-build-multi correctly failed for empty images array"
 
+  # ----- docker-build: sign ohne id-token (V10c, Stufe B) -----
+  # Der Aufruf signiert (`sign: true`), gewaehrt aber kein `id-token`. Der
+  # Workflow selbst startet (er traegt keinen Rechteblock mehr), `id-token-check`
+  # bricht ab, und `merge` laeuft nicht — es entsteht kein Versions-Tag und kein
+  # beweglicher Tag. Die Markierung nimmt genau diesen Aufruf von R3 aus, siehe
+  # docs/conventions/reusable-permissions.md.
+  # gate: expects-missing-id-token
+  test-docker-build-sign-no-id-token:
+    uses: ./.github/workflows/docker-build.yml
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: write
+    secrets: inherit
+    with:
+      tag: ''
+      prerelease: true
+      context: tests/fixtures/minimal-go
+      dockerfile: tests/fixtures/minimal-go/Dockerfile
+      image_name: ${{ github.repository }}/nightly-sign-no-id-token
+      platforms: linux/amd64
+      sign: true
+      attest: false
+      sbom: false
+      runs_on_amd64: '["ubuntu-latest"]'
+      runs_on_arm64: '["ubuntu-24.04-arm"]'
+      runs_on_merge: '["ubuntu-latest"]'
+
+  assert-docker-build-sign-no-id-token:
+    needs: test-docker-build-sign-no-id-token
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - name: Assert id-token-check failed and merge never ran
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          CALLER: test-docker-build-sign-no-id-token
+          RESULT: ${{ needs.test-docker-build-sign-no-id-token.result }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion}' | jq -s '.')
+          conclusion_of() {
+            jq -r --arg n "$CALLER / $1" '[.[] | select(.name == $n)][0].conclusion // "absent"' <<<"$jobs"
+          }
+          check=$(conclusion_of "check id-token")
+          merge=$(conclusion_of "merge manifest list")
+          echo "caller=$RESULT id-token-check=$check merge=$merge"
+          if [[ "$RESULT" != "failure" ]]; then
+            echo "::error::expected the call to fail, got result=$RESULT" >&2
+            exit 1
+          fi
+          if [[ "$check" != "failure" ]]; then
+            echo "::error::expected id-token-check to fail, got $check" >&2
+            exit 1
+          fi
+          if [[ "$merge" != "skipped" && "$merge" != "absent" ]]; then
+            echo "::error::merge must not run after a failed id-token-check, got $merge" >&2
+            exit 1
+          fi
+          echo "docker-build: sign without id-token stopped at id-token-check, nothing published"
+
   # ----- goreleaser: fail-path -----
   # Fixture has a deliberately broken .goreleaser.yaml (version: 99,
   # unknown top-level key, invalid build targets). Atom exits non-zero
@@ -1961,6 +2028,7 @@ jobs:
       - assert-semantic-release-submodule-replace
       - assert-cleanup-images-fail
       - assert-docker-build-multi-fail
+      - assert-docker-build-sign-no-id-token
       - assert-goreleaser-fail
       - assert-helm-publish-fail
       - assert-helm-render-broken

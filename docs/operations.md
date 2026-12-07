@@ -210,7 +210,9 @@ The atom callers in `ci.yml`, `prerelease.yml`, and `release.yml` ship with expl
 | `prerelease.yml :: scan` | `contents: read`, `security-events: write`, `packages: read`, `actions: read` |
 | `release.yml :: release` | union of all of the above (orchestrator runs every sub-atom) |
 
-Every job that calls `docker-build.yml` carries its own block. The gate `check-reusable-permissions.py` rejects a call without `permissions:` (R2). A call may omit `id-token: write` only when `sign` and `attest` are literal `false` (R3); while `docker-build.yml` still carries the workflow-level `id-token: write`, such a call ends in `startup_failure` anyway. `docker-build.yml` needs neither `attestations` nor `artifact-metadata` (signing and attestation run through cosign).
+Every job that calls `docker-build.yml` carries its own block. The gate `check-reusable-permissions.py` rejects a call without `permissions:` (R2). A call may omit `id-token: write` only when `sign` and `attest` are literal `false` (R3). `docker-build.yml` has no workflow-level block since V10c stage B: `version`, `build`, `merge` and `post-comment` carry their own, while `id-token-check` and `sign` carry none and inherit the calling job's rights. A call that signs without `id-token: write` therefore starts, and `id-token-check` stops it before anything is published (`sign/attest verlangt id-token: write im aufrufenden Job`).
+
+**Residual risk of hand-written callers.** The gate reads callers in this repo and the rendered goldens. A caller written by hand in an adopter repo that sets `sign: ${{ … }}` or leaves the default and omits `id-token: write` is only caught at run time, by `id-token-check`. The `build` jobs run in parallel to that check and push untagged digests before it fails; no version tag and no moving tag exist at that point. `docker-build.yml` needs neither `attestations` nor `artifact-metadata` (signing and attestation run through cosign).
 
 These are the maxima the atoms ever request; if you tighten any of them, the corresponding feature breaks (e.g. dropping `security-events: write` silently disables SARIF upload).
 
