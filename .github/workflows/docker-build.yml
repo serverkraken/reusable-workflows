@@ -78,6 +78,17 @@ on:
         required: false
         type: number
         default: 60
+      catalog_ref:
+        description: >-
+          Commit (40 hex digits) of the catalog from which the jobs check out
+          their composite actions. Empty = as before: the caller's SHA in the
+          catalog's own CI, the floating major tag `v4` everywhere else. Set by
+          atoms that pin their own catalog commit (package.yml), so the nested
+          build runs no code from a moving tag. Anything but 40 hex digits
+          fails the job.
+        required: false
+        type: string
+        default: ''
       ref:
         description: >-
           Git ref (tag/branch/SHA) to check out before building. Callers
@@ -253,13 +264,20 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Self-CI: caller's SHA. Cross-repo: floating v4. See trivy-fs.yml for rationale.
+        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v4. See trivy-fs.yml for rationale.
         id: catalog-ref
         env:
           IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
           SELF_SHA: ${{ github.sha }}
+          INPUT_CATALOG_REF: ${{ inputs.catalog_ref }}
         run: |
-          if [[ "$IS_SELF_CI" == "true" ]]; then
+          if [[ -n "$INPUT_CATALOG_REF" ]]; then
+            if [[ ! "$INPUT_CATALOG_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::catalog_ref must be a 40 digit commit hash" >&2
+              exit 1
+            fi
+            echo "ref=$INPUT_CATALOG_REF" >> "$GITHUB_OUTPUT"
+          elif [[ "$IS_SELF_CI" == "true" ]]; then
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
@@ -453,14 +471,21 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Self-CI: caller's SHA. Cross-repo: floating v4.
+        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v4.
         if: steps.check.outputs.selected == 'true'
         id: catalog-ref
         env:
           IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
           SELF_SHA: ${{ github.sha }}
+          INPUT_CATALOG_REF: ${{ inputs.catalog_ref }}
         run: |
-          if [[ "$IS_SELF_CI" == "true" ]]; then
+          if [[ -n "$INPUT_CATALOG_REF" ]]; then
+            if [[ ! "$INPUT_CATALOG_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::catalog_ref must be a 40 digit commit hash" >&2
+              exit 1
+            fi
+            echo "ref=$INPUT_CATALOG_REF" >> "$GITHUB_OUTPUT"
+          elif [[ "$IS_SELF_CI" == "true" ]]; then
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
@@ -684,13 +709,20 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Self-CI: caller's SHA. Cross-repo: floating v4. See trivy-fs.yml for rationale.
+        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v4. See trivy-fs.yml for rationale.
         id: catalog-ref
         env:
           IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
           SELF_SHA: ${{ github.sha }}
+          INPUT_CATALOG_REF: ${{ inputs.catalog_ref }}
         run: |
-          if [[ "$IS_SELF_CI" == "true" ]]; then
+          if [[ -n "$INPUT_CATALOG_REF" ]]; then
+            if [[ ! "$INPUT_CATALOG_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::catalog_ref must be a 40 digit commit hash" >&2
+              exit 1
+            fi
+            echo "ref=$INPUT_CATALOG_REF" >> "$GITHUB_OUTPUT"
+          elif [[ "$IS_SELF_CI" == "true" ]]; then
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref
@@ -1095,13 +1127,20 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Self-CI: caller's SHA. Cross-repo: floating v4.
+        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v4.
         id: catalog-ref
         env:
           IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
           SELF_SHA: ${{ github.sha }}
+          INPUT_CATALOG_REF: ${{ inputs.catalog_ref }}
         run: |
-          if [[ "$IS_SELF_CI" == "true" ]]; then
+          if [[ -n "$INPUT_CATALOG_REF" ]]; then
+            if [[ ! "$INPUT_CATALOG_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::catalog_ref must be a 40 digit commit hash" >&2
+              exit 1
+            fi
+            echo "ref=$INPUT_CATALOG_REF" >> "$GITHUB_OUTPUT"
+          elif [[ "$IS_SELF_CI" == "true" ]]; then
             echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
           else
             # renovate-marker: catalog-major-ref

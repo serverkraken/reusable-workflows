@@ -4,20 +4,25 @@
 # Blockskalar-Regel (einruecken bis zur ersten flacheren Zeile) reicht, und in
 # CI ist keine YAML-Bibliothek vorhanden.
 #
-# Aufruf: extract-run-body.py <workflow.yml> <step-id>
+# Aufruf: extract-run-body.py <workflow.yml> <step-id> [<n>]
+# <n> (ab 0) waehlt das n-te Vorkommen, wenn mehrere Jobs dieselbe Schritt-ID tragen.
 import sys
 
-if len(sys.argv) != 3:
-    sys.exit("usage: extract-run-body.py <workflow.yml> <step-id>")
+if len(sys.argv) not in (3, 4):
+    sys.exit("usage: extract-run-body.py <workflow.yml> <step-id> [<n>]")
 
 path, step_id = sys.argv[1], sys.argv[2]
+nth = int(sys.argv[3]) if len(sys.argv) == 4 else 0
 lines = open(path).read().splitlines()
 
 start = None
+seen = 0
 for i, line in enumerate(lines):
     if line.strip() == f"id: {step_id}":
-        start = i
-        break
+        if seen == nth:
+            start = i
+            break
+        seen += 1
 if start is None:
     sys.exit(f"step with `id: {step_id}` not found")
 

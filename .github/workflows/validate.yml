@@ -27,7 +27,8 @@ jobs:
         # only the lint metadata is stale.
         #
         # job.workflow_sha / job.workflow_ref: the `job` context of actionlint
-        # v1.7.12 lacks both properties. In a called workflow they carry the
+        # v1.7.12 lacks both properties (the pattern binds to the `job` context
+        # type, so a typo elsewhere is still reported). In a called workflow they carry the
         # commit and the file@ref of that workflow (measured in a probe run;
         # package.yml reads them in the step `catalog-ref`).
         run: |
@@ -37,7 +38,7 @@ jobs:
           ./actionlint \
             -ignore 'input "client-id" is not defined in action "actions/create-github-app-token@v3"' \
             -ignore 'missing input "app-id" which is required by action "actions/create-github-app-token@v3"' \
-            -ignore 'property "workflow_(sha|ref)" is not defined in object type'
+            -ignore 'property "workflow_(sha|ref)" is not defined in object type \{check_run_id: '
 
   yamllint:
     runs-on: ubuntu-latest

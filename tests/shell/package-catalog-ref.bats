@@ -100,3 +100,20 @@ assert_refused() {
   run run_body "$SHA" "$WF@refs/tags/v1 ::error::x"
   assert_refused
 }
+
+@test "catalog-ref refuses a newline in the ref so no output line can be injected" {
+  run run_body "$SHA" "$WF@refs/tags/v1"$'\n'"catalog_sha=$SHA"
+  assert_refused
+}
+
+@test "catalog-ref lets a branch ref and a commit ref through (the summary warns)" {
+  # Zugelassen, weil die Self-CI des Katalogs so aufruft; die Zusammenfassung des
+  # Atoms warnt, dass solche Pakete serverkraken-public nicht bestehen.
+  run run_body "$SHA" "$WF@refs/heads/main"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$WORK/out")" == *"catalog_ref=refs/heads/main"* ]]
+  : > "$WORK/out"
+  run run_body "$SHA" "$WF@$SHA"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "$WORK/out")" == *"catalog_ref=$SHA"* ]]
+}

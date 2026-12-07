@@ -285,6 +285,10 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      # Nur die Bedingung, nicht der Schluessel: `secrets` gibt es im `if` eines
+      # Schritts nicht.
+      HAS_SOPS_AGE_KEY: ${{ secrets.sops_age_key != '' }}
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       prefix: ${{ steps.resolve.outputs.prefix }}
@@ -342,15 +346,38 @@ jobs:
           CHECK_TOKEN: '0'
         run: bash .catalog/scripts/package-guard.sh
 
+      # Schluessel-Modus: Secret und Schluesseldatei muessen VOR dem ersten Build da
+      # sein. Sonst entstuenden unsignierte Artefakte unter dem Release-Tag.
+      - name: Check signing prerequisites
+        id: signing-prereq
+        if: inputs.signing == 'key'
+        env:
+          KEY_FILE: ${{ inputs.key_file }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_SOPS_AGE_KEY" != "true" ]]; then
+            echo "::error::signing: key verlangt das Secret sops_age_key (age-Schluessel zu key_file)" >&2
+            exit 1
+          fi
+          if [[ ! "$KEY_FILE" =~ ^[A-Za-z0-9._/-]+$ || ! -f "$KEY_FILE" ]]; then
+            echo "::error::key_file fehlt im aufrufenden Repo oder enthaelt unzulaessige Zeichen" >&2
+            exit 1
+          fi
+
       - name: Resolve tag and image prefix
         id: resolve
         env:
+          GAME: ${{ inputs.game }}
           INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_PREFIX: ${{ inputs.image_prefix }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+          if [[ ! "$GAME" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]; then
+            echo "::error::game muss ein kleingeschriebener Name aus a-z, 0-9 und - sein" >&2
+            exit 1
+          fi
           tag="${INPUT_TAG:-$REF_NAME}"
           prefix="${INPUT_PREFIX:-$REPOSITORY}"
           prefix="${prefix,,}"
@@ -376,10 +403,12 @@ jobs:
 
   # Die beiden Images entstehen ohne Signatur und ohne Attestation: beides macht
   # package.yml selbst, mit einer Identitaet (ein SAN fuer alle drei Digests).
+  # `catalog_ref` bindet auch den geschachtelten Build an den Katalog-Commit von
+  # package.yml; ohne ihn lueden dessen Jobs ihre Actions vom beweglichen `v4`.
   # Jobblock ohne OIDC-Recht: docker-build prueft bei sign/attest dort ein Token.
   build-game:
     name: build game image
-    needs: plan
+    needs: [guard, plan]
     uses: ./.github/workflows/docker-build.yml
     permissions:
       contents: read
@@ -393,6 +422,7 @@ jobs:
     with:
       tag: ${{ needs.plan.outputs.tag }}
       prerelease: false
+      catalog_ref: ${{ needs.guard.outputs.catalog_sha }}
       image_name: ${{ needs.plan.outputs.prefix }}/game
       dockerfile: ${{ inputs.game_dockerfile }}
       context: ${{ inputs.game_context }}
@@ -406,7 +436,7 @@ jobs:
 
   build-adapter:
     name: build adapter image
-    needs: plan
+    needs: [guard, plan]
     uses: ./.github/workflows/docker-build.yml
     permissions:
       contents: read
@@ -420,6 +450,7 @@ jobs:
     with:
       tag: ${{ needs.plan.outputs.tag }}
       prerelease: false
+      catalog_ref: ${{ needs.guard.outputs.catalog_sha }}
       image_name: ${{ needs.plan.outputs.prefix }}/adapter
       dockerfile: ${{ inputs.adapter_dockerfile }}
       context: ${{ inputs.adapter_context }}
@@ -488,7 +519,12 @@ jobs:
           fi
 
       # RUNNER_TEMP statt /tmp: auf einem self-hosted Runner liegt nur _work auch
-      # fuer die Container des dind-Sidecars bereit.
+      # fuer die Container des dind-Sidecars bereit. Ein eigenes Unterverzeichnis,
+      # weil der oras-Container es beschreibbar bekommt: RUNNER_TEMP selbst enthaelt
+      # die Datei-Kommandos des Runners (GITHUB_OUTPUT).
+      - name: Prepare package directory
+        run: mkdir -p "$RUNNER_TEMP/package"
+
       - name: Fill digests into the manifest
         env:
           MANIFEST: ${{ inputs.manifest }}
@@ -498,13 +534,13 @@ jobs:
           YQ_IMAGE: ${{ inputs.yq_image }}
           GAME_DIGEST: ${{ needs.build-game.outputs.digest }}
           ADAPTER_DIGEST: ${{ needs.build-adapter.outputs.digest }}
-          OUT: ${{ runner.temp }}/package.yaml
+          OUT: ${{ runner.temp }}/package/package.yaml
         run: bash .catalog/scripts/package-manifest.sh fill
 
       - name: Publish package artifact
         id: publish
         env:
-          FILE: ${{ runner.temp }}/package.yaml
+          FILE: ${{ runner.temp }}/package/package.yaml
           REF: ghcr.io/${{ needs.plan.outputs.prefix }}/package
           TAG: ${{ needs.plan.outputs.tag }}
           ORAS_IMAGE: ${{ inputs.oras_image }}
@@ -545,7 +581,8 @@ jobs:
           fi
 
       # Kein Checkout des Aufrufer-Repos: der Job haelt das OIDC-Recht und fuehrt
-      # nur Katalog-Code aus.
+      # nur Katalog-Code aus. Einzige Ausnahme ist das Image `oras_image` des
+      # Aufrufers (Bundle-Nachweis): es sieht weder das OIDC-Token noch einen Mount.
       - name: Mint catalog-scoped App token
         id: catalog-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
@@ -722,10 +759,16 @@ jobs:
             exit 1
           fi
 
+      # Die Warnung und `trustPolicy: serverkraken-public` folgen den Bedingungen der
+      # Pruefkette im Kern fuer keyless: Ereignis push, Ref ein voller Tag vX.Y.Z (kein
+      # Zusatz wie -rc1), Eingabe `tag` leer oder gleich dem gepushten Tag, Katalog-Ref
+      # des Aufrufers ein voller Tag. Tests: tests/shell/package-summary.bats
       - name: Summary
+        id: summary
         env:
           GAME: ${{ inputs.game }}
           MODE: ${{ inputs.signing }}
+          INPUT_TAG: ${{ inputs.tag }}
           TAG: ${{ needs.plan.outputs.tag }}
           VERSION: ${{ needs.plan.outputs.version }}
           PREFIX: ${{ needs.plan.outputs.prefix }}
@@ -740,9 +783,25 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           set -uo pipefail
+          tag_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          reasons=()
+          if [[ "$MODE" == "keyless" ]]; then
+            [[ "$EVENT_NAME" == "push" ]] || reasons+=("das Ereignis ist kein push")
+            if [[ "$REF" == refs/tags/* && "${REF#refs/tags/}" =~ $tag_re ]]; then
+              [[ -z "$INPUT_TAG" || "$INPUT_TAG" == "${REF#refs/tags/}" ]] \
+                || reasons+=("die Eingabe tag weicht vom gepushten Tag ab")
+            else
+              reasons+=("der Ref des Laufs ist kein Tag refs/tags/vX.Y.Z")
+            fi
+            if [[ ! ( "$CATALOG_REF" == refs/tags/* && "${CATALOG_REF#refs/tags/}" =~ $tag_re ) ]]; then
+              reasons+=("der Aufrufer pinnt den Katalog nicht auf einen vollen Tag (@vX.Y.Z)")
+            fi
+          fi
           result="✓ signed and published"
           if [[ -z "$SIGNED_MODE" ]]; then
             result="✗ not signed"
+          elif [[ "${#reasons[@]}" -gt 0 ]]; then
+            result="▲ signed, but not accepted by serverkraken-public"
           fi
           for r in $RESULTS; do
             if [[ "$r" == "failure" || "$r" == "cancelled" ]]; then
@@ -751,25 +810,27 @@ jobs:
           done
           if [[ "$MODE" == "keyless" ]]; then
             identity="https://github.com/serverkraken/reusable-workflows/.github/workflows/package.yml@${CATALOG_REF:-<ref>}"
-            policy="serverkraken-public"
-          else
+          elif [[ "$KEY_FILE" =~ ^[A-Za-z0-9._/-]+$ ]]; then
             identity="— (key signature: ${KEY_FILE})"
-            policy="<your private trust policy>"
+          else
+            identity="— (key signature)"
           fi
           {
             echo "## package"
             echo
             echo "**Tool:** cosign ${COSIGN_VERSION}"
-            echo "**Game:** \`${GAME}\` \`${TAG:-—}\`"
+            echo "**Game:** \`${GAME//[^A-Za-z0-9._-]/?}\` \`${TAG:-—}\`"
             echo "**Mode:** \`${MODE}\`"
             echo "**Result:** ${result}"
             echo
-            echo "| Artifact | Reference |"
-            echo "|----------|-----------|"
-            echo "| package | \`ghcr.io/${PREFIX}/package@${PACKAGE_DIGEST:-—}\` |"
-            echo "| game | \`ghcr.io/${PREFIX}/game@${GAME_DIGEST:-—}\` |"
-            echo "| adapter | \`ghcr.io/${PREFIX}/adapter@${ADAPTER_DIGEST:-—}\` |"
-            echo
+            if [[ -n "$PREFIX" ]]; then
+              echo "| Artifact | Reference |"
+              echo "|----------|-----------|"
+              echo "| package | \`ghcr.io/${PREFIX}/package@${PACKAGE_DIGEST:-—}\` |"
+              echo "| game | \`ghcr.io/${PREFIX}/game@${GAME_DIGEST:-—}\` |"
+              echo "| adapter | \`ghcr.io/${PREFIX}/adapter@${ADAPTER_DIGEST:-—}\` |"
+              echo
+            fi
             echo "**Expected signer identity:** \`${identity}\`"
             echo
             if [[ -n "$SIGNED_MODE" ]]; then
@@ -777,18 +838,25 @@ jobs:
               echo
               echo '```yaml'
               echo "spec:"
-              echo "  game: ${GAME}"
+              echo "  game: \"${GAME//[^A-Za-z0-9._-]/?}\""
               echo "  version: \"${VERSION}\""
               echo "  artifact:"
               echo "    ref: ghcr.io/${PREFIX}/package"
               echo "    digest: ${PACKAGE_DIGEST}"
-              echo "  trustPolicy: ${policy}"
+              if [[ "$MODE" != "keyless" ]]; then
+                echo "  trustPolicy: <your private trust policy>"
+              elif [[ "${#reasons[@]}" -eq 0 ]]; then
+                echo "  trustPolicy: serverkraken-public"
+              fi
               echo '```'
               echo
-              echo "The pins above are authoritative; a re-run creates a new package digest."
+              echo "Maßgeblich sind diese Pins; ein Wiederholungslauf erzeugt einen neuen Paket-Digest."
             fi
-            if [[ "$EVENT_NAME" != "push" || "$REF" != refs/tags/v*.*.* ]]; then
+            if [[ "${#reasons[@]}" -gt 0 ]]; then
               echo
-              echo "> ▲ This run is not a push of a \`refs/tags/v*.*.*\` tag: the package does not pass serverkraken-public."
+              echo "> ▲ Dieses Paket besteht serverkraken-public nicht:"
+              for reason in "${reasons[@]}"; do
+                echo "> - ${reason}"
+              done
             fi
           } >> "$GITHUB_STEP_SUMMARY" || true
