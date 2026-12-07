@@ -32,7 +32,7 @@ func packageRepo(t *testing.T, renderedAgainst, onDisk string) string {
 	}
 	writeFile(t, filepath.Join(repo, packageCaller), onDisk)
 	files[packageCaller] = "sha256:" + hashString(string(domain.MaskCatalogTag(packageCaller, []byte(callerAt(renderedAgainst, callerPermissions)))))
-	lock := domain.OnboardLock{SchemaVersion: 1, CatalogVersion: "v4", RenderedAgainst: renderedAgainst, Files: files}
+	lock := domain.OnboardLock{SchemaVersion: 1, CatalogVersion: "v5", RenderedAgainst: renderedAgainst, Files: files}
 	raw, err := json.Marshal(lock)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func driftPackage(t *testing.T, repo, rendered string) (domain.DriftResult, *fak
 	files[packageCaller] = rendered
 	renderer := &fakeRenderer{files: files}
 	res, err := (Service{Detector: &fakeDetector{profile: []byte(`{"schema_version":1}`)}, Renderer: renderer}).Drift(
-		context.Background(), Request{TargetPath: repo, CatalogPath: t.TempDir(), CurrentVersion: "v4"})
+		context.Background(), Request{TargetPath: repo, CatalogPath: t.TempDir(), CurrentVersion: "v5"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,30 +56,30 @@ func driftPackage(t *testing.T, repo, rendered string) (domain.DriftResult, *fak
 
 func TestDriftIgnoresTheCatalogTagInPackageCaller(t *testing.T) {
 	// Renovate hat die Zeile auf den naechsten vollen Tag gehoben.
-	repo := packageRepo(t, "v4.40.0", callerAt("v4.41.0", callerPermissions))
-	res, renderer := driftPackage(t, repo, callerAt("v4.40.0", callerPermissions))
+	repo := packageRepo(t, "v5.0.0", callerAt("v5.1.0", callerPermissions))
+	res, renderer := driftPackage(t, repo, callerAt("v5.0.0", callerPermissions))
 	if res.Status != domain.DriftClean || len(res.Modified) != 0 || res.RenderError != "" {
 		t.Fatalf("res=%+v", res)
 	}
-	// Drift rendert mit dem Tag aus dem Lock, nicht mit dem Major-Pin: sonst
+	// Drift rendert mit dem Tag aus dem Lock, nicht mit dem Major-Pin (v5): sonst
 	// scheiterte das Rendern am Pflicht-Tag des Aufrufers.
-	if renderer.pin != "v4" || renderer.against != "v4.40.0" {
+	if renderer.pin != "v5" || renderer.against != "v5.0.0" {
 		t.Fatalf("pin=%q against=%q", renderer.pin, renderer.against)
 	}
 }
 
 func TestDriftStillSeesOtherChangesInPackageCaller(t *testing.T) {
 	// Dieselbe Datei, Tag gehoben UND Rechte geaendert: die Maske trifft nur den Tag.
-	changed := callerAt("v4.41.0", callerPermissions+"      actions: write\n")
-	repo := packageRepo(t, "v4.40.0", changed)
-	res, _ := driftPackage(t, repo, callerAt("v4.40.0", callerPermissions))
+	changed := callerAt("v5.1.0", callerPermissions+"      actions: write\n")
+	repo := packageRepo(t, "v5.0.0", changed)
+	res, _ := driftPackage(t, repo, callerAt("v5.0.0", callerPermissions))
 	if res.Status != domain.DriftModified || !reflect.DeepEqual(res.Modified, []string{packageCaller}) {
 		t.Fatalf("res=%+v", res)
 	}
 
 	// Auch ein Tag, der kein voller Tag mehr ist, bleibt sichtbar.
-	repo = packageRepo(t, "v4.40.0", callerAt("v4", callerPermissions))
-	res, _ = driftPackage(t, repo, callerAt("v4.40.0", callerPermissions))
+	repo = packageRepo(t, "v5.0.0", callerAt("v5", callerPermissions))
+	res, _ = driftPackage(t, repo, callerAt("v5.0.0", callerPermissions))
 	if res.Status != domain.DriftModified {
 		t.Fatalf("Major-Tag unbemerkt: %+v", res)
 	}
@@ -88,8 +88,8 @@ func TestDriftStillSeesOtherChangesInPackageCaller(t *testing.T) {
 func TestDriftPackageCallerStaleAgainstTheCatalogTemplate(t *testing.T) {
 	// Der Adopter ist lock-sauber (nur der Tag wich ab), der Katalog rendert die
 	// Vorlage aber inzwischen anders: stale-lock, nicht clean.
-	repo := packageRepo(t, "v4.40.0", callerAt("v4.41.0", callerPermissions))
-	res, _ := driftPackage(t, repo, callerAt("v4.40.0", callerPermissions+"      attestations: write\n"))
+	repo := packageRepo(t, "v5.0.0", callerAt("v5.1.0", callerPermissions))
+	res, _ := driftPackage(t, repo, callerAt("v5.0.0", callerPermissions+"      attestations: write\n"))
 	if res.Status != domain.DriftStaleLock || !reflect.DeepEqual(res.Modified, []string{packageCaller}) {
 		t.Fatalf("res=%+v", res)
 	}
@@ -97,9 +97,9 @@ func TestDriftPackageCallerStaleAgainstTheCatalogTemplate(t *testing.T) {
 
 func TestDriftMasksNoOtherFile(t *testing.T) {
 	// release.yml traegt dieselbe Zeile, wird aber nicht maskiert.
-	line := "uses: serverkraken/reusable-workflows/.github/workflows/package.yml@v4.40.0\n"
-	repo := packageRepo(t, "v4.40.0", callerAt("v4.40.0", callerPermissions))
-	writeFile(t, filepath.Join(repo, ".github/workflows/ci.yml"), strings.Replace(line, "v4.40.0", "v4.41.0", 1))
+	line := "uses: serverkraken/reusable-workflows/.github/workflows/package.yml@v5.0.0\n"
+	repo := packageRepo(t, "v5.0.0", callerAt("v5.0.0", callerPermissions))
+	writeFile(t, filepath.Join(repo, ".github/workflows/ci.yml"), strings.Replace(line, "v5.0.0", "v5.1.0", 1))
 	lockFile := filepath.Join(repo, lockPath)
 	lock, err := readLock(lockFile)
 	if err != nil {
@@ -108,7 +108,7 @@ func TestDriftMasksNoOtherFile(t *testing.T) {
 	lock.Files[".github/workflows/ci.yml"] = "sha256:" + hashString(line)
 	raw, _ := json.Marshal(lock)
 	writeFile(t, lockFile, string(raw))
-	res, _ := driftPackage(t, repo, callerAt("v4.40.0", callerPermissions))
+	res, _ := driftPackage(t, repo, callerAt("v5.0.0", callerPermissions))
 	if res.Status != domain.DriftModified || !reflect.DeepEqual(res.Modified, []string{".github/workflows/ci.yml"}) {
 		t.Fatalf("res=%+v", res)
 	}

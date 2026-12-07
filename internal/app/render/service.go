@@ -98,8 +98,10 @@ func (s Service) Render(ctx context.Context, req Request) error {
 	// Der Aufrufer von package.yml pinnt den Katalog mit vollem Tag: das SAN der
 	// Signatur traegt diesen Ref (Kern-ADR-0123). Ein Major-Tag oder eine SHA
 	// liesse jedes Paket in der Kette scheitern, also gar nicht erst rendern.
-	if profile.Workflows != nil && profile.Workflows.Package != nil && !fullTagRe.MatchString(renderedAgainst) {
-		return fmt.Errorf("workflows.package needs rendered_against to be a full catalog tag (vX.Y.Z), got %q", renderedAgainst)
+	if hasPackage(profile) {
+		if err := checkPackageCallerTag(req.PinVersion, renderedAgainst); err != nil {
+			return err
+		}
 	}
 	if err := writeContext(contextPath, req.PinVersion, renderedAgainst, rawProfile); err != nil {
 		return err
@@ -479,6 +481,23 @@ func renderedAt(now func() time.Time) string {
 	return now().UTC().Format(time.RFC3339)
 }
 
+// checkPackageCallerTag prueft den Katalog-Tag, den der Aufrufer von package.yml
+// schreibt. Form: voller Tag. Dazu, wenn der Pin ein Major-Tag (`v5`) ist: der
+// Major-Teil muss zum Pin passen, sonst riefe der Aufrufer einen Tag, der den
+// Workflow nicht kennt, obwohl der Rest des Repos dem Pin folgt. Ist der Pin
+// kein Major-Tag, gilt nur die Formpruefung.
+func checkPackageCallerTag(pin, renderedAgainst string) error {
+	if !fullTagRe.MatchString(renderedAgainst) {
+		return fmt.Errorf("workflows.package needs rendered_against to be a full catalog tag (vX.Y.Z), got %q", renderedAgainst)
+	}
+	if m := majorTagRe.FindStringSubmatch(pin); m != nil {
+		if major := strings.SplitN(strings.TrimPrefix(renderedAgainst, "v"), ".", 2)[0]; major != m[1] {
+			return fmt.Errorf("workflows.package: rendered_against %q does not belong to the pinned major %s", renderedAgainst, pin)
+		}
+	}
+	return nil
+}
+
 func hasPackage(profile domain.Profile) bool {
 	return profile.Workflows != nil && profile.Workflows.Package != nil
 }
@@ -545,7 +564,10 @@ func jobIDSlug(path string) string {
 	return notJobIDChar.ReplaceAllString(s, "-")
 }
 
-var fullTagRe = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+var (
+	fullTagRe  = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	majorTagRe = regexp.MustCompile(`^v(\d+)$`)
+)
 
 var notJobIDChar = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 

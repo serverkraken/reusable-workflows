@@ -27,9 +27,10 @@ concurrency:
 
 jobs:
   package:
-    # Voller Tag ist Pflicht, nie SHA, nie `@v4`: das SAN der Signatur traegt
-    # diesen Ref (Kern-ADR-0123). Renovate hebt die Zeile auf den naechsten
-    # vollen Tag; der Drift-Vergleich ignoriert den Tag.
+    # Voller Tag ist Pflicht, nie SHA, nie Major-Tag (nie `@v5`, immer der
+    # volle Tag): das SAN der Signatur traegt diesen Ref (Kern-ADR-0123).
+    # Renovate hebt die Zeile auf den naechsten vollen Tag; der Drift-Vergleich
+    # ignoriert den Tag.
     uses: serverkraken/reusable-workflows/.github/workflows/package.yml@{{ .rendered_against }}
     permissions:
       contents: read
