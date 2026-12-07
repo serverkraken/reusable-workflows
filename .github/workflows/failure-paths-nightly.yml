@@ -1558,7 +1558,7 @@ jobs:
       signing: keyless
       tag: v0.0.1
       manifest: tests/fixtures/arena-package/package.badversion.yaml
-      image_prefix: serverkraken/reusable-workflows/test-package-key
+      image_prefix: serverkraken/reusable-workflows/test-package-badversion
       game_dockerfile: tests/fixtures/arena-package/game/Containerfile
       game_context: tests/fixtures/arena-package/game
       adapter_dockerfile: tests/fixtures/arena-package/adapter/Containerfile

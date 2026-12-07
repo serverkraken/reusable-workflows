@@ -12,10 +12,10 @@ compatibility:
     - v1
 images:
   - name: server
-    ref: ghcr.io/serverkraken/reusable-workflows/test-package-key/game@<GAME_DIGEST>
+    ref: ghcr.io/serverkraken/reusable-workflows/test-package-badversion/game@<GAME_DIGEST>
     role: server
   - name: adapter
-    ref: ghcr.io/serverkraken/reusable-workflows/test-package-key/adapter@<ADAPTER_DIGEST>
+    ref: ghcr.io/serverkraken/reusable-workflows/test-package-badversion/adapter@<ADAPTER_DIGEST>
     role: adapter
 process:
   command:
