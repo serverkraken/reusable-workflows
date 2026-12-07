@@ -12,9 +12,10 @@ Freigegeben wie empfohlen; so sind sie im Design umgesetzt:
 - **Rechte von `docker-build.yml`:** zwei Stufen (siehe unten), damit kein blockloser Job die breiten Workflow-Rechte eines Aufrufers erbt.
 - **Tag-Ruleset** `release-tags` nur in Repos mit `workflows.package`.
 - **Aufräumen:** Signatur-Fallback-Tags bleiben, solange ihr Subjekt existiert.
-- **Skript-Herkunft:** die Skripte kommen vom selben Commit wie der aufgerufene Workflow, nie von einem beweglichen Major-Tag (`v4`).
+- **Skript-Herkunft:** die Skripte kommen vom selben Commit wie der aufgerufene Workflow, nie von einem beweglichen Tag.
 - **Schlüssel ohne cosign-Passwort:** geschützt nur durch SOPS mit einem age-Schlüssel im Repo-Secret; cosign liest ihn aus der Umgebung (`env://`), nie aus einer Datei.
 - **Aufruferzeile `package.yml@vX.Y.Z`:** Renovate hebt sie auf den nächsten vollen Tag, nie SHA, ohne Automerge.
+- **Major v5:** Der Katalog-Release mit `package.yml` und `docker-build.yml` Stufe B erscheint als Major v5, nicht v4. v4-Aufrufer bleiben unberührt; Renovate hebt einzelne Repos auf v5, sobald ihre CI grün ist.
 
 ## Vertrag des Atoms `package.yml`
 
@@ -86,7 +87,7 @@ Die Logik liegt in Skripten mit bats-Tests (Katalog-Konvention):
 
 **Ziel der Herkunft:** Die Skripte kommen vom selben Commit wie der aufgerufene `package.yml`, nie von einem beweglichen Tag. Der Inline-Schritt `catalog-ref` in `guard` bestimmt diesen Commit und gibt ihn als `catalog_sha` aus. Jeder Job mit Katalog-Checkout (`guard`, `plan`, `publish`, `sign-*`) checkt den Katalog genau dort aus und bricht ab, wenn `git -C .catalog rev-parse HEAD` davon abweicht. `sign-keyless` gleicht zusätzlich den OIDC-Claim `job_workflow_sha` mit `catalog_sha` ab, bevor cosign läuft.
 
-**Offen:** Ob der Runner den Commit des aufgerufenen Workflows liefert, ist noch nicht belegt. Die Kandidaten: (a) ein Kontextwert des Workflows (`job.workflow_sha`); (b) der Ref aus der Aufruferdatei, aufgelöst zu seinem Commit; bei einem lokalen Self-CI-Aufruf `./…` der Wert `github.sha`. Lässt sich keiner belegen, bringt der Fallback die Skripte inline in `package.yml`. Die Einzelheiten folgen bei Bedarf. Ob der Mechanismus im ersten echten Paket-Lauf hält, zeigt sich dort.
+**Offen:** Ob der Runner den Commit des aufgerufenen Workflows liefert, ist noch nicht belegt. Die Kandidaten: (a) ein Kontextwert des Workflows (`job.workflow_sha`); (b) eine `uses:`-Zeile mit vollem Tag aus der Aufruferdatei (`…/package.yml@vX.Y.Z`), aufgelöst zu ihrem Commit; bei einem lokalen Self-CI-Aufruf `./…` der Wert `github.sha`. Lässt sich keiner belegen, bringt der Fallback die Skripte inline in `package.yml`. Die Einzelheiten folgen bei Bedarf. Ob der Mechanismus im ersten echten Paket-Lauf hält, zeigt sich dort.
 
 **Skript-Schnittstelle:** Jedes Skript verlangt `PACKAGE_API=1` und bricht ab, wenn die Variable fehlt oder ungleich `1` ist. Eine inkompatible Schnittstelle zwischen Workflow und Skripten fällt damit laut auf, statt still falsch zu laufen.
 
@@ -141,7 +142,7 @@ Concurrency des Atoms: `package-${{ github.repository }}-${{ inputs.tag || githu
   - Bewegliche Tags setzt `sign`, wenn signiert oder attestiert wird; sonst setzt sie `merge`.
   - `sign` signiert, attestiert und setzt danach die beweglichen Tags, ohne Checkout des Aufrufer-Repos und ohne SBOM.
 
-Restrisiko bis Release B: Ein handgeschriebener Aufrufer ohne Jobblock bekommt in `sign` und `id-token-check` die breiten Rechte seines Workflows. Vor Release B wird jede Fundstelle von `docker-build.yml@` im Default-Branch jedes Org-Repos geprüft. Jede Fundstelle trägt im selben Job einen `permissions:`-Block. Die Liste (Repo, Datei, Job, Block ja/nein) geht in den PR. Erwartet wird, dass keine Fundstelle ohne Block bleibt. Ist die Liste nicht leer, gibt es kein Release B, außer ein Repo wird namentlich ausgenommen.
+Restrisiko: Ein handgeschriebener Aufrufer ohne Jobblock bekommt in `sign` und `id-token-check` die breiten Rechte seines Workflows. Das betrifft nur Aufrufer, die auf v5 gehoben werden, ohne dass ihr Job einen Block trägt; v4-Aufrufer bleiben unberührt. Bedingung für Release B (v5): Jede Fundstelle von `docker-build.yml@` im Default-Branch jedes Org-Repos trägt im selben Job einen `permissions:`-Block mit höchstens `contents: read`, `packages: write`, `id-token: write`, `pull-requests: write`. Die Liste (Repo, Datei, Job, Block ja/nein) geht in den PR. Erwartet wird, dass keine Fundstelle ohne Block bleibt. Bleibt eine übrig, gibt es zwei Wege: das Repo wird nachgezogen (Block ergänzen), oder Soenne nimmt es namentlich aus; ohne einen der beiden Wege gibt es kein Release B.
 
 ## Aufräumen (`cleanup-images.yml`)
 
@@ -151,11 +152,11 @@ Ein Tag `sha256-<hex>` (mit oder ohne `.sig`, `.att`, `.sbom`) bleibt, solange d
 
 - **`workflows.package`** im Manifest (`.github/onboard.yml`): `game` (`^[a-z][a-z0-9-]{0,62}$`), `signing` (`keyless` oder `key`), optional `manifest`, `platforms`, `adapter_build_secret_repos`, `key_file` (Pflicht genau bei `signing: key`, sonst verboten) und `images.game`/`images.adapter` mit `dockerfile` und `context` (Standard-Kontext: Verzeichnis des Dockerfiles).
 - Repo mit `workflows.package` ist **eine** Wurzelkomponente (`path: .`, `release_please_type: simple`). Paket-Dockerfiles stehen in keiner anderen Komponente. Zusammen mit mehr als einer Komponente im Manifest ist das ein Parserfehler.
-- **Vorlage `package.yml.tmpl`:** Workflow `name: package`, `on: push: tags: ['v*.*.*']`, `concurrency: {group: package-${{ github.ref }}, cancel-in-progress: false}`, ein Job `package` mit `uses: serverkraken/reusable-workflows/.github/workflows/package.yml@<rendered_against>`. Das Rendern scheitert, wenn der Wert nicht `^v\d+\.\d+\.\d+$` ist. Kein SHA, kein `@v4`: Das SAN trägt diesen Ref.
+- **Vorlage `package.yml.tmpl`:** Workflow `name: package`, `on: push: tags: ['v*.*.*']`, `concurrency: {group: package-${{ github.ref }}, cancel-in-progress: false}`, ein Job `package` mit `uses: serverkraken/reusable-workflows/.github/workflows/package.yml@<rendered_against>`. Das Rendern scheitert, wenn der Wert nicht `^v\d+\.\d+\.\d+$` ist. Kein SHA, kein Major-Tag (nie `@v5`, immer der volle Tag): Das SAN trägt diesen Ref.
   - Öffentliches Repo (`keyless`): Rechte `contents: read`, `packages: write`, `pull-requests: write`, `id-token: write`; `secrets: inherit`.
   - Privates Repo (`key`): dieselben Rechte **ohne** `id-token`; explizite Secrets mit `sops_age_key: ${{ secrets.SOPS_AGE_KEY }}`.
-  - Kommentar in der Vorlage: „Voller Tag ist Pflicht, nie SHA, nie `@v4`: das SAN der Signatur trägt diesen Ref (Kern-ADR-0123). Renovate hebt die Zeile auf den nächsten vollen Tag; der Drift-Vergleich ignoriert den Tag.“
-- **Besitz der Aufruferzeile:** Renovate hebt `package.yml@vX.Y.Z` auf den jeweils nächsten vollen Tag, nie SHA, ohne Automerge. Die Regel liegt außerhalb des Katalogs, im Renovate-Preset der Org: Manager `github-actions`, Paket `serverkraken/reusable-workflows`, Datei `.github/workflows/package.yml`, `pinDigests: false`, `automerge: false`, sonst nach der Automerge-Regel der Org. Der Drift-Vergleich ersetzt in dieser einen `uses:`-Zeile nur `@v\d+\.\d+\.\d+` auf beiden Seiten durch `@vX.Y.Z`. Ein Wechsel auf SHA, Branch oder `@v4` bleibt als Drift sichtbar, ebenso jede andere Änderung der Datei, etwa an `permissions:`.
+  - Kommentar in der Vorlage: „Voller Tag ist Pflicht, nie SHA, nie Major-Tag (nie `@v5`, immer der volle Tag): das SAN der Signatur trägt diesen Ref (Kern-ADR-0123). Renovate hebt die Zeile auf den nächsten vollen Tag; der Drift-Vergleich ignoriert den Tag.“
+- **Besitz der Aufruferzeile:** Renovate hebt `package.yml@vX.Y.Z` auf den jeweils nächsten vollen Tag, nie SHA, ohne Automerge. Die Regel liegt außerhalb des Katalogs, im Renovate-Preset der Org: Manager `github-actions`, Paket `serverkraken/reusable-workflows`, Datei `.github/workflows/package.yml`, `pinDigests: false`, `automerge: false`. Die Regel steht im Preset **nach** der Automerge-Regel für `github-actions`, damit sie gewinnt (spätere Regeln überstimmen frühere). Ohne `pinDigests: false` pinnt Renovate die Zeile auf `@<sha> # vX.Y.Z`, was das SAN bräche. Der Drift-Vergleich ersetzt in dieser einen `uses:`-Zeile nur `@v\d+\.\d+\.\d+` auf beiden Seiten durch `@vX.Y.Z`. Ein Wechsel auf SHA, Branch oder einen Major-Tag wie `@v5` bleibt als Drift sichtbar, ebenso ein angehängter Kommentar (die Maske erkennt nur `…package.yml@vX.Y.Z` am Zeilenende, alles andere ist `modified`), ebenso jede andere Änderung der Datei, etwa an `permissions:`.
 - Das Paket-Repo bekommt die `release-please-config.json` mit `extra-files` für das Manifest (`type: generic`). Ein reines Paket-Repo rendert kein `cleanup.yml`.
 - Bash-Onboarding sagt bei `workflows.package` laut ab; die Go-Engine übernimmt.
 
@@ -166,7 +167,7 @@ Beim Onboarding legt die Go-Engine in Repos mit `workflows.package` ein Ruleset 
 ## Tests
 
 - **bats** je Skript: Wahrheitstabelle des Wächters, Manifest-Regeln, Publish-Selbstprüfung, Signatur-Ablauf mit gestubbten `cosign`/`docker`/`oras`/`gh`/`curl`. Der Schlüssel darf nie in der Ausgabe stehen, und nach dem Lauf entsteht keine Datei.
-- **catalog-ref:** Fälle für vollen Tag, lokalen Self-CI-Aufruf `./…` (nimmt `github.sha`), Branch- und SHA-Ref, `@v4`, zwei Aufrufe in einer Datei, Aufruf außerhalb des Katalogs. Die Aufruferdatei-Fälle gelten nur bei Mechanismus (b).
+- **catalog-ref:** Fälle für vollen Tag, lokalen Self-CI-Aufruf `./…` (nimmt `github.sha`), Branch- und SHA-Ref, Major-Tag (`@v5`), zwei Aufrufe in einer Datei, Aufruf außerhalb des Katalogs. Die Aufruferdatei-Fälle gelten nur bei Mechanismus (b).
 - **Go:** Parser, Komponentenerkennung, Renderer, Drift mit Tag-Maske (inklusive Gegenprobe: andere Änderungen bleiben sichtbar), Ruleset-Abgleich. Golden-Dateien unter `tests/fixtures/onboard/arena-package/`.
 - **Schlüssel-Fixture:** ein Wegwerf-age-Schlüssel als Katalog-Secret `PACKAGE_TEST_AGE_KEY`; der verschlüsselte Wegwerf-cosign-Schlüssel liegt als Fixture im Repo, der Klartext nie.
 - **Integration (Katalog-CI):** `test-package-keyless` mit `id-token` und `test-package-key` ohne `id-token`. Beide prüfen Bundles und Signaturen. Die Gegenprobe: `cosign verify` mit der Identität `docker-build.yml` am Spiel-Image muss scheitern, damit kein zweites SAN im Spiel-Image steht. `test-docker-build-no-id-token` belegt Stufe B.
