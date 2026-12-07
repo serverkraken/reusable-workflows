@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.0.1](https://github.com/serverkraken/reusable-workflows/compare/v5.0.0...v5.0.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **catalog:** Standard-Katalog-Ref v4 auf v5 ([#488](https://github.com/serverkraken/reusable-workflows/issues/488)) ([79b5de1](https://github.com/serverkraken/reusable-workflows/commit/79b5de10206b234ab381c455c47c3f5a547abd5d))
+
 ## [5.0.0](https://github.com/serverkraken/reusable-workflows/compare/v4.40.0...v5.0.0) (2026-12-07)
 
 
