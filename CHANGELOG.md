@@ -1,5 +1,16 @@
 # Changelog
 
+## [5.0.0](https://github.com/serverkraken/reusable-workflows/compare/v4.40.0...v5.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **package:** Paket-Workflow für Arena-Pakete, Release v5 (V10c) ([#486](https://github.com/serverkraken/reusable-workflows/issues/486))
+
+### Features
+
+* **package:** Paket-Workflow für Arena-Pakete, Release v5 (V10c) ([#486](https://github.com/serverkraken/reusable-workflows/issues/486)) ([5c9f864](https://github.com/serverkraken/reusable-workflows/commit/5c9f8644dbae48c4167def79e2bc7a837ab932a7))
+
 ## [4.40.0](https://github.com/serverkraken/reusable-workflows/compare/v4.39.0...v4.40.0) (2026-12-06)
 
 
