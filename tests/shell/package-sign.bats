@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# shellcheck disable=SC2030,SC2031  # jeder @test laeuft in einer Subshell, Exporte sind Absicht
 
 bats_require_minimum_version 1.5.0
 
@@ -44,6 +45,8 @@ echo "cosign $*" >> "$ARGLOG"
   echo "cosign-password=[${COSIGN_PASSWORD-unset}]"
   echo "cosign-sops-env=${SOPS_AGE_KEY:+set}"
   echo "cosign-registry-env=${REGISTRY_TOKEN:+set}"
+  echo "cosign-oidc-token-env=[${ACTIONS_ID_TOKEN_REQUEST_TOKEN:+set}]"
+  echo "cosign-oidc-url-env=[${ACTIONS_ID_TOKEN_REQUEST_URL:+set}]"
 } >> "$ENVLOG"
 if [[ "${COSIGN_FAIL_ON:-}" == "$(grep -c '^cosign ' "$ARGLOG")" ]]; then
   echo "cosign: signing failed" >&2; exit 1
@@ -55,8 +58,14 @@ EOF
 echo "docker $*" >> "$ARGLOG"
 cat >> "$STDINLOG"
 case "$*" in
+  "pull "*)
+    [[ "${PULL_EXIT:-0}" -eq 0 ]] || exit "$PULL_EXIT" ;;
   *" decrypt "*)
-    echo "sops-age-env=${SOPS_AGE_KEY:+set}" >> "$ENVLOG"
+    {
+      echo "sops-age-env=${SOPS_AGE_KEY:+set}"
+      echo "sops-registry-env=[${REGISTRY_TOKEN:+set}]"
+      echo "sops-oidc-env=[${ACTIONS_ID_TOKEN_REQUEST_TOKEN:+set}]"
+    } >> "$ENVLOG"
     if [[ "${SOPS_EXIT:-0}" -ne 0 ]]; then
       echo "sops: failed to decrypt" >&2
       [[ -z "${SOPS_PARTIAL:-}" ]] || { printf '%s\n' "$KEY_TEXT"; printf '%s\n' "$KEY_TEXT" >&2; }
@@ -64,17 +73,26 @@ case "$*" in
     fi
     printf '%s\n' "${SOPS_OUT-$KEY_TEXT}" ;;
   *" discover "*)
-    echo "discover-key-env=${COSIGN_PRIVATE_KEY:+set}" >> "$ENVLOG"
-    echo "discover-sops-env=${SOPS_AGE_KEY:+set}" >> "$ENVLOG"
+    {
+      echo "discover-key-env=${COSIGN_PRIVATE_KEY:+set}"
+      echo "discover-sops-env=${SOPS_AGE_KEY:+set}"
+      echo "discover-oidc-env=[${ACTIONS_ID_TOKEN_REQUEST_TOKEN:+set}]"
+    } >> "$ENVLOG"
+    # Zaehler ueber alle Subjects: die ersten DISCOVER_FAIL_UNTIL Aufrufe scheitern,
+    # die ersten NOBUNDLE_UNTIL Aufrufe liefern eine leere Liste.
+    n=$(cat "$DISCOVERCOUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$DISCOVERCOUNT"
     [[ "${DISCOVER_EXIT:-0}" -eq 0 ]] || exit "$DISCOVER_EXIT"
-    if [[ -n "${NOBUNDLE_FOR:-}" && "$*" == *"$NOBUNDLE_FOR"* ]]; then
-      printf '{"manifests":[]}\n'
+    [[ "$n" -gt "${DISCOVER_FAIL_UNTIL:-0}" ]] || exit 1
+    if [[ "$n" -le "${NOBUNDLE_UNTIL:-0}" ]]; then
+      printf '{"reference":"x","referrers":[]}\n'
+    elif [[ -n "${NOBUNDLE_FOR:-}" && "$*" == *"$NOBUNDLE_FOR"* ]]; then
+      printf '{"reference":"x","referrers":[]}\n'
     elif [[ -n "${WRONGTYPE_FOR:-}" && "$*" == *"$WRONGTYPE_FOR"* ]]; then
-      printf '{"manifests":[{"artifactType":"application/vnd.other+json","digest":"sha256:%064d"}]}\n' 0
+      printf '{"reference":"x","referrers":[{"artifactType":"application/vnd.other+json","digest":"sha256:%064d"}]}\n' 0
     elif [[ -n "${OLDKEY_FOR:-}" && "$*" == *"$OLDKEY_FOR"* ]]; then
-      printf '{"referrers":[{"artifactType":"%s","digest":"sha256:%064d"}]}\n' "$BUNDLE_MT" 0
-    else
       printf '{"manifests":[{"artifactType":"%s","digest":"sha256:%064d"}]}\n' "$BUNDLE_MT" 0
+    else
+      printf '{"reference":"x","referrers":[{"artifactType":"%s","digest":"sha256:%064d"}]}\n' "$BUNDLE_MT" 0
     fi ;;
   *) echo "docker stub: unexpected args: $*" >&2; exit 99 ;;
 esac
@@ -82,18 +100,24 @@ EOF
   cat > "$BINDIR/curl" <<'EOF'
 #!/usr/bin/env bash
 echo "curl $*" >> "$ARGLOG"
+echo "curl-registry-env=[${REGISTRY_TOKEN:+set}]" >> "$ENVLOG"
 cat >> "$STDINLOG"
 [[ "${CURL_EXIT:-0}" -eq 0 ]] || exit "$CURL_EXIT"
 printf '%s' "$CURL_BODY"
 EOF
-  chmod +x "$BINDIR/cosign" "$BINDIR/docker" "$BINDIR/curl"
+  cat > "$BINDIR/sleep" <<'EOF'
+#!/usr/bin/env bash
+echo "sleep $*" >> "$ARGLOG"
+EOF
+  chmod +x "$BINDIR/cosign" "$BINDIR/docker" "$BINDIR/curl" "$BINDIR/sleep"
+  DISCOVERCOUNT="$LOGDIR/discovercount"; export DISCOVERCOUNT
 
   export PATH="$BINDIR:$PATH"
   export RUNNER_TEMP="$TESTDIR/runner" TMPDIR="$TESTDIR/tmp"
   export PACKAGE_API=1 MODE=keyless CHECK_TOKEN=1
   export VISIBILITY=public PRIVATE=false
-  export ID_TOKEN_URL='https://token.example.invalid/idtoken?api-version=2.0'
-  export ACTIONS_ID_TOKEN_REQUEST_URL="$ID_TOKEN_URL"
+  export ACTIONS_ID_TOKEN_REQUEST_URL='https://token.example.invalid/idtoken?api-version=2.0'
+  export BUNDLE_RETRY_STEP=0
   export ACTIONS_ID_TOKEN_REQUEST_TOKEN="$REQ_TOKEN"
   export CATALOG_SHA="$CATALOG_COMMIT"
   export ORAS_IMAGE='ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'
@@ -123,7 +147,8 @@ set_claims() {
 }
 
 use_key_mode() {
-  export MODE=key VISIBILITY=private PRIVATE=true ID_TOKEN_URL=''
+  export MODE=key VISIBILITY=private PRIVATE=true
+  unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
 }
 
 sign_calls() { grep -c '^cosign sign ' "$ARGLOG" || true; }
@@ -153,7 +178,10 @@ assert_no_secret_leak() {
   refute_grep -q -e '--key' -e '--recursive' -e '--signing-config' "$ARGLOG"
   # kein Schluesselmaterial im keyless-Pfad, kein Registry-Token im Prozess von cosign
   [ "$(grep -c '^cosign-key-sha=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855$' "$ENVLOG")" -eq 3 ]
-  refute_grep -q 'cosign-registry-env=set' "$ENVLOG"
+  refute_grep -q -e 'cosign-registry-env=set' -e 'cosign-sops-env=set' "$ENVLOG"
+  # cosign braucht Request-Token und -URL fuer den GitHub-Provider (sonst Device-Flow)
+  [ "$(grep -c '^cosign-oidc-token-env=\[set\]$' "$ENVLOG")" -eq 3 ]
+  [ "$(grep -c '^cosign-oidc-url-env=\[set\]$' "$ENVLOG")" -eq 3 ]
 }
 
 @test "keyless stops at the guard for a private repository" {
@@ -168,12 +196,35 @@ assert_no_secret_leak() {
 @test "the guard gets the CHECK_TOKEN and the token URL of the caller" {
   # Regel 6 des Waechters: Schluesselmodus, privat, Aufrufer gewaehrt id-token
   use_key_mode
-  export ID_TOKEN_URL='https://token.example.invalid/idtoken?api-version=2.0'
+  export ACTIONS_ID_TOKEN_REQUEST_URL='https://token.example.invalid/idtoken?api-version=2.0'
   run bash "$SCRIPT"
   [ "$status" -eq 1 ]
   [[ "$output" == *"::error::private Repos gewähren kein id-token: write (Vorlage)"* ]]
   no_cosign_call
   [[ "$output" != *"token.example.invalid"* ]]
+}
+
+@test "the guard runs without secrets and gets the token URL from the runner variable" {
+  local d="$TESTDIR/guarddir"
+  mkdir -p "$d"
+  cp "$SCRIPT" "$d/package-sign.sh"
+  cat > "$d/package-guard.sh" <<'EOF'
+#!/usr/bin/env bash
+{
+  echo "guard-registry-env=[${REGISTRY_TOKEN:+set}]"
+  echo "guard-sops-env=[${SOPS_AGE_KEY:+set}]"
+  echo "guard-oidc-token-env=[${ACTIONS_ID_TOKEN_REQUEST_TOKEN:+set}]"
+  echo "guard-id-url=[${ID_TOKEN_URL-unset}]"
+  echo "guard-check-token=[${CHECK_TOKEN-unset}]"
+} >> "$ENVLOG"
+EOF
+  ID_TOKEN_URL='https://caller-supplied.invalid/x' run bash "$d/package-sign.sh"
+  [ "$status" -eq 0 ]
+  grep -qx 'guard-registry-env=\[\]' "$ENVLOG"
+  grep -qx 'guard-sops-env=\[\]' "$ENVLOG"
+  grep -qx 'guard-oidc-token-env=\[\]' "$ENVLOG"
+  grep -qxF 'guard-id-url=[https://token.example.invalid/idtoken?api-version=2.0]' "$ENVLOG"
+  grep -qx 'guard-check-token=\[1\]' "$ENVLOG"
 }
 
 @test "keyless refuses a private repository by OIDC claim" {
@@ -241,9 +292,25 @@ assert_no_secret_leak() {
 @test "keyless fetches the token with the audience and sends the request token only on stdin" {
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  grep -qF -- "https://token.example.invalid/idtoken?api-version=2.0&audience=sigstore" "$ARGLOG"
+  grep -qxF -- "curl -fsS --max-time 30 --config - https://token.example.invalid/idtoken?api-version=2.0&audience=sigstore" "$ARGLOG"
+  grep -qx 'curl-registry-env=\[\]' "$ENVLOG"
   refute_grep -qF -- "$REQ_TOKEN" "$ARGLOG"
   grep -qF -- "$REQ_TOKEN" "$STDINLOG"
+}
+
+@test "keyless appends the audience with a question mark when the URL has no query" {
+  export ACTIONS_ID_TOKEN_REQUEST_URL='https://token.example.invalid/idtoken'
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qxF -- "curl -fsS --max-time 30 --config - https://token.example.invalid/idtoken?audience=sigstore" "$ARGLOG"
+}
+
+@test "keyless refuses a shortened job_workflow_sha" {
+  set_claims "{\"job_workflow_sha\":\"${CATALOG_COMMIT:0:12}\",\"repository_visibility\":\"public\"}"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::Skripte stammen nicht vom Commit des aufgerufenen package.yml"* ]]
+  no_cosign_call
 }
 
 @test "keyless refuses a token URL that is not https" {
@@ -324,20 +391,50 @@ url = "https://evil.invalid/' 'abc def' 'abc"x'; do
   [ "$(grep -c "^cosign-key-sha=$KEY_SHA\$" "$ENVLOG")" -eq 3 ]
   [ "$(grep -c '^cosign-password=\[\]$' "$ENVLOG")" -eq 3 ]
   refute_grep -q -e 'cosign-sops-env=set' -e 'cosign-registry-env=set' "$ENVLOG"
+  [ "$(grep -c '^cosign-oidc-token-env=\[\]$' "$ENVLOG")" -eq 3 ]
+  [ "$(grep -c '^cosign-oidc-url-env=\[\]$' "$ENVLOG")" -eq 3 ]
+}
+
+@test "key hides the OIDC variables from cosign even when the caller grants id-token" {
+  export MODE=key VISIBILITY=public PRIVATE=false
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^cosign-oidc-token-env=\[\]$' "$ENVLOG")" -eq 3 ]
+  [ "$(grep -c '^cosign-oidc-url-env=\[\]$' "$ENVLOG")" -eq 3 ]
+  [ "$(grep -c '^discover-oidc-env=\[\]$' "$ENVLOG")" -eq 3 ]
+  grep -qx 'sops-oidc-env=\[\]' "$ENVLOG"
+  refute_grep -q '^curl ' "$ARGLOG"
 }
 
 @test "key decrypts with sops in a container that gets the age key by name" {
   use_key_mode
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  local line
-  line="$(grep ' decrypt ' "$ARGLOG")"
-  [[ "$line" == *" -e SOPS_AGE_KEY "* ]]
-  [[ "$line" == *"$SOPS_IMAGE decrypt --input-type json --output-type binary "* ]]
-  [[ "$line" == *"cosign.key.sops.json" ]]
-  [[ "$line" == *"--user $(id -u):$(id -g)"* ]]
+  # ganze Zeile: kein weiteres -e, Mount nur lesend, Dateiname mit ./ (nie als Option)
+  grep -qxF -- "docker run --rm -i -e SOPS_AGE_KEY --user $(id -u):$(id -g) -v $TESTDIR/work:/workspace:ro -w /workspace $SOPS_IMAGE decrypt --input-type json --output-type binary ./cosign.key.sops.json" "$ARGLOG"
+  [ "$(grep '^docker ' "$ARGLOG" | grep -c ' -e ')" -eq 1 ]
+  grep -qxF -- "docker pull -q $SOPS_IMAGE" "$ARGLOG"
   grep -qx 'sops-age-env=set' "$ENVLOG"
+  grep -qx 'sops-registry-env=\[\]' "$ENVLOG"
+  grep -qx 'sops-oidc-env=\[\]' "$ENVLOG"
   refute_grep -qF -- "$SOPS_KEY_VALUE" "$ARGLOG"
+}
+
+@test "key passes a key file name that starts with a dash as a path" {
+  use_key_mode
+  printf 'encrypted\n' > "$TESTDIR/work/-evil.json"
+  KEY_FILE="$TESTDIR/work/-evil.json" run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qF -- "decrypt --input-type json --output-type binary ./-evil.json" "$ARGLOG"
+}
+
+@test "key reports a failed sops image pull separately and does not sign" {
+  use_key_mode
+  PULL_EXIT=1 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::could not pull the sops image"* ]]
+  no_cosign_call
+  refute_grep -q ' decrypt ' "$ARGLOG"
 }
 
 @test "key is gone from the environment before the bundles are checked" {
@@ -434,6 +531,13 @@ url = "https://evil.invalid/' 'abc def' 'abc"x'; do
     grep ' discover ' "$ARGLOG" | grep -qF -- "$s"
   done
   grep ' discover ' "$ARGLOG" | grep -q -- '--password-stdin'
+  local line
+  for s in "$S1" "$S2" "$S3"; do
+    line="docker run --rm -i --user $(id -u):$(id -g) $ORAS_IMAGE discover --artifact-type $BUNDLE_MT --format json $s --username octocat --password-stdin"
+    grep -qxF -- "$line" "$ARGLOG"
+  done
+  [ "$(grep '^docker ' "$ARGLOG" | grep -c ' -e ')" -eq 0 ]
+  [ "$(grep -c '^discover-oidc-env=\[\]$' "$ENVLOG")" -eq 3 ]
   refute_grep -qF -- "$REG_TOKEN" "$ARGLOG"
   grep -qF -- "$REG_TOKEN" "$STDINLOG"
 }
@@ -456,9 +560,60 @@ url = "https://evil.invalid/' 'abc def' 'abc"x'; do
   [[ "$output" == *"::error::"* ]]
 }
 
-@test "accepts the referrers key of older oras output" {
+@test "accepts the manifests key of older oras output" {
   OLDKEY_FOR="$S1" run bash "$SCRIPT"
   [ "$status" -eq 0 ]
+}
+
+@test "retries the bundle check and succeeds on the third attempt" {
+  NOBUNDLE_UNTIL=2 run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  # drei Versuche fuer das erste Subject, je einer fuer die beiden anderen
+  [ "$(grep -c ' discover ' "$ARGLOG")" -eq 5 ]
+  [ "$(grep -c '^::notice::' <<<"$output")" -eq 2 ]
+  [[ "$output" != *"::error::"* ]]
+}
+
+@test "retries the bundle check after a failing discover" {
+  DISCOVER_FAIL_UNTIL=2 run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c ' discover ' "$ARGLOG")" -eq 5 ]
+}
+
+@test "gives up after five attempts with the NoBundle message" {
+  NOBUNDLE_FOR="$S2" run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::Bundle fehlt (NoBundle wäre endgültig)"* ]]
+  # ein Versuch fuer S1, fuenf fuer S2, S3 wird nie erreicht
+  [ "$(grep -c ' discover ' "$ARGLOG")" -eq 6 ]
+  [ "$(grep -c '^::notice::' <<<"$output")" -eq 4 ]
+}
+
+@test "gives up after five failing discover calls" {
+  DISCOVER_EXIT=1 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::oras discover failed"* ]]
+  [ "$(grep -c ' discover ' "$ARGLOG")" -eq 5 ]
+}
+
+@test "waits attempt times two seconds between the attempts" {
+  unset BUNDLE_RETRY_STEP
+  NOBUNDLE_FOR="$S1" run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [ "$(grep '^sleep ' "$ARGLOG" | tr '\n' ',')" = "sleep 2,sleep 4,sleep 6,sleep 8," ]
+}
+
+@test "the wait between attempts follows BUNDLE_RETRY_STEP" {
+  BUNDLE_RETRY_STEP=3 NOBUNDLE_FOR="$S1" run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [ "$(grep '^sleep ' "$ARGLOG" | tr '\n' ',')" = "sleep 3,sleep 6,sleep 9,sleep 12," ]
+}
+
+@test "refuses a non numeric retry step" {
+  BUNDLE_RETRY_STEP='1;x' run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::BUNDLE_RETRY_STEP must be a number"* ]]
+  no_cosign_call
 }
 
 @test "stops at the first failing cosign call" {
@@ -493,6 +648,10 @@ $S2" ""; do
 $S2
 $S3" "$S1
 $S1
+$S2" "$S1
+$S2
+$S1" "$S1
+$S2
 $S2" "$S1
 $S2
 ghcr.io/serverkraken/gen/package:v1" "$S1
@@ -557,4 +716,18 @@ ghcr.io/x/y@sha256:SHORT"; do
   local cfg="$BATS_TEST_DIRNAME/../../configs/sigstore/signing-config-key.json"
   jq -e '.rekorTlogUrls == []' "$cfg"
   jq -e '[.tsaUrls[].url] == ["https://timestamp.sigstore.dev/api/v1/timestamp"]' "$cfg"
+  jq -e '.caUrls == [] and .oidcUrls == []' "$cfg"
+}
+
+@test "key refuses a signing config that would reach Rekor or has no TSA" {
+  use_key_mode
+  jq '.rekorTlogUrls = [{"url":"https://rekor.example.invalid"}]' "$SIGNING_CONFIG" > "$TESTDIR/work/rekor.json"
+  SIGNING_CONFIG="$TESTDIR/work/rekor.json" run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"::error::SIGNING_CONFIG must have no Rekor and exactly one TSA"* ]]
+  no_cosign_call
+  jq '.tsaUrls = []' "$SIGNING_CONFIG" > "$TESTDIR/work/notsa.json"
+  SIGNING_CONFIG="$TESTDIR/work/notsa.json" run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  no_cosign_call
 }
