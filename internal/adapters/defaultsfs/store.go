@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/serverkraken/reusable-workflows/internal/domain"
+	"github.com/serverkraken/reusable-workflows/internal/manifest"
 )
 
 type Store struct{}
@@ -33,7 +34,23 @@ func (Store) ReadDefaults(catalogPath string) (domain.RepoDefaults, error) {
 			"%s: _schema_version ist %d, unterstuetzt wird %d — die Datei ist leer, abgeschnitten oder aus einer anderen Fassung",
 			path, cfg.SchemaVersion, domain.SupportedDefaultsSchema)
 	}
+	if cfg.TagRuleset != nil {
+		if err := cfg.TagRuleset.Validate(); err != nil {
+			return domain.RepoDefaults{}, fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	return cfg, nil
+}
+
+// PackageOptIn liest das Manifest mit dem Parser des Onboardings. Ein
+// kaputtes Manifest ist ein Fehler: es als "kein Paket" zu lesen liesse die
+// Release-Tags stillschweigend beweglich.
+func (Store) PackageOptIn(targetPath string) (bool, error) {
+	m, _, _, err := manifest.Load(targetPath)
+	if err != nil {
+		return false, err
+	}
+	return m != nil && m.Workflows != nil && m.Workflows.Package != nil, nil
 }
 
 func (Store) TargetExists(targetPath string) (bool, error) {

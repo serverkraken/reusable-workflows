@@ -157,3 +157,46 @@ func TestUpdateLockDefaultsMarkerAcceptsEmptyObject(t *testing.T) {
 		t.Fatalf("ein leeres Objekt muss durchgehen: %v", err)
 	}
 }
+
+func TestStorePackageOptIn(t *testing.T) {
+	const withPackage = `schema: 1
+workflows:
+  package:
+    game: pakettest
+    signing: keyless
+    images:
+      game:
+        dockerfile: images/game/Containerfile
+        context: images/game
+      adapter:
+        dockerfile: images/adapter/Containerfile
+        context: .
+`
+	cases := []struct {
+		name, manifest string
+		want           bool
+	}{
+		{"mit workflows.package", withPackage, true},
+		{"ohne workflows", "schema: 1\n", false},
+		{"ohne Manifest", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			target := t.TempDir()
+			if tc.manifest != "" {
+				writeFile(t, filepath.Join(target, ".github", "onboard.yml"), tc.manifest)
+			}
+			got, err := (Store{}).PackageOptIn(target)
+			if err != nil || got != tc.want {
+				t.Fatalf("PackageOptIn=%v err=%v, erwartet %v", got, err, tc.want)
+			}
+		})
+	}
+	t.Run("kaputtes Manifest", func(t *testing.T) {
+		target := t.TempDir()
+		writeFile(t, filepath.Join(target, ".github", "onboard.yml"), "schema: [")
+		if _, err := (Store{}).PackageOptIn(target); err == nil {
+			t.Fatal("ein unlesbares Manifest darf nicht als 'kein Paket' durchgehen")
+		}
+	})
+}

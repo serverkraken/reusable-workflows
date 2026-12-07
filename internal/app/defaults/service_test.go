@@ -330,6 +330,17 @@ type fakeGitHub struct {
 	patchErr            error
 	replaceTopicsErr    error
 
+	rulesets          []domain.RulesetRef
+	rulesetsErr       error
+	rulesetRaw        json.RawMessage
+	rulesetErr        error
+	createRulesetErr  error
+	updateRulesetErr  error
+	rulesetsReads     int
+	createdRulesets   [][]byte
+	updatedRulesetIDs []int64
+	updatedRulesets   [][]byte
+
 	updatedProtection string
 	patchPayloads     [][]byte
 	replacedTopics    []string
@@ -364,7 +375,29 @@ func (f *fakeGitHub) PatchRepository(_ context.Context, _ string, payload []byte
 	return f.patchErr
 }
 
+func (f *fakeGitHub) Rulesets(context.Context, string) ([]domain.RulesetRef, error) {
+	f.rulesetsReads++
+	return f.rulesets, f.rulesetsErr
+}
+
+func (f *fakeGitHub) Ruleset(context.Context, string, int64) (json.RawMessage, error) {
+	return f.rulesetRaw, f.rulesetErr
+}
+
+func (f *fakeGitHub) CreateRuleset(_ context.Context, _ string, payload []byte) error {
+	f.createdRulesets = append(f.createdRulesets, append([]byte(nil), payload...))
+	return f.createRulesetErr
+}
+
+func (f *fakeGitHub) UpdateRuleset(_ context.Context, _ string, id int64, payload []byte) error {
+	f.updatedRulesetIDs = append(f.updatedRulesetIDs, id)
+	f.updatedRulesets = append(f.updatedRulesets, append([]byte(nil), payload...))
+	return f.updateRulesetErr
+}
+
 type fakeStore struct {
+	packageOptIn  bool
+	packageErr    error
 	defaults      domain.RepoDefaults
 	readErr       error
 	targetExists  bool
@@ -377,6 +410,10 @@ type fakeStore struct {
 
 func (f *fakeStore) ReadDefaults(string) (domain.RepoDefaults, error) {
 	return f.defaults, f.readErr
+}
+
+func (f *fakeStore) PackageOptIn(string) (bool, error) {
+	return f.packageOptIn, f.packageErr
 }
 
 func (f *fakeStore) TargetExists(string) (bool, error) {

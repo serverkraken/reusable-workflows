@@ -1460,5 +1460,5 @@ These are not intended for external consumption — they exist to factor `onboar
 | input | `use_go_cli` | string | no | `false` | When true, run sk-workflows apply-defaults (Go) instead of scripts/apply-repo-defaults.sh (Bash). |
 | output | `defaults_applied` | — | — | — | true if script ran end-to-end in live mode; false in dry-run |
 | output | `tier_2_applied` | — | — | — | true if Tier 2 (comfort) fields were processed this run (live mode only) |
-| output | `modified` | — | — | — | Live mode only: csv of mutated field-categories (branch_protection,delete_branch_on_merge,topics,merge_hygiene,repo_settings) |
+| output | `modified` | — | — | — | Live mode only: csv of mutated field-categories (branch_protection,delete_branch_on_merge,topics,tag_ruleset,merge_hygiene,repo_settings) |
 | output | `would_change` | — | — | — | Dry-run only: csv of field-categories that would be mutated |

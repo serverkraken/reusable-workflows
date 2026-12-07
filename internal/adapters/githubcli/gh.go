@@ -150,6 +150,45 @@ func (Client) PatchRepository(ctx context.Context, repo string, payload []byte) 
 	return err
 }
 
+// Rulesets: includes_parents=false, sonst stuenden Org-Rulesets gleichen Namens
+// in der Liste, die sich ueber die Repo-Route nicht aendern lassen.
+func (Client) Rulesets(ctx context.Context, repo string) ([]domain.RulesetRef, error) {
+	out, err := api(ctx, "GET", "/repos/"+repo+"/rulesets?includes_parents=false&per_page=100", nil)
+	if err != nil {
+		return nil, rulesetError(err)
+	}
+	var refs []domain.RulesetRef
+	if err := json.Unmarshal(bytes.TrimSpace(out), &refs); err != nil {
+		return nil, err
+	}
+	return refs, nil
+}
+
+func (Client) Ruleset(ctx context.Context, repo string, id int64) (json.RawMessage, error) {
+	out, err := api(ctx, "GET", fmt.Sprintf("/repos/%s/rulesets/%d", repo, id), nil)
+	if err != nil {
+		return nil, rulesetError(err)
+	}
+	return json.RawMessage(bytes.TrimSpace(out)), nil
+}
+
+func (Client) CreateRuleset(ctx context.Context, repo string, payload []byte) error {
+	_, err := api(ctx, "POST", "/repos/"+repo+"/rulesets", payload)
+	return rulesetError(err)
+}
+
+func (Client) UpdateRuleset(ctx context.Context, repo string, id int64, payload []byte) error {
+	_, err := api(ctx, "PUT", fmt.Sprintf("/repos/%s/rulesets/%d", repo, id), payload)
+	return rulesetError(err)
+}
+
+func rulesetError(err error) error {
+	if err != nil && strings.Contains(err.Error(), "HTTP 403") {
+		return fmt.Errorf("%w: %s", domain.ErrRulesetsForbidden, err)
+	}
+	return err
+}
+
 func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	var stderr bytes.Buffer

@@ -3,11 +3,14 @@ package githubcli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/serverkraken/reusable-workflows/internal/domain"
 )
 
 func TestClientUsesGHExecutable(t *testing.T) {
@@ -293,5 +296,70 @@ echo ""
 	v, err := (Client{}).LatestStableRelease(context.Background(), "o/r")
 	if err != nil || v != "0.0.0" {
 		t.Fatalf("leere Antwort: v=%q err=%v, erwartet 0.0.0 ohne Fehler", v, err)
+	}
+}
+
+func TestClientRulesetsAPI(t *testing.T) {
+	withFakeGH(t, `#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  "api /repos/o/r/rulesets?includes_parents=false&per_page=100")
+    echo '[{"id":7,"name":"release-tags","target":"tag"}]' ;;
+  "api /repos/o/r/rulesets/7")
+    echo '{"id":7,"name":"release-tags"}' ;;
+  "api -X POST /repos/o/r/rulesets --input -")
+    [[ "$(cat)" == '{"name":"n"}' ]]; echo '{}' ;;
+  "api -X PUT /repos/o/r/rulesets/7 --input -")
+    [[ "$(cat)" == '{"name":"n"}' ]]; echo '{}' ;;
+  *) echo "unexpected: $*" >&2; exit 9 ;;
+esac
+`)
+	c, ctx := Client{}, context.Background()
+	refs, err := c.Rulesets(ctx, "o/r")
+	if err != nil || len(refs) != 1 || refs[0].ID != 7 || refs[0].Name != "release-tags" {
+		t.Fatalf("refs=%+v err=%v", refs, err)
+	}
+	raw, err := c.Ruleset(ctx, "o/r", 7)
+	if err != nil || !json.Valid(raw) {
+		t.Fatalf("raw=%s err=%v", raw, err)
+	}
+	if err := c.CreateRuleset(ctx, "o/r", []byte(`{"name":"n"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.UpdateRuleset(ctx, "o/r", 7, []byte(`{"name":"n"}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClientRulesetsMap403ToSentinelAndKeepOtherErrors(t *testing.T) {
+	withFakeGH(t, `#!/usr/bin/env bash
+case "$*" in
+  *"/o/forbidden/"*) echo "Upgrade to GitHub Pro to enable this feature. (HTTP 403)" >&2; exit 1 ;;
+  *) echo "boom (HTTP 500)" >&2; exit 1 ;;
+esac
+`)
+	c, ctx := Client{}, context.Background()
+	_, err := c.Rulesets(ctx, "o/forbidden")
+	if !errors.Is(err, domain.ErrRulesetsForbidden) {
+		t.Fatalf("Rulesets err=%v", err)
+	}
+	if err := c.CreateRuleset(ctx, "o/forbidden", []byte(`{}`)); !errors.Is(err, domain.ErrRulesetsForbidden) {
+		t.Fatalf("CreateRuleset err=%v", err)
+	}
+	if err := c.UpdateRuleset(ctx, "o/forbidden", 1, []byte(`{}`)); !errors.Is(err, domain.ErrRulesetsForbidden) {
+		t.Fatalf("UpdateRuleset err=%v", err)
+	}
+	if _, err := c.Ruleset(ctx, "o/forbidden", 1); !errors.Is(err, domain.ErrRulesetsForbidden) {
+		t.Fatalf("Ruleset err=%v", err)
+	}
+	if _, err := c.Rulesets(ctx, "o/r"); err == nil || errors.Is(err, domain.ErrRulesetsForbidden) {
+		t.Fatalf("ein 500 darf nicht als 403 gelten: %v", err)
+	}
+}
+
+func TestClientRulesetsRejectsInvalidJSON(t *testing.T) {
+	withFakeGH(t, "#!/usr/bin/env bash\necho 'nope'\n")
+	if _, err := (Client{}).Rulesets(context.Background(), "o/r"); err == nil {
+		t.Fatal("ungueltiges JSON muss ein Fehler sein")
 	}
 }

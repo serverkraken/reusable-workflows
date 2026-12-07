@@ -199,7 +199,7 @@ Gemeinsame Bausteine unter `actions/`, intern von den Atomen genutzt und für fo
 | `actions/onboard-detect`          | Repo-Profil erkennen (Sprachen, Dockerfiles, GitOps, Monorepo) |
 | `actions/onboard-render`          | Adopter-Workflows aus den Skeletons rendern                  |
 | `actions/onboard-drift`           | Drift-Status eines Adopters gegen sein Lockfile berechnen    |
-| `actions/onboard-apply-defaults`  | Repo-Settings-Defaults (Branch-Protection, Topics) anwenden  |
+| `actions/onboard-apply-defaults`  | Repo-Settings-Defaults (Branch-Protection, Topics, Tag-Ruleset) anwenden |
 
 ## Die `sk-workflows`-CLI
 
