@@ -274,8 +274,34 @@ golden_check_preview() {
   golden_check_preview "mise-ci-toml-task"
 }
 
+@test "golden: mise-ci-with-shell (secscan + shellcheck + mise-ci)" {
+  golden_check_preview "mise-ci-with-shell"
+}
+
+# Ein Trenner zwischen den repo-weiten Jobs ist GENAU eine Leerzeile. Die
+# Vorlage haengt je nach Komponenten-Ausgabe "\n" oder "\n\n" vor den Block
+# (Variable $sep); zwei Leerzeilen hintereinander sind der Fehler, den dieser
+# Test festhaelt.
+@test "golden: mise-ci-Fixtures haben nie zwei Leerzeilen hintereinander in ci.yml" {
+  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
+    local ci="$FIX/$f/expected/.github/workflows/ci.yml"
+    [ -f "$ci" ]
+    if rg -U -q '\n\n\n' "$ci"; then
+      echo "$f: zwei Leerzeilen hintereinander in $ci"
+      false
+    fi
+  done
+}
+
+@test "golden: mise-ci-with-shell trennt secscan, shellcheck und mise-ci durch je eine Leerzeile" {
+  local ci="$FIX/mise-ci-with-shell/expected/.github/workflows/ci.yml"
+  rg -U -q 'secrets: inherit\n\n  shellcheck:\n' "$ci"
+  rg -U -q '    secrets: inherit\n\n  mise-ci:\n' "$ci"
+  [ "$(rg -c '^  (secscan|shellcheck|mise-ci):$' "$ci")" -eq 3 ]
+}
+
 @test "golden: mise-ci rendert genau einen Job mit dem Vertrag des Atoms" {
-  for f in mise-ci-file-task mise-ci-toml-task; do
+  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
     local ci="$FIX/$f/expected/.github/workflows/ci.yml"
     [ "$(rg -c '^  mise-ci:$' "$ci")" -eq 1 ]
     rg -q '^    uses: serverkraken/reusable-workflows/\.github/workflows/mise-run\.yml@v5$' "$ci"

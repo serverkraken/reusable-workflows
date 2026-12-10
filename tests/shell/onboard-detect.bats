@@ -2065,3 +2065,12 @@ mise_ci_repo() {
   [ "$status" -eq 0 ]
   echo "$output" | jq -e 'has("mise_ci") | not'
 }
+
+# Zwilling von TestMiseCIWithShellFixture: mise_ci und shell nebeneinander.
+@test "profile-json: mise_ci und shell stehen gemeinsam im Profil (mise-ci-with-shell)" {
+  run "$DETECT" --profile-json "$FIX/mise-ci-with-shell"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.mise_ci == true'
+  echo "$output" | jq -e '.shell.paths == ["scripts/**/*.sh"]'
+  echo "$output" | jq -e '.components[0].primary_language == "generic"'
+}

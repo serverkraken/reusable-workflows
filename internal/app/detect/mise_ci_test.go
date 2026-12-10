@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -109,6 +110,24 @@ func TestMiseCIIgnoresSymlinksAndDirectories(t *testing.T) {
 			t.Error("ein Verzeichnis mise.toml darf nicht zaehlen")
 		}
 	})
+}
+
+// Der wahrscheinlichste echte Adopter: Task ci UND Shell-Skripte. Beide
+// Signale muessen nebeneinander stehen, und es bleibt ein Repo ohne Sprache.
+func TestMiseCIWithShellFixture(t *testing.T) {
+	p := detectFixture(t, "mise-ci-with-shell").Profile
+	if !p.MiseCI {
+		t.Error("erwartet mise_ci=true")
+	}
+	if p.Shell == nil {
+		t.Fatal("erwartet ein shell-Signal, bekam nil")
+	}
+	if got, want := p.Shell.Paths, []string{"scripts/**/*.sh"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("shell.paths = %v, erwartet %v", got, want)
+	}
+	if p.Components[0].PrimaryLanguage != "generic" {
+		t.Errorf("primary_language = %q, erwartet generic", p.Components[0].PrimaryLanguage)
+	}
 }
 
 func TestMiseCIFixtures(t *testing.T) {

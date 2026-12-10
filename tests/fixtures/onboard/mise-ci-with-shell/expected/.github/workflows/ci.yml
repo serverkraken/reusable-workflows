@@ -1,0 +1,34 @@
+name: ci
+on:
+  pull_request:
+
+jobs:
+  secscan:
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    with:
+      severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
+      trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
+    secrets: inherit
+
+  shellcheck:
+    uses: serverkraken/reusable-workflows/.github/workflows/lint-shell.yml@v5
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    with:
+      paths: |-
+        scripts/**/*.sh
+      shellcheck_version: ${{ vars.SK_SHELLCHECK_VERSION || '' }}
+    secrets: inherit
+
+  mise-ci:
+    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@v5
+    permissions:
+      contents: read
+    with:
+      tasks: '["ci"]'

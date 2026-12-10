@@ -27,7 +27,8 @@ Ein Repo, dessen `ci.yml` sonst nur aus `secscan` bestünde und das eine mise-Ta
 
 ## 3. Nicht-Ziele
 
-- Repos mit Sprachprofil bekommen den Job nicht. Dort laufen `lint-*` und `test-*`;
+- Repos, deren Sprache ein Lint- oder Test-Atom hat (`go`, `python`, `rust`, `helm`,
+  `flutter`), bekommen den Job nicht. Dort laufen `lint-*` und `test-*`;
   `mise run ci` würde dieselben Prüfungen ein zweites Mal ausführen.
 - GitOps-Profile bekommen den Job nicht. Sie haben eigene Atome.
 - Kein Opt-out über `.github/onboard.yml`. Die Bash-Engine lehnt Manifeste ab, ein
@@ -52,9 +53,12 @@ jedes Adopters ohne das Signal byte-identisch, und kein Lock wird ungewollt `sta
    - in `mise.toml` eine Zeile, die auf den regulären Ausdruck `^\[tasks\.ci\]\s*$`
      oder `^\[tasks\."ci"\]\s*$` passt.
 3. Das Profil ist kein GitOps-Profil.
-4. Keine Komponente des Profils hat ein Lint- oder Test-Atom, das heißt: jede
-   Komponente hat `primary_language` gleich `generic`. Ein Profil ohne Komponenten
-   erfüllt die Bedingung ebenfalls.
+4. Keine Komponente des Profils hat ein Lint- oder Test-Atom. Maßgeblich ist die
+   Definition, die beide Engines schon für den Hinweis „no lint/test atom … will
+   fall back to secscan only“ verwenden: Ein Atom haben `go`, `python`, `rust`,
+   `helm` und `flutter`; alles andere hat keines. Neben `generic` zählt damit auch
+   `node` als Sprache ohne Atom. Ein Profil ohne Komponenten erfüllt die Bedingung
+   ebenfalls.
 
 Die Erkennung ist bewusst grob und in beiden Engines Zeile für Zeile gleich: kein
 TOML-Parser, nur Dateiexistenz und ein Zeilenmuster. `mise-tasks/ci.sh`,
@@ -102,6 +106,8 @@ entspricht dem einzigen bestehenden Aufrufer (`straßenfuchs-map-station-generat
 - **Fixtures:** `tests/fixtures/onboard/mise-ci-file-task/` und
   `tests/fixtures/onboard/mise-ci-toml-task/`, je mit `expected/`.
   `check-engine-parity.sh` vergleicht darüber beide Engines.
+  Dritte Fixture `tests/fixtures/onboard/mise-ci-with-shell/` (mise-Task `ci` und
+  Shell-Skripte): `secscan`, `shellcheck` und `mise-ci`, je durch genau eine Leerzeile getrennt.
 - **Render:** Golden für `ci.yml` mit dem Job; die bestehenden Goldens bleiben
   unverändert. Das ist der Nachweis, dass Adopter ohne das Signal nichts merken.
 
@@ -113,7 +119,10 @@ entspricht dem einzigen bestehenden Aufrufer (`straßenfuchs-map-station-generat
 
 ## 7. Offene Punkte für Soenne
 
-1. **Zuschnitt:** Der Job erscheint nur ohne Sprachprofil. Soll er später auch in
+1. **Zuschnitt:** Der Job erscheint nur, wenn keine Komponente ein Lint- oder
+   Test-Atom hat. Das schließt `node`-Repos mit mise-Task `ci` ein, weil der Katalog
+   für `node` kein Atom hat; die Umsetzung übernimmt hier die bestehende Definition
+   der Engines, statt eine zweite einzuführen. Soll er später auch in
    Repos mit Sprachprofil erscheinen, braucht es eine Antwort auf die doppelten
    Läufe (etwa eine eigene Task `ci:extra`).
 2. **Kein Opt-out:** siehe Nicht-Ziele.
