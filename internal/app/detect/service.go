@@ -232,6 +232,7 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 		GitOps:         gitops,
 		IaC:            classifyIaC(req.RepoPath, fe),
 		Shell:          classifyShell(req.RepoPath, fe),
+		MiseCI:         classifyMiseCI(req.RepoPath, gitops, components),
 	}
 	if hasManifest {
 		profile.ManifestSHA256 = manifestSHA
@@ -1749,15 +1750,24 @@ func classifyLegacy(path, content string) domain.LegacyCI {
 	return domain.LegacyCI{Path: path, Summary: "unrecognized legacy workflow; manual review needed", ReplacedBy: []string{}}
 }
 
+var atomSetLanguageRe = regexp.MustCompile("^(" + warningExemptLanguages + ")$")
+
+// hasAtomSet sagt, ob der Katalog fuer die primary_language Atome hat
+// (lint-/test-<sprache> oder, bei gitops, den kube-Satz). Die Umkehrung ist
+// die Warnung no_lint_test_atom: ci.yml faellt dann auf secscan zurueck.
+// Bash-Zwilling: WARNING_EXEMPT_LANGUAGES in scripts/lib/onboard-detect-lib.sh.
+func hasAtomSet(primaryLanguage string) bool {
+	return atomSetLanguageRe.MatchString(primaryLanguage)
+}
+
 func unsupportedLanguageWarnings(components []domain.Component, fromManifest bool) []domain.Warning {
 	seen := map[string]bool{}
-	re := regexp.MustCompile("^(" + warningExemptLanguages + ")$")
 	var out []domain.Warning
 	for _, c := range components {
 		if fromManifest && c.PrimaryLanguage == "generic" && len(c.Dockerfiles) > 0 {
 			continue // image-only component declared by the manifest
 		}
-		if seen[c.PrimaryLanguage] || re.MatchString(c.PrimaryLanguage) {
+		if seen[c.PrimaryLanguage] || hasAtomSet(c.PrimaryLanguage) {
 			continue
 		}
 		seen[c.PrimaryLanguage] = true

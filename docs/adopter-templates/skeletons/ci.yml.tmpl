@@ -250,3 +250,12 @@ jobs:
       shellcheck_version: {{`${{ vars.SK_SHELLCHECK_VERSION || '' }}`}}
     secrets: inherit
 {{- end }}
+{{- if index .profile "mise_ci" }}
+
+  mise-ci:
+    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@{{ $pin }}
+    permissions:
+      contents: read
+    with:
+      tasks: '["ci"]'
+{{- end }}
