@@ -1894,3 +1894,183 @@ _nested_repo() {  # <tiefe: 3|4>
   # Eintrags, nicht sein Ziel. Also auch keine Warnung.
   echo "$output" | jq -e '[.warnings[] | select(.code == "path_unreadable")] | length == 0'
 }
+
+# ---- mise_ci signal ----
+#
+# Bash-Zwilling zu TestMiseCISignal und Co. in internal/app/detect/mise_ci_test.go.
+# mise_ci ist repo-weit und additiv wie iac/shell und steht nur im Profil, wenn
+# es true ist. Wahr, wenn mise.toml im Wurzelverzeichnis liegt, es eine Task `ci`
+# gibt (Datei mise-tasks/ci oder Tabellenkopf [tasks.ci] / [tasks."ci"]), das
+# Profil kein GitOps-Profil ist und keine Komponente ein Lint-/Test-Atom hat.
+# check-engine-parity.sh prueft, dass beide Engines dasselbe Profil liefern.
+
+# mise_ci_repo <name> <mise.toml-Inhalt|-> [Dateitask]: legt ein Repo ohne
+# Sprachmarker an. "-" legt keine mise.toml an; ein dritter Parameter legt
+# mise-tasks/ci (ausfuehrbar) an.
+mise_ci_repo() {
+  local repo="$BATS_TEST_TMPDIR/$1"
+  mkdir -p "$repo"
+  if [[ "$2" != "-" ]]; then
+    printf '%b' "$2" > "$repo/mise.toml"
+  fi
+  if [[ -n "${3:-}" ]]; then
+    mkdir -p "$repo/mise-tasks"
+    printf '#!/usr/bin/env bash\n' > "$repo/mise-tasks/ci"
+    chmod +x "$repo/mise-tasks/ci"
+  fi
+  printf '%s' "$repo"
+}
+
+@test "profile-json: mise_ci fuer Dateitask mise-tasks/ci" {
+  run "$DETECT" --profile-json "$FIX/mise-ci-file-task"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.mise_ci == true'
+  echo "$output" | jq -e '.components[0].primary_language == "generic"'
+}
+
+@test "profile-json: mise_ci fuer [tasks.ci] in mise.toml" {
+  run "$DETECT" --profile-json "$FIX/mise-ci-toml-task"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.mise_ci == true'
+}
+
+@test "profile-json: mise_ci fuer [tasks.\"ci\"] in mise.toml" {
+  local repo; repo="$(mise_ci_repo quoted '[tasks."ci"]\nrun = "true"\n')"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.mise_ci == true'
+}
+
+@test "profile-json: mise_ci toleriert Leerraum und CRLF hinter [tasks.ci]" {
+  local repo; repo="$(mise_ci_repo crlf '[tasks.ci]  \r\nrun = "true"\r\n')"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.mise_ci == true'
+}
+
+@test "profile-json: mise_ci ohne Zeilenende am Dateiende" {
+  local repo; repo="$(mise_ci_repo nonl '[tasks.ci]')"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.mise_ci == true'
+}
+
+@test "profile-json: mise.toml ohne Task ci hat kein mise_ci" {
+  local repo; repo="$(mise_ci_repo no-ci '[tasks.build]\nrun = "true"\n')"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
+@test "profile-json: Task ci ohne mise.toml hat kein mise_ci" {
+  local repo; repo="$(mise_ci_repo no-toml - file)"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
+@test "profile-json: mise-tasks/ci.sh zaehlt nicht als Task ci" {
+  local repo; repo="$(mise_ci_repo ci-sh '[tools]\n')"
+  mkdir -p "$repo/mise-tasks"
+  printf '#!/usr/bin/env bash\n' > "$repo/mise-tasks/ci.sh"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
+@test "profile-json: [tasks.ci.env], [tasks.cibuild] und eingerueckter Kopf sind keine Task ci" {
+  local repo
+  for body in '[tasks.ci.env]\nX = "1"\n' '[tasks.cibuild]\n' ' [tasks.ci]\n'; do
+    repo="$(mise_ci_repo "near-$RANDOM" "$body")"
+    run "$DETECT" --profile-json "$repo"
+    [ "$status" -eq 0 ]
+    echo "$output" | jq -e 'has("mise_ci") | not'
+  done
+}
+
+@test "profile-json: .mise.toml zaehlt nicht" {
+  local repo; repo="$(mise_ci_repo dot - )"
+  printf '[tasks.ci]\n' > "$repo/.mise.toml"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
+@test "profile-json: Sprachprofil go mit Task ci hat kein mise_ci" {
+  local repo; repo="$(mise_ci_repo with-go '[tasks.ci]\n')"
+  printf 'module example.com/x\n\ngo 1.22\n' > "$repo/go.mod"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.components[0].primary_language == "go"'
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
+# node hat kein Lint-/Test-Atom (SUPPORTED_LINT_TEST_LANGUAGES), ci.yml bestuende
+# also nur aus secscan: derselbe Begriff wie die Warnung no_lint_test_atom.
+@test "profile-json: Sprache ohne Atom (node) mit Task ci bekommt mise_ci" {
+  local repo; repo="$(mise_ci_repo with-node '[tasks.ci]\n')"
+  printf '{}\n' > "$repo/package.json"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.components[0].primary_language == "node"'
+  echo "$output" | jq -e '.mise_ci == true'
+}
+
+@test "profile-json: GitOps-Profil mit Task ci hat kein mise_ci" {
+  local repo; repo="$(mise_ci_repo with-gitops '[tasks.ci]\n')"
+  mkdir -p "$repo/kubernetes/apps/app1"
+  printf 'creation_rules: []\n' > "$repo/.sops.yaml"
+  : > "$repo/makejinja.toml"
+  : > "$repo/kubernetes/apps/app1/kustomization.yaml"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.components[0].primary_language == "gitops"'
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
+@test "profile-json: Symlink mise.toml und Symlink mise-tasks/ci zaehlen nicht" {
+  local repo; repo="$(mise_ci_repo linked -)"
+  printf '[tasks.ci]\n' > "$repo/real.toml"
+  ln -s real.toml "$repo/mise.toml"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e 'has("mise_ci") | not'
+
+  local repo2; repo2="$(mise_ci_repo linked-task '[tools]\n')"
+  mkdir -p "$repo2/mise-tasks" "$repo2/tasks"
+  printf '#!/usr/bin/env bash\n' > "$repo2/tasks/real"
+  ln -s ../tasks/real "$repo2/mise-tasks/ci"
+  run "$DETECT" --profile-json "$repo2"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
+@test "profile-json: mise-tasks/ci und mise.toml als Verzeichnis zaehlen nicht" {
+  local repo; repo="$(mise_ci_repo dirs '[tools]\n')"
+  mkdir -p "$repo/mise-tasks/ci"
+  run "$DETECT" --profile-json "$repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e 'has("mise_ci") | not'
+
+  local repo2="$BATS_TEST_TMPDIR/toml-dir"
+  mkdir -p "$repo2/mise.toml"
+  printf '[tasks.ci]\n' > "$repo2/mise.toml/x"
+  run "$DETECT" --profile-json "$repo2"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
+@test "profile-json: Repo ohne mise-Signal hat keinen mise_ci-Schluessel" {
+  run "$DETECT" --profile-json "$FIX/go-repo"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
+# Zwilling von TestMiseCIWithShellFixture: mise_ci und shell nebeneinander.
+@test "profile-json: mise_ci und shell stehen gemeinsam im Profil (mise-ci-with-shell)" {
+  run "$DETECT" --profile-json "$FIX/mise-ci-with-shell"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.mise_ci == true'
+  echo "$output" | jq -e '.shell.paths == ["scripts/**/*.sh"]'
+  echo "$output" | jq -e '.components[0].primary_language == "generic"'
+}

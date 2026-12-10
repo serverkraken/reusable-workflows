@@ -262,6 +262,54 @@ golden_check_preview() {
   golden_check_preview "iac-shell-repo"
 }
 
+# Repo ohne Sprachprofil mit mise-Task `ci`: ci.yml bekommt zusaetzlich zu
+# secscan den Job mise-ci (mise-run.yml). Ueber golden_check_preview wie
+# iac-shell-repo. Dass alle uebrigen Goldens unveraendert bleiben, ist der
+# Nachweis, dass Adopter ohne das Signal nichts merken.
+@test "golden: mise-ci-file-task (mise-ci-Job ueber Dateitask)" {
+  golden_check_preview "mise-ci-file-task"
+}
+
+@test "golden: mise-ci-toml-task (mise-ci-Job ueber [tasks.ci])" {
+  golden_check_preview "mise-ci-toml-task"
+}
+
+@test "golden: mise-ci-with-shell (secscan + shellcheck + mise-ci)" {
+  golden_check_preview "mise-ci-with-shell"
+}
+
+# Ein Trenner zwischen den repo-weiten Jobs ist GENAU eine Leerzeile. Die
+# Vorlage haengt je nach Komponenten-Ausgabe "\n" oder "\n\n" vor den Block
+# (Variable $sep); zwei Leerzeilen hintereinander sind der Fehler, den dieser
+# Test festhaelt.
+@test "golden: mise-ci-Fixtures haben nie zwei Leerzeilen hintereinander in ci.yml" {
+  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
+    local ci="$FIX/$f/expected/.github/workflows/ci.yml"
+    [ -f "$ci" ]
+    if rg -U -q '\n\n\n' "$ci"; then
+      echo "$f: zwei Leerzeilen hintereinander in $ci"
+      false
+    fi
+  done
+}
+
+@test "golden: mise-ci-with-shell trennt secscan, shellcheck und mise-ci durch je eine Leerzeile" {
+  local ci="$FIX/mise-ci-with-shell/expected/.github/workflows/ci.yml"
+  rg -U -q 'secrets: inherit\n\n  shellcheck:\n' "$ci"
+  rg -U -q '    secrets: inherit\n\n  mise-ci:\n' "$ci"
+  [ "$(rg -c '^  (secscan|shellcheck|mise-ci):$' "$ci")" -eq 3 ]
+}
+
+@test "golden: mise-ci rendert genau einen Job mit dem Vertrag des Atoms" {
+  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
+    local ci="$FIX/$f/expected/.github/workflows/ci.yml"
+    [ "$(rg -c '^  mise-ci:$' "$ci")" -eq 1 ]
+    rg -q '^    uses: serverkraken/reusable-workflows/\.github/workflows/mise-run\.yml@v5$' "$ci"
+    rg -q "^      tasks: '\[\"ci\"\]'\$" "$ci"
+    ! rg -q 'secrets: inherit' <(sed -n '/^  mise-ci:/,$p' "$ci")
+  done
+}
+
 # EINE Komponente, die NICHT an der Wurzel liegt (monorepo=false, path=svc).
 # Bis Audit J-6 bildete KEINE Fixture diesen Fall ab — deshalb blieb er
 # unbemerkt, obwohl er das Release-Gating still ausser Kraft setzte: der
