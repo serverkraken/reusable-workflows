@@ -262,6 +262,65 @@ golden_check_preview() {
   golden_check_preview "iac-shell-repo"
 }
 
+# Repo ohne Sprachprofil mit mise-Task `ci`: ci.yml bekommt zusaetzlich zu
+# secscan den Job mise-ci (mise-run.yml). Ueber golden_check_preview wie
+# iac-shell-repo. Dass alle uebrigen Goldens unveraendert bleiben, ist der
+# Nachweis, dass Adopter ohne das Signal nichts merken.
+@test "golden: mise-ci-file-task (mise-ci-Job ueber Dateitask)" {
+  golden_check_preview "mise-ci-file-task"
+}
+
+@test "golden: mise-ci-toml-task (mise-ci-Job ueber [tasks.ci])" {
+  golden_check_preview "mise-ci-toml-task"
+}
+
+@test "golden: mise-ci-with-shell (secscan + shellcheck + mise-ci)" {
+  golden_check_preview "mise-ci-with-shell"
+}
+
+# Direkt vor `  mise-ci:` steht genau eine Leerzeile. Die Vorlage waehlt den
+# Trenner ($sep) danach, ob davor ein iac-/shell-Block gerendert wurde; deren
+# eigene Ausgabe bleibt unveraendert (siehe generic-shell unten).
+# grep, nicht rg: der CI-Runner hat kein ripgrep (siehe repo-badges.bats).
+@test "golden: mise-ci hat direkt davor genau eine Leerzeile (alle mise-ci-Fixtures)" {
+  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
+    local ci="$FIX/$f/expected/.github/workflows/ci.yml"
+    [ -f "$ci" ]
+    local n; n="$(grep -n '^  mise-ci:$' "$ci" | cut -d: -f1)"
+    [ -n "$n" ]
+    [ -z "$(sed -n "$((n - 1))p" "$ci")" ]
+    [ -n "$(sed -n "$((n - 2))p" "$ci")" ]
+  done
+}
+
+# Repo OHNE mise, ohne Sprache, mit Shell-Skripten: ci.yml muss so aussehen wie
+# vor der mise-ci-Aenderung (Basis 7991fef). Ein Adopter ohne mise_ci darf durch
+# die Vorlage nicht driften.
+@test "golden: generic-shell (ohne mise; Ausgabe wie vor mise-ci)" {
+  golden_check_preview "generic-shell"
+}
+
+# shellcheck steht so wie in jedem Repo ohne Komponenten-Jobs (Layout der
+# Basis, siehe generic-shell); neu ist nur der Trenner vor mise-ci.
+@test "golden: mise-ci-with-shell rendert secscan, shellcheck und mise-ci in dieser Reihenfolge" {
+  local ci="$FIX/mise-ci-with-shell/expected/.github/workflows/ci.yml"
+  [ "$(grep -E '^  (secscan|shellcheck|mise-ci):$' "$ci" | paste -sd, -)" = "  secscan:,  shellcheck:,  mise-ci:" ]
+  local n; n="$(grep -n '^  mise-ci:$' "$ci" | cut -d: -f1)"
+  [ -n "$n" ]
+  [ -z "$(sed -n "$((n - 1))p" "$ci")" ]
+  [ "$(sed -n "$((n - 2))p" "$ci")" = "    secrets: inherit" ]
+}
+
+@test "golden: mise-ci rendert genau einen Job mit dem Vertrag des Atoms" {
+  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
+    local ci="$FIX/$f/expected/.github/workflows/ci.yml"
+    [ "$(grep -c '^  mise-ci:$' "$ci")" -eq 1 ]
+    grep -qxF '    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@v5' "$ci"
+    grep -qxF "      tasks: '[\"ci\"]'" "$ci"
+    ! grep -q 'secrets: inherit' <(sed -n '/^  mise-ci:/,$p' "$ci")
+  done
+}
+
 # EINE Komponente, die NICHT an der Wurzel liegt (monorepo=false, path=svc).
 # Bis Audit J-6 bildete KEINE Fixture diesen Fall ab — deshalb blieb er
 # unbemerkt, obwohl er das Release-Gating still ausser Kraft setzte: der

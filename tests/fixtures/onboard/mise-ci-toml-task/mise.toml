@@ -1,0 +1,5 @@
+[tools]
+shellcheck = "0.10.0"
+
+[tasks.ci]
+run = "echo ci"

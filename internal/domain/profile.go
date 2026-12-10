@@ -17,6 +17,7 @@ type Profile struct {
 	Consumers      []GitOpsConsumer `json:"gitops_consumers,omitempty"`
 	IaC            *IaCSignal       `json:"iac,omitempty"`
 	Shell          *ShellSignal     `json:"shell,omitempty"`
+	MiseCI         bool             `json:"mise_ci,omitempty"`
 }
 
 type Component struct {
