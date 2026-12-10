@@ -281,11 +281,12 @@ golden_check_preview() {
 # Direkt vor `  mise-ci:` steht genau eine Leerzeile. Die Vorlage waehlt den
 # Trenner ($sep) danach, ob davor ein iac-/shell-Block gerendert wurde; deren
 # eigene Ausgabe bleibt unveraendert (siehe generic-shell unten).
+# grep, nicht rg: der CI-Runner hat kein ripgrep (siehe repo-badges.bats).
 @test "golden: mise-ci hat direkt davor genau eine Leerzeile (alle mise-ci-Fixtures)" {
   for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
     local ci="$FIX/$f/expected/.github/workflows/ci.yml"
     [ -f "$ci" ]
-    local n; n="$(rg -n '^  mise-ci:$' "$ci" | cut -d: -f1)"
+    local n; n="$(grep -n '^  mise-ci:$' "$ci" | cut -d: -f1)"
     [ -n "$n" ]
     [ -z "$(sed -n "$((n - 1))p" "$ci")" ]
     [ -n "$(sed -n "$((n - 2))p" "$ci")" ]
@@ -303,17 +304,20 @@ golden_check_preview() {
 # Basis, siehe generic-shell); neu ist nur der Trenner vor mise-ci.
 @test "golden: mise-ci-with-shell rendert secscan, shellcheck und mise-ci in dieser Reihenfolge" {
   local ci="$FIX/mise-ci-with-shell/expected/.github/workflows/ci.yml"
-  [ "$(rg -o '^  (secscan|shellcheck|mise-ci):$' "$ci" | paste -sd, -)" = "  secscan:,  shellcheck:,  mise-ci:" ]
-  rg -U -q '    secrets: inherit\n\n  mise-ci:\n' "$ci"
+  [ "$(grep -E '^  (secscan|shellcheck|mise-ci):$' "$ci" | paste -sd, -)" = "  secscan:,  shellcheck:,  mise-ci:" ]
+  local n; n="$(grep -n '^  mise-ci:$' "$ci" | cut -d: -f1)"
+  [ -n "$n" ]
+  [ -z "$(sed -n "$((n - 1))p" "$ci")" ]
+  [ "$(sed -n "$((n - 2))p" "$ci")" = "    secrets: inherit" ]
 }
 
 @test "golden: mise-ci rendert genau einen Job mit dem Vertrag des Atoms" {
   for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
     local ci="$FIX/$f/expected/.github/workflows/ci.yml"
-    [ "$(rg -c '^  mise-ci:$' "$ci")" -eq 1 ]
-    rg -q '^    uses: serverkraken/reusable-workflows/\.github/workflows/mise-run\.yml@v5$' "$ci"
-    rg -q "^      tasks: '\[\"ci\"\]'\$" "$ci"
-    ! rg -q 'secrets: inherit' <(sed -n '/^  mise-ci:/,$p' "$ci")
+    [ "$(grep -c '^  mise-ci:$' "$ci")" -eq 1 ]
+    grep -qxF '    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@v5' "$ci"
+    grep -qxF "      tasks: '[\"ci\"]'" "$ci"
+    ! grep -q 'secrets: inherit' <(sed -n '/^  mise-ci:/,$p' "$ci")
   done
 }
 
