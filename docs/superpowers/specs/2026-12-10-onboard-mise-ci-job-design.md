@@ -64,6 +64,16 @@ Die Erkennung ist bewusst grob und in beiden Engines Zeile für Zeile gleich: ke
 TOML-Parser, nur Dateiexistenz und ein Zeilenmuster. `mise-tasks/ci.sh`,
 `.mise.toml`, `mise/config.toml` und Tasks in eingebundenen Dateien zählen nicht.
 
+Bekannte Grenzen des Zeilenmusters:
+
+- Die Tabellenform `[tasks]` mit einer Zeile `ci = "…"` darunter wird nicht erkannt.
+- Eine Kopfzeile mit Kommentar dahinter (`[tasks.ci] # …`) oder mit führendem
+  Leerraum wird nicht erkannt.
+- Steht `[tasks.ci]` allein auf einer Zeile innerhalb eines mehrzeiligen Strings,
+  wird das Signal fälschlich gesetzt.
+
+Wer in eine dieser Grenzen läuft, legt die Task als Datei `mise-tasks/ci` an.
+
 Symlinks zählen nicht als reguläre Datei (wie bei den vorhandenen Signalen; siehe
 `check-no-symlinks.sh` und die Symlink-Fixtures).
 
@@ -95,6 +105,18 @@ entspricht dem einzigen bestehenden Aufrufer (`straßenfuchs-map-station-generat
   von Hand ausgelöstes Re-Onboarding.
 - `straßenfuchs-map-station-generator` hat ein Sprachprofil und bekommt den Job
   nicht (Bedingung 4).
+- Die Blöcke für `iac` und `shell` in der Vorlage bleiben unverändert. Ein Adopter
+  ohne das Signal bekommt Byte für Byte dieselbe `ci.yml` wie vorher, auch in der
+  Kombination ohne Atom-Sprache mit `shell` oder `iac`. Die Fixture `generic-shell`
+  sichert das ab.
+
+Risiken im Betrieb:
+
+- Ruft ein Adopter `mise-run.yml` mit der Task `ci` schon in einer eigenen
+  Workflow-Datei auf, läuft `mise run ci` zweimal. Die Concurrency-Gruppe des Atoms
+  hängt am Workflow-Namen und fängt das nicht ab.
+- Der self-hosted Runner muss alles installieren können, was die `mise.toml` des
+  Adopters verlangt.
 
 ## 5. Tests
 
@@ -107,7 +129,9 @@ entspricht dem einzigen bestehenden Aufrufer (`straßenfuchs-map-station-generat
   `tests/fixtures/onboard/mise-ci-toml-task/`, je mit `expected/`.
   `check-engine-parity.sh` vergleicht darüber beide Engines.
   Dritte Fixture `tests/fixtures/onboard/mise-ci-with-shell/` (mise-Task `ci` und
-  Shell-Skripte): `secscan`, `shellcheck` und `mise-ci`, je durch genau eine Leerzeile getrennt.
+  Shell-Skripte): `secscan`, `shellcheck` und `mise-ci`, vor `mise-ci` genau eine Leerzeile.
+  Vierte Fixture `tests/fixtures/onboard/generic-shell/` (Shell-Skripte, keine `mise.toml`):
+  `ci.yml` wie vor dieser Änderung.
 - **Render:** Golden für `ci.yml` mit dem Job; die bestehenden Goldens bleiben
   unverändert. Das ist der Nachweis, dass Adopter ohne das Signal nichts merken.
 

@@ -1274,6 +1274,13 @@ Das Onboarding rendert einen Job `mise-ci` (`tasks: '["ci"]'`, sonst die Standar
 
 Repos mit einer der fünf Sprachen mit Atomen bekommen den Job nicht: Dort laufen `lint-*` und `test-*`, und `mise run ci` würde dieselben Prüfungen ein zweites Mal ausführen. Die Erkennung ist bewusst grob (kein TOML-Parser, in beiden Engines gleich); Symlinks zählen nicht, ebenso wenig `mise-tasks/ci.sh`, `.mise.toml` oder Tasks aus eingebundenen Dateien. Es gibt keinen Schalter in `.github/onboard.yml`; wer den Job nicht will, hat keine Task namens `ci`.
 
+Bekannte Grenzen des Zeilenmusters: Die Tabellenform `[tasks]` mit einer Zeile `ci = "…"` darunter wird nicht erkannt. Eine Kopfzeile mit Kommentar dahinter (`[tasks.ci] # …`) oder mit führendem Leerraum wird nicht erkannt. Steht `[tasks.ci]` allein auf einer Zeile innerhalb eines mehrzeiligen Strings, wird das Signal fälschlich gesetzt. Abhilfe in allen drei Fällen: die Task als Datei `mise-tasks/ci` anlegen.
+
+Risiken im Betrieb:
+
+- Ruft ein Adopter `mise-run.yml` mit der Task `ci` schon in einer eigenen Workflow-Datei auf, läuft `mise run ci` zweimal; die Concurrency-Gruppe des Atoms hängt am Workflow-Namen und fängt das nicht ab.
+- Der self-hosted Runner muss alles installieren können, was die `mise.toml` des Adopters verlangt.
+
 Bei einem bestehenden Adopter mit sauberem Lock meldet der Drift-Check `stale-lock`, und der Sweep öffnet einen Re-Onboarding-PR mit dem neuen Job. Adopter im Status `modified` bleiben unangetastet und brauchen ein von Hand ausgelöstes Re-Onboarding.
 
 ### Aufruf

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/serverkraken/reusable-workflows/internal/domain"
 )
 
 // miseRepo legt ein Repo aus (Pfad -> Inhalt) in einem Temp-Verzeichnis an.
@@ -61,6 +63,8 @@ func TestMiseCISignal(t *testing.T) {
 		{"[tasks.ci.env] ist keine Task-Tabelle ci", map[string]string{"mise.toml": "[tasks.ci.env]\nX = \"1\"\n"}, false},
 		{"[tasks.cibuild] ist nicht ci", map[string]string{"mise.toml": "[tasks.cibuild]\nrun = \"true\"\n"}, false},
 		{"eingerueckter Header zaehlt nicht", map[string]string{"mise.toml": " [tasks.ci]\n"}, false},
+		{"[tasks]-Tabelle mit ci = ... zaehlt nicht", map[string]string{"mise.toml": "[tasks]\nci = \"echo ci\"\n"}, false},
+		{"[tasks.ci] mit Kommentar dahinter zaehlt nicht", map[string]string{"mise.toml": "[tasks.ci] # Pruefung\nrun = \"true\"\n"}, false},
 		{".mise.toml zaehlt nicht", map[string]string{".mise.toml": "[tasks.ci]\n"}, false},
 		{"Sprachprofil go mit Task ci", map[string]string{"go.mod": "module example.com/x\n\ngo 1.22\n", "mise.toml": "[tasks.ci]\n"}, false},
 		{"Sprachprofil node (hat kein Atom) mit Task ci", map[string]string{"package.json": "{}\n", "mise.toml": "[tasks.ci]\n"}, true},
@@ -166,5 +170,45 @@ func TestMiseCIUnreadableTomlIsNoTask(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(toml, 0o644) })
 	if detectMiseCI(t, repo) {
 		t.Error("eine nicht lesbare mise.toml darf nicht als Task ci zaehlen")
+	}
+}
+
+// Die Detektoren liefern aus einem Repo keine Mischung aus Komponenten mit und
+// ohne Atom (ein Monorepo findet nur Go-Workspaces und Dockerfile-Verzeichnisse),
+// deshalb wird die Klassifikation hier mit einem gebauten Profil geprueft.
+func TestClassifyMiseCIComponentCombinations(t *testing.T) {
+	repo := miseRepo(t, map[string]string{"mise.toml": "[tasks.ci]\n"})
+	comp := func(lang string) domain.Component { return domain.Component{PrimaryLanguage: lang} }
+	for _, tc := range []struct {
+		name       string
+		components []domain.Component
+		want       bool
+	}{
+		{"Monorepo: eine Komponente mit Atom (go), eine ohne (generic)", []domain.Component{comp("generic"), comp("go")}, false},
+		{"Monorepo: Atom-Komponente zuerst", []domain.Component{comp("helm"), comp("generic")}, false},
+		{"Monorepo: nur Komponenten ohne Atom", []domain.Component{comp("generic"), comp("node")}, true},
+		{"ohne Komponenten", nil, true},
+		{"ohne Komponenten, leere Liste", []domain.Component{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyMiseCI(repo, nil, tc.components); got != tc.want {
+				t.Errorf("classifyMiseCI = %v, erwartet %v", got, tc.want)
+			}
+		})
+	}
+	if classifyMiseCI(repo, &domain.GitOpsSignal{}, nil) {
+		t.Error("ein GitOps-Signal schliesst mise_ci aus, auch ohne Komponenten")
+	}
+}
+
+// Ohne mise darf ein Repo mit Shell-Skripten kein mise_ci tragen (Gegenstueck zu
+// mise-ci-with-shell).
+func TestGenericShellFixtureHasNoMiseCI(t *testing.T) {
+	p := detectFixture(t, "generic-shell").Profile
+	if p.MiseCI {
+		t.Error("generic-shell hat keine mise.toml und darf kein mise_ci tragen")
+	}
+	if p.Shell == nil {
+		t.Error("erwartet ein shell-Signal")
 	}
 }

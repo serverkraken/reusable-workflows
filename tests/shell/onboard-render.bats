@@ -278,26 +278,33 @@ golden_check_preview() {
   golden_check_preview "mise-ci-with-shell"
 }
 
-# Ein Trenner zwischen den repo-weiten Jobs ist GENAU eine Leerzeile. Die
-# Vorlage haengt je nach Komponenten-Ausgabe "\n" oder "\n\n" vor den Block
-# (Variable $sep); zwei Leerzeilen hintereinander sind der Fehler, den dieser
-# Test festhaelt.
-@test "golden: mise-ci-Fixtures haben nie zwei Leerzeilen hintereinander in ci.yml" {
+# Direkt vor `  mise-ci:` steht genau eine Leerzeile. Die Vorlage waehlt den
+# Trenner ($sep) danach, ob davor ein iac-/shell-Block gerendert wurde; deren
+# eigene Ausgabe bleibt unveraendert (siehe generic-shell unten).
+@test "golden: mise-ci hat direkt davor genau eine Leerzeile (alle mise-ci-Fixtures)" {
   for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
     local ci="$FIX/$f/expected/.github/workflows/ci.yml"
     [ -f "$ci" ]
-    if rg -U -q '\n\n\n' "$ci"; then
-      echo "$f: zwei Leerzeilen hintereinander in $ci"
-      false
-    fi
+    local n; n="$(rg -n '^  mise-ci:$' "$ci" | cut -d: -f1)"
+    [ -n "$n" ]
+    [ -z "$(sed -n "$((n - 1))p" "$ci")" ]
+    [ -n "$(sed -n "$((n - 2))p" "$ci")" ]
   done
 }
 
-@test "golden: mise-ci-with-shell trennt secscan, shellcheck und mise-ci durch je eine Leerzeile" {
+# Repo OHNE mise, ohne Sprache, mit Shell-Skripten: ci.yml muss so aussehen wie
+# vor der mise-ci-Aenderung (Basis 7991fef). Ein Adopter ohne mise_ci darf durch
+# die Vorlage nicht driften.
+@test "golden: generic-shell (ohne mise; Ausgabe wie vor mise-ci)" {
+  golden_check_preview "generic-shell"
+}
+
+# shellcheck steht so wie in jedem Repo ohne Komponenten-Jobs (Layout der
+# Basis, siehe generic-shell); neu ist nur der Trenner vor mise-ci.
+@test "golden: mise-ci-with-shell rendert secscan, shellcheck und mise-ci in dieser Reihenfolge" {
   local ci="$FIX/mise-ci-with-shell/expected/.github/workflows/ci.yml"
-  rg -U -q 'secrets: inherit\n\n  shellcheck:\n' "$ci"
+  [ "$(rg -o '^  (secscan|shellcheck|mise-ci):$' "$ci" | paste -sd, -)" = "  secscan:,  shellcheck:,  mise-ci:" ]
   rg -U -q '    secrets: inherit\n\n  mise-ci:\n' "$ci"
-  [ "$(rg -c '^  (secscan|shellcheck|mise-ci):$' "$ci")" -eq 3 ]
 }
 
 @test "golden: mise-ci rendert genau einen Job mit dem Vertrag des Atoms" {

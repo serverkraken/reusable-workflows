@@ -14,16 +14,12 @@
   to set them. The `||` fallbacks below mirror each atom's `default:`.
 */ -}}
 {{- $pin := .pin -}}
-{{- /* Trenner vor den repo-weiten Jobs (tofu-validate, shellcheck, mise-ci):
-     Hat eine Komponente Jobs gerendert, endet die Ausgabe ohne Zeilenumbruch
-     und der Block braucht "\n\n" (Zeilenende plus eine Leerzeile). Sonst
-     (nur secscan, z. B. Sprache ohne Atom) endet sie schon mit einem
-     Zeilenumbruch, und ein "\n\n" ergaebe zwei Leerzeilen. Nach dem ersten
-     Block steht $sep wieder auf "\n\n". */ -}}
+{{- /* Trenner vor mise-ci: Ohne iac-/shell-Block endet die Ausgabe schon mit
+     einem Zeilenumbruch (nach secscan), dann genuegt "\n" fuer genau eine
+     Leerzeile. Haben iac oder shell davor gerendert, endet sie ohne
+     Zeilenumbruch, und es braucht "\n\n". Die Blocks iac und shell setzen
+     $sep entsprechend; ihre Ausgabe bleibt unveraendert. */ -}}
 {{- $sep := "\n" -}}
-{{- range .profile.components -}}
-{{- if regexp.Match "^(go|python|rust|helm|flutter|gitops)$" .primary_language -}}{{- $sep = "\n\n" -}}{{- end -}}
-{{- end -}}
 name: ci
 on:
   pull_request:
@@ -210,7 +206,9 @@ jobs:
     secrets: inherit
 {{- end }}
 {{- end }}
-{{- if index .profile "iac" }}{{ $sep }}{{- $sep = "\n\n" }}  tofu-validate:
+{{- if index .profile "iac" }}{{ $sep = "\n\n" }}
+
+  tofu-validate:
     uses: serverkraken/reusable-workflows/.github/workflows/tofu-validate.yml@{{ $pin }}
     permissions:
       contents: read
@@ -242,7 +240,9 @@ jobs:
   #     emit_plan: true
   #   secrets: inherit`}}
 {{- end }}
-{{- if index .profile "shell" }}{{ $sep }}{{- $sep = "\n\n" }}  shellcheck:
+{{- if index .profile "shell" }}{{ $sep = "\n\n" }}
+
+  shellcheck:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-shell.yml@{{ $pin }}
     permissions:
       contents: read
@@ -256,7 +256,7 @@ jobs:
       shellcheck_version: {{`${{ vars.SK_SHELLCHECK_VERSION || '' }}`}}
     secrets: inherit
 {{- end }}
-{{- if index .profile "mise_ci" }}{{ $sep }}{{- $sep = "\n\n" }}  mise-ci:
+{{- if index .profile "mise_ci" }}{{ $sep }}  mise-ci:
     uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@{{ $pin }}
     permissions:
       contents: read

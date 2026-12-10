@@ -1988,6 +1988,23 @@ mise_ci_repo() {
   done
 }
 
+@test "profile-json: [tasks]-Tabelle mit ci = ... und [tasks.ci] mit Kommentar zaehlen nicht" {
+  local repo
+  for body in '[tasks]\nci = "echo ci"\n' '[tasks.ci] # Pruefung\nrun = "true"\n'; do
+    repo="$(mise_ci_repo "grenze-$RANDOM" "$body")"
+    run "$DETECT" --profile-json "$repo"
+    [ "$status" -eq 0 ]
+    echo "$output" | jq -e 'has("mise_ci") | not'
+  done
+}
+
+@test "profile-json: generic-shell (ohne mise) hat shell, aber kein mise_ci" {
+  run "$DETECT" --profile-json "$FIX/generic-shell"
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.shell.paths == ["scripts/**/*.sh"]'
+  echo "$output" | jq -e 'has("mise_ci") | not'
+}
+
 @test "profile-json: .mise.toml zaehlt nicht" {
   local repo; repo="$(mise_ci_repo dot - )"
   printf '[tasks.ci]\n' > "$repo/.mise.toml"

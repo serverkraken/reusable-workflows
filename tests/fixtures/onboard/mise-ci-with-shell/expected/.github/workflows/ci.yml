@@ -14,6 +14,7 @@ jobs:
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
     secrets: inherit
 
+
   shellcheck:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-shell.yml@v5
     permissions:
