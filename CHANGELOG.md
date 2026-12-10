@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.1.0](https://github.com/serverkraken/reusable-workflows/compare/v5.0.1...v5.1.0) (2026-12-10)
+
+
+### Features
+
+* **onboard:** mise-ci-Job für Repos ohne Lint- und Test-Atom rendern ([#490](https://github.com/serverkraken/reusable-workflows/issues/490)) ([ca727b0](https://github.com/serverkraken/reusable-workflows/commit/ca727b079dcba15bb0d5cc64dd72440fd5f69daf))
+
 ## [5.0.1](https://github.com/serverkraken/reusable-workflows/compare/v5.0.0...v5.0.1) (2026-12-07)
 
 
