@@ -112,6 +112,8 @@ Per target, up to two PRs:
 - **PR A** on `chore/onboard-reusable-workflows`: adds `ci.yml`, `release.yml`, `prerelease.yml`, `cleanup.yml`, `release-please-config.json`, `.release-please-manifest.json` — plus `ci-android.yml` for Flutter apps with an `android/` directory. Always opened when the rendered diff is non-empty.
 - **PR B** on `chore/remove-legacy-workflows`: deletes a curated list of legacy workflow names (`semantic-release.yml`, `docker-build.yml`, `trivy.yml`, `trivy.yaml`, `build.yml`, `publish.yml`). Only opened when at least one matches in the target.
 
+`ci.yml` gets a `mise-ci` job (calls `mise-run.yml` with `tasks: '["ci"]'`) only when all four conditions hold: the repo root has a regular file `mise.toml`; the repo has a mise task `ci` (a regular file `mise-tasks/ci`, or a line `[tasks.ci]` / `[tasks."ci"]` in `mise.toml`); the profile is not GitOps; and no component has a lint/test atom, i.e. the same case in which detection warns `no_lint_test_atom` and `ci.yml` would otherwise consist of `secscan` alone. Atoms exist for `go`, `python`, `rust`, `helm` and `flutter`; every other `primary_language` has none, so `generic` and `node` both count. Repos with one of those five languages do not get the job, because `lint-*` and `test-*` already run there. Symlinks do not count as files, and `mise-tasks/ci.sh`, `.mise.toml` or tasks in included files are not recognised. There is no opt-out switch: a repo without a mise task named `ci` gets no job. See [§13](#13-mise-tasks-in-der-pr-ci).
+
 ### 5.4 Idempotency
 
 Branches are bot-owned and force-reset to `default_branch` HEAD on every run. Empty-diff cases close any open PR on that branch. Re-running on a fully-onboarded repo is a no-op.
@@ -1260,6 +1262,26 @@ Das Artefakt-Paket gehört **nicht** in den `cleanup-images`-Aufruf des Repos: V
 ## 13. mise-Tasks in der PR-CI
 
 Das Atom `mise-run.yml` führt beliebige mise-Tasks des aufrufenden Repos nacheinander aus, damit Drift- und Bruch-Prüfungen (`lint:codegen`, `lint:vertrag`, `lint:vertragsbruch`, `lint:pins`, `sdk:check`) in der PR-CI blockieren statt nur lokal. Vertrag: [`contracts.md`](contracts.md#mise-runyml).
+
+### Vom Onboarding gerenderter Job `mise-ci`
+
+Das Onboarding rendert einen Job `mise-ci` (`tasks: '["ci"]'`, sonst die Standardwerte des Atoms) in die `ci.yml`, wenn alle vier Bedingungen gelten:
+
+1. Im Wurzelverzeichnis liegt eine reguläre Datei `mise.toml`.
+2. Es gibt eine mise-Task `ci`: eine reguläre Datei `mise-tasks/ci` (genau dieser Name, ohne Endung) oder in `mise.toml` eine Zeile `[tasks.ci]` bzw. `[tasks."ci"]`.
+3. Das Profil ist kein GitOps-Profil.
+4. Keine Komponente hat ein Lint- oder Test-Atom (derselbe Fall wie die Warnung `no_lint_test_atom`: die `ci.yml` bestünde sonst nur aus `secscan`). Atome gibt es für `go`, `python`, `rust`, `helm` und `flutter`; jede andere `primary_language` hat keines, neben `generic` zählt also auch `node`. Ein Profil ohne Komponenten erfüllt das ebenfalls.
+
+Repos mit einer der fünf Sprachen mit Atomen bekommen den Job nicht: Dort laufen `lint-*` und `test-*`, und `mise run ci` würde dieselben Prüfungen ein zweites Mal ausführen. Die Erkennung ist bewusst grob (kein TOML-Parser, in beiden Engines gleich); Symlinks zählen nicht, ebenso wenig `mise-tasks/ci.sh`, `.mise.toml` oder Tasks aus eingebundenen Dateien. Es gibt keinen Schalter in `.github/onboard.yml`; wer den Job nicht will, hat keine Task namens `ci`.
+
+Bekannte Grenzen des Zeilenmusters: Die Tabellenform `[tasks]` mit einer Zeile `ci = "…"` darunter wird nicht erkannt. Eine Kopfzeile mit Kommentar dahinter (`[tasks.ci] # …`) oder mit führendem Leerraum wird nicht erkannt. Steht `[tasks.ci]` allein auf einer Zeile innerhalb eines mehrzeiligen Strings, wird das Signal fälschlich gesetzt. Abhilfe in allen drei Fällen: die Task als Datei `mise-tasks/ci` anlegen.
+
+Risiken im Betrieb:
+
+- Ruft ein Adopter `mise-run.yml` mit der Task `ci` schon in einer eigenen Workflow-Datei auf, läuft `mise run ci` zweimal; die Concurrency-Gruppe des Atoms hängt am Workflow-Namen und fängt das nicht ab.
+- Der self-hosted Runner muss alles installieren können, was die `mise.toml` des Adopters verlangt.
+
+Bei einem bestehenden Adopter mit sauberem Lock meldet der Drift-Check `stale-lock`, und der Sweep öffnet einen Re-Onboarding-PR mit dem neuen Job. Adopter im Status `modified` bleiben unangetastet und brauchen ein von Hand ausgelöstes Re-Onboarding.
 
 ### Aufruf
 

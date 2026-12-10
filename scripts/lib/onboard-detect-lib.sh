@@ -12,6 +12,7 @@
 #   _gitops_manifests_paths — enumerate kubernetes/<workload> roots (excludes bootstrap/components/flux-system)
 #   classify_iac_signal     — repo-wide *.tf directories (Bash twin of classifyIaC)
 #   classify_shell_signal   — repo-wide *.sh globs (Bash twin of classifyShell)
+#   classify_mise_ci_signal — repo-wide mise_ci boolean (Bash twin of classifyMiseCI)
 #   detect_languages        — per-component language marker inventory
 #   inventory_dockerfiles   — per-component Dockerfile inventory + image-name override
 #   read_image_override     — read `# onboard:image=<name>` from a Dockerfile
@@ -496,6 +497,42 @@ classify_shell_signal() {
   jq -nc --argjson paths "$globs_json" '{paths: $paths}'
 }
 
+# classify_mise_ci_signal — "true", wenn der Onboarding-PR einen Job fuer
+# `mise run ci` bekommt, sonst "null" (der Profilschluessel fehlt dann ganz,
+# damit das Profil bestehender Adopter byte-identisch bleibt). Alle vier
+# Bedingungen muessen gelten (docs/superpowers/specs/2026-12-10-onboard-mise-ci-job-design.md, 4.1):
+#   1. mise.toml liegt im Wurzelverzeichnis (regulaere Datei, kein Symlink),
+#   2. es gibt eine Task `ci`: regulaere Datei mise-tasks/ci oder ein
+#      Tabellenkopf [tasks.ci] / [tasks."ci"] in mise.toml,
+#   3. das Profil ist kein GitOps-Profil,
+#   4. keine Komponente hat ein Lint-/Test-Atom — derselbe Begriff wie bei
+#      emit_unsupported_language_warnings (WARNING_EXEMPT_LANGUAGES).
+# Bewusst kein TOML-Parser, nur Dateityp und ein Zeilenmuster; Zwilling von
+# classifyMiseCI in internal/app/detect/mise_ci.go. Die Leerraumklasse ist
+# ausgeschrieben ([ \t\v\f\r], Go: dasselbe), weil `\s` in RE2 \v auslaesst.
+#
+# Signature: classify_mise_ci_signal <repo> <gitops-obj|null> <components-json>
+classify_mise_ci_signal() {
+  local repo="$1" gitops_obj="$2" components="$3"
+  [[ "$gitops_obj" == "null" ]] || { echo "null"; return 0; }
+  if [[ "$(jq --arg s "$WARNING_EXEMPT_LANGUAGES" \
+        'any(.[]; .primary_language | test("^(" + $s + ")$"))' <<<"$components")" == "true" ]]; then
+    echo "null"
+    return 0
+  fi
+  local toml="$repo/mise.toml" task="$repo/mise-tasks/ci"
+  [[ -f "$toml" && ! -L "$toml" ]] || { echo "null"; return 0; }
+  if [[ -f "$task" && ! -L "$task" ]]; then
+    echo "true"
+    return 0
+  fi
+  if LC_ALL=C grep -aEq '^(\[tasks\.ci\]|\[tasks\."ci"\])[[:space:]]*$' "$toml" 2>/dev/null; then
+    echo "true"
+    return 0
+  fi
+  echo "null"
+}
+
 emit_profile_json() {
   # Je Lauf zuruecksetzen: die Bibliothek wird einmal gesourct, aber mehrfach
   # aufgerufen (Tests, Sweep ueber mehrere Repos). Ohne das wuerde ein
@@ -670,9 +707,10 @@ emit_profile_json() {
   # iac/shell: repo-wide and additive, computed independently of the gitops
   # post-process above and of primary_language — a Go service with a tofu/
   # directory stays a Go service and still gets both signals.
-  local iac_obj shell_obj
+  local iac_obj shell_obj mise_ci_obj
   iac_obj=$(classify_iac_signal "$repo")
   shell_obj=$(classify_shell_signal "$repo")
+  mise_ci_obj=$(classify_mise_ci_signal "$repo" "$gitops_obj" "$components")
 
   local profile
   profile=$(jq -n \
@@ -705,6 +743,9 @@ emit_profile_json() {
   fi
   if [[ "$shell_obj" != "null" ]]; then
     profile=$(echo "$profile" | jq --argjson v "$shell_obj" '. + {shell: $v}')
+  fi
+  if [[ "$mise_ci_obj" != "null" ]]; then
+    profile=$(echo "$profile" | jq --argjson v "$mise_ci_obj" '. + {mise_ci: $v}')
   fi
 
   profile=$(emit_unsupported_language_warnings "$profile")
