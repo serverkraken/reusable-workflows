@@ -21,10 +21,11 @@
 {{- $gated := has $ci "atoms" -}}
 {{- /* Trenner vor mise-ci: Ohne iac-/shell-Block endet die Ausgabe schon mit
      einem Zeilenumbruch (nach secscan), dann genuegt "\n" fuer genau eine
-     Leerzeile. Hat danach irgendein Job gerendert (jeder Job nach secscan:
-     Komponenten-Jobs, iac, shell), endet sie ohne Zeilenumbruch, und es
-     braucht "\n\n". Diese Jobs setzen $sep entsprechend; ihre Ausgabe
-     bleibt unveraendert. */ -}}
+     Leerzeile. Hat danach ein Job gerendert (Komponenten-Jobs der Sprachen,
+     iac, shell), endet sie ohne Zeilenumbruch, und es braucht "\n\n". Diese
+     Jobs setzen $sep entsprechend; ihre Ausgabe bleibt unveraendert. Die
+     GitOps-Jobs setzen keinen Trenner: mise-ci wird fuer GitOps nie
+     gerendert. */ -}}
 {{- $sep := "\n" -}}
 name: ci
 on:

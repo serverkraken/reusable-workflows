@@ -9,9 +9,14 @@ import (
 	"github.com/serverkraken/reusable-workflows/internal/domain"
 )
 
-// componentAtoms bildet die Sprachzweige in ci.yml.tmpl:60-163 ab: welche
-// Lint-/Test-Atome rendert das Template je primary_language. Wer dort einen
-// Zweig aendert, aendert hier.
+// componentAtoms bildet die Sprachzweige in ci.yml.tmpl ab (Abschnitt der
+// Komponenten-Jobs): welche Lint-/Test-Atome rendert das Template je
+// primary_language. Wer dort einen Zweig aendert, aendert hier.
+//
+// Keine Dublette von atomSetLanguageRe in service.go: dort steht `gitops` fuer
+// den kube-Satz, hier fehlt es bewusst, weil ci.atoms nur Lint-/Test-Atome der
+// Sprachen freigibt und Bedingung 3 von classifyMiseCI (kein GitOps-Profil)
+// vorher greift.
 var componentAtoms = map[string][]string{
 	"go":      {"lint-go", "test-go"},
 	"python":  {"lint-python", "test-python"},
