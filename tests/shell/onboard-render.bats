@@ -1654,3 +1654,136 @@ _render_bad_profile() {  # <profil-inhalt>
   grep -qF "needs.release-please.outputs.release_created == 'true'" "$rendered"
   refute_grep -qF "paths_released" "$rendered"
 }
+
+# ---- ci-Block: Freigabe, Werte, mise_task (Spec 2026-12-11) ----
+
+# Profil mit einer Komponente der Sprache $1 (Pfad "."); $2 sind zusaetzliche
+# Top-Level-Schluessel als JSON-Fragment mit fuehrendem Komma, z. B.
+# ',"ci":{"atoms":[]}'.
+ci_block_profile() {
+  local lang="$1" extra="${2:-}" rpt="$1" extra_comp=""
+  [[ "$lang" == "helm" ]] && extra_comp=',"unittest":false'
+  printf '{
+    "schema_version": 1, "target_repo": "serverkraken/svc",
+    "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
+    "components": [{"path": ".", "languages": ["%s"], "primary_language": "%s",
+      "release_please_type": "%s", "role": "service", "dockerfiles": []%s,
+      "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
+    "legacy_ci": [], "warnings": []%s
+  }' "$lang" "$lang" "$rpt" "$extra_comp" "$extra"
+}
+
+# Prueft: Zeile vor "  mise-ci:" ist leer, davor "    secrets: inherit".
+assert_mise_ci_separator() {
+  local -a l
+  mapfile -t l < <(grep -B2 '^  mise-ci:$' "$1")
+  [ "${#l[@]}" -eq 3 ]
+  [ "${l[0]}" = "    secrets: inherit" ]
+  [ -z "${l[1]}" ]
+}
+
+@test "ci atoms [] drops lint, test and shellcheck" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":[]},"shell":{"paths":["scripts/**/*.sh"]},"mise_ci":true')")
+  refute_grep -q '^  lint-rust-root:$' "$rendered"
+  refute_grep -q '^  test-rust-root:$' "$rendered"
+  refute_grep -q '^  shellcheck:$' "$rendered"
+  grep -qF "tasks: '[\"ci\"]'" "$rendered"
+}
+
+@test "ci atoms gate each job separately" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust"]}')")
+  grep -q '^  lint-rust-root:$' "$rendered"
+  refute_grep -q '^  test-rust-root:$' "$rendered"
+}
+
+# Alle Lint-/Test-Atome: ohne Listung nicht gerendert, mit Listung gerendert.
+@test "ci atoms gate every lint and test atom (not listed -> absent, listed -> present)" {
+  local spec lang atom job
+  for spec in go:lint-go:lint-go-root go:test-go:test-go-root \
+              python:lint-python:lint-python-root python:test-python:test-python-root \
+              rust:lint-rust:lint-rust-root rust:test-rust:test-rust-root \
+              flutter:lint-flutter:lint-flutter-root flutter:test-flutter:test-flutter-root \
+              helm:lint-helm:lint-helm-root; do
+    IFS=: read -r lang atom job <<<"$spec"
+    rendered=$(render_ci_for_profile "$(ci_block_profile "$lang" ',"ci":{"atoms":["other-atom"]}')")
+    refute_grep -q "^  ${job}:\$" "$rendered"
+    rendered=$(render_ci_for_profile "$(ci_block_profile "$lang" ",\"ci\":{\"atoms\":[\"${atom}\"]}")")
+    grep -q "^  ${job}:\$" "$rendered"
+  done
+}
+
+# Schwelle: Literal bei gesetztem coverage_threshold (auch 0), sonst Ausdruck.
+@test "ci coverage_threshold renders a literal in every test atom" {
+  local lang
+  for lang in go python rust flutter; do
+    rendered=$(render_ci_for_profile "$(ci_block_profile "$lang" ",\"ci\":{\"atoms\":[\"test-${lang}\"],\"coverage_threshold\":85}")")
+    grep -q '^      coverage_threshold: 85$' "$rendered"
+    refute_grep -q 'SK_COVERAGE_THRESHOLD' "$rendered"
+    rendered=$(render_ci_for_profile "$(ci_block_profile "$lang" ",\"ci\":{\"atoms\":[\"test-${lang}\"],\"coverage_threshold\":0}")")
+    grep -q '^      coverage_threshold: 0$' "$rendered"
+    rendered=$(render_ci_for_profile "$(ci_block_profile "$lang" ",\"ci\":{\"atoms\":[\"test-${lang}\"]}")")
+    grep -qF "coverage_threshold: \${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}" "$rendered"
+  done
+}
+
+@test "ci coverage_threshold renders a literal" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust","test-rust"],"coverage_threshold":85}')")
+  grep -q '^      coverage_threshold: 85$' "$rendered"
+  refute_grep -q 'SK_COVERAGE_THRESHOLD' "$rendered"
+  grep -qF "rust_toolchain: \${{ vars.SK_RUST_TOOLCHAIN || '' }}" "$rendered"
+  grep -qF "cargo_llvm_cov_version: \${{ vars.SK_CARGO_LLVM_COV_VERSION || '0.9.1' }}" "$rendered"
+}
+
+@test "ci coverage_threshold 0 is kept" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust","test-rust"],"coverage_threshold":0}')")
+  grep -q '^      coverage_threshold: 0$' "$rendered"
+}
+
+@test "ci mise_task names the task" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile generic ',"ci":{"atoms":[],"mise_task":"ci-eigen"},"mise_ci":true')")
+  grep -qF "tasks: '[\"ci-eigen\"]'" "$rendered"
+}
+
+@test "separator after a component job" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["test-rust"],"mise_task":"ci-eigen"},"mise_ci":true')")
+  assert_mise_ci_separator "$rendered"
+}
+
+@test "separator without ci block, component plus mise_ci" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"mise_ci":true')")
+  assert_mise_ci_separator "$rendered"
+}
+
+# Schutztest: war schon vor der Template-Aenderung gruen.
+@test "ci lint-shell releases shellcheck (protective)" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile generic ',"ci":{"atoms":["lint-shell"]},"shell":{"paths":["mise-tasks/*"]}')")
+  grep -q '^  shellcheck:$' "$rendered"
+  grep -q '^        mise-tasks/\*$' "$rendered"
+  grep -qF "shellcheck_version: \${{ vars.SK_SHELLCHECK_VERSION || '' }}" "$rendered"
+}
+
+# Gegenfall (W1): ci-Block ohne lint-shell sperrt shellcheck trotz shell-Profil.
+@test "ci block without lint-shell drops shellcheck" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile generic ',"ci":{"atoms":["lint-rust"]},"shell":{"paths":["mise-tasks/*"]}')")
+  refute_grep -q '^  shellcheck:$' "$rendered"
+}
+
+@test "ci gate keeps helm-publish-dryrun" {
+  rendered=$(render_ci_for_profile '{
+    "schema_version": 1, "target_repo": "serverkraken/chart",
+    "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
+    "manifest_sha256": "x", "ci": {"atoms": []}, "mise_ci": true,
+    "components": [{"path": "charts/app", "languages": ["helm"], "primary_language": "helm",
+      "release_please_type": "helm", "role": "helm-app", "dockerfiles": [],
+      "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
+    "legacy_ci": [], "warnings": []
+  }')
+  refute_grep -q '^  lint-helm-charts-app:$' "$rendered"
+  grep -q '^  helm-publish-dryrun-charts-app:$' "$rendered"
+  assert_mise_ci_separator "$rendered"
+}
+
+@test "no ci block renders mise-ci task ci (protective)" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile generic ',"mise_ci":true')")
+  grep -qF "tasks: '[\"ci\"]'" "$rendered"
+}

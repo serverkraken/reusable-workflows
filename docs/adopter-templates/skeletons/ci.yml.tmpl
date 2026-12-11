@@ -12,13 +12,19 @@
   Tunable inputs accept org/repo `vars.SK_*` overrides — see
   docs/operations.md §Per-Adopter Overrides for the full list and how
   to set them. The `||` fallbacks below mirror each atom's `default:`.
+  Manifestwerte (`ci.*` im Profil) werden als Literal gerendert und schlagen
+  `vars.SK_*`; ohne Block bleibt der Ausdruck unveraendert.
 */ -}}
 {{- $pin := .pin -}}
+{{- $ci := dict -}}
+{{- if index .profile "ci" }}{{ $ci = .profile.ci }}{{ end -}}
+{{- $gated := has $ci "atoms" -}}
 {{- /* Trenner vor mise-ci: Ohne iac-/shell-Block endet die Ausgabe schon mit
      einem Zeilenumbruch (nach secscan), dann genuegt "\n" fuer genau eine
-     Leerzeile. Haben iac oder shell davor gerendert, endet sie ohne
-     Zeilenumbruch, und es braucht "\n\n". Die Blocks iac und shell setzen
-     $sep entsprechend; ihre Ausgabe bleibt unveraendert. */ -}}
+     Leerzeile. Hat danach irgendein Job gerendert (jeder Job nach secscan:
+     Komponenten-Jobs, iac, shell), endet sie ohne Zeilenumbruch, und es
+     braucht "\n\n". Diese Jobs setzen $sep entsprechend; ihre Ausgabe
+     bleibt unveraendert. */ -}}
 {{- $sep := "\n" -}}
 name: ci
 on:
@@ -58,6 +64,7 @@ jobs:
 {{- $suffix = $c.path | replaceAll "/" "-" | regexp.Replace "[^A-Za-z0-9_-]" "-" -}}
 {{- end }}
 {{- if eq $c.primary_language "go" }}
+{{- if or (not $gated) (has $ci.atoms "lint-go") }}{{ $sep = "\n\n" }}
   lint-go-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-go.yml@{{ $pin }}
     with:
@@ -70,33 +77,41 @@ jobs:
       cgo_enabled: {{`${{ fromJSON(vars.SK_CGO_ENABLED || 'false') }}`}}
     {{- end }}
     secrets: inherit
+{{- end }}
+{{- if or (not $gated) (has $ci.atoms "test-go") }}{{ $sep = "\n\n" }}
   test-go-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/test-go.yml@{{ $pin }}
     with:
       working_directory: "{{ $c.path }}"
       go_version: {{`${{ vars.SK_GO_VERSION || '' }}`}}
-      coverage_threshold: {{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}
+      coverage_threshold: {{ if has $ci "coverage_threshold" }}{{ $ci.coverage_threshold }}{{ else }}{{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}{{ end }}
     {{- if index $c "cgo" }}
       cgo_enabled: {{`${{ fromJSON(vars.SK_CGO_ENABLED || 'true') }}`}}
     {{- else }}
       cgo_enabled: {{`${{ fromJSON(vars.SK_CGO_ENABLED || 'false') }}`}}
     {{- end }}
     secrets: inherit
+{{- end }}
 {{- else if eq $c.primary_language "python" }}
+{{- if or (not $gated) (has $ci.atoms "lint-python") }}{{ $sep = "\n\n" }}
   lint-python-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-python.yml@{{ $pin }}
     with:
       working_directory: "{{ $c.path }}"
       python_version: {{`${{ vars.SK_PYTHON_VERSION || '' }}`}}
     secrets: inherit
+{{- end }}
+{{- if or (not $gated) (has $ci.atoms "test-python") }}{{ $sep = "\n\n" }}
   test-python-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/test-python.yml@{{ $pin }}
     with:
       working_directory: "{{ $c.path }}"
       python_version: {{`${{ vars.SK_PYTHON_VERSION || '' }}`}}
-      coverage_threshold: {{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}
+      coverage_threshold: {{ if has $ci "coverage_threshold" }}{{ $ci.coverage_threshold }}{{ else }}{{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}{{ end }}
     secrets: inherit
+{{- end }}
 {{- else if eq $c.primary_language "rust" }}
+{{- if or (not $gated) (has $ci.atoms "lint-rust") }}{{ $sep = "\n\n" }}
   lint-rust-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-rust.yml@{{ $pin }}
     with:
@@ -104,14 +119,17 @@ jobs:
       rust_toolchain: {{`${{ vars.SK_RUST_TOOLCHAIN || '' }}`}}
       clippy_args: {{`${{ vars.SK_CLIPPY_ARGS || '-D warnings' }}`}}
     secrets: inherit
+{{- end }}
+{{- if or (not $gated) (has $ci.atoms "test-rust") }}{{ $sep = "\n\n" }}
   test-rust-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/test-rust.yml@{{ $pin }}
     with:
       working_directory: "{{ $c.path }}"
       rust_toolchain: {{`${{ vars.SK_RUST_TOOLCHAIN || '' }}`}}
-      coverage_threshold: {{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}
+      coverage_threshold: {{ if has $ci "coverage_threshold" }}{{ $ci.coverage_threshold }}{{ else }}{{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}{{ end }}
       cargo_llvm_cov_version: {{`${{ vars.SK_CARGO_LLVM_COV_VERSION || '0.9.1' }}`}}
     secrets: inherit
+{{- end }}
 {{- else if eq $c.primary_language "helm" }}
 {{- /* Chart-component CI (charts_dir + helm-publish dry-run) is a manifest
      feature. A chart repo whose chart merely *sits* in a sub-directory was
@@ -120,6 +138,7 @@ jobs:
      — hence the manifest_sha256 gate rather than a bare `ne $c.path "."`.
      manifest_sha256 is omitempty, so read it with `index`. */ -}}
 {{- if or (eq $c.path ".") (not (index $.profile "manifest_sha256")) }}
+{{- if or (not $gated) (has $ci.atoms "lint-helm") }}{{ $sep = "\n\n" }}
   lint-helm-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-helm.yml@{{ $pin }}
     with:
@@ -128,7 +147,9 @@ jobs:
       unittest: true
     {{- end }}
     secrets: inherit
+{{- end }}
 {{- else }}
+{{- if or (not $gated) (has $ci.atoms "lint-helm") }}
   lint-helm-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-helm.yml@{{ $pin }}
     with:
@@ -138,6 +159,8 @@ jobs:
       unittest: true
     {{- end }}
     secrets: inherit
+{{- end }}
+{{- $sep = "\n\n" }}
   helm-publish-dryrun-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@{{ $pin }}
     permissions:
@@ -150,17 +173,21 @@ jobs:
     secrets: inherit
 {{- end }}
 {{- else if eq $c.primary_language "flutter" }}
+{{- if or (not $gated) (has $ci.atoms "lint-flutter") }}{{ $sep = "\n\n" }}
   lint-flutter-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-flutter.yml@{{ $pin }}
     with:
       working_directory: "{{ $c.path }}"
     secrets: inherit
+{{- end }}
+{{- if or (not $gated) (has $ci.atoms "test-flutter") }}{{ $sep = "\n\n" }}
   test-flutter-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/test-flutter.yml@{{ $pin }}
     with:
       working_directory: "{{ $c.path }}"
-      coverage_threshold: {{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}
+      coverage_threshold: {{ if has $ci "coverage_threshold" }}{{ $ci.coverage_threshold }}{{ else }}{{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}{{ end }}
     secrets: inherit
+{{- end }}
 {{- else if eq $c.primary_language "gitops" }}
 {{- /* Audit J-13: ohne Manifestpfade gar keinen kube-validate-Job rendern.
      Bei leerer Liste entstand `manifests_paths: |-` ohne Inhalt — gueltiges
@@ -240,7 +267,7 @@ jobs:
   #     emit_plan: true
   #   secrets: inherit`}}
 {{- end }}
-{{- if index .profile "shell" }}{{ $sep = "\n\n" }}
+{{- if and (index .profile "shell") (or (not $gated) (has $ci.atoms "lint-shell")) }}{{ $sep = "\n\n" }}
 
   shellcheck:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-shell.yml@{{ $pin }}
@@ -261,5 +288,5 @@ jobs:
     permissions:
       contents: read
     with:
-      tasks: '["ci"]'
+      tasks: '["{{ index $ci "mise_task" | default "ci" }}"]'
 {{- end }}
