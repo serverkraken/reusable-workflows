@@ -334,10 +334,19 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// release_type aus dem Manifest (Spec 4.5) gilt nur ohne Override. Dieselbe
+	// Abweichung wie beim Override, siehe service.go:269-292. Die Nachprüfung
+	// dieser Abweichung zur Spec steht noch aus.
+	legacyRelease := releasePleaseType(legacyLanguage)
+	if req.LanguageOverride == "" || req.LanguageOverride == "auto" {
+		if declared := manifestRootReleaseType(man, manifestComponents); declared != "" {
+			legacyRelease = declared
+		}
+	}
 	return Result{
 		Legacy: domain.LegacyOutputs{
 			Language:       legacyLanguage,
-			ReleaseType:    releasePleaseType(legacyLanguage),
+			ReleaseType:    legacyRelease,
 			CurrentVersion: version,
 			DefaultBranch:  branch,
 		},
@@ -543,6 +552,12 @@ func componentsFromManifest(repo string, m *manifest.Manifest, fe *fsErrors) ([]
 			CGO:               detectCGO(repo, mc.Path, primary, fe),
 			Unittest:          mc.Unittest,
 			AppVersion:        mc.AppVersion,
+		}
+		// Spec 4.5: release_type aus dem Manifest bestimmt nur den
+		// release-please-Typ. Sprache und Atome bleiben. Der Override-Block in
+		// Detect laeuft danach und schlaegt das Feld weiterhin.
+		if mc.ReleaseType != "" {
+			c.ReleasePleaseType = mc.ReleaseType
 		}
 		if primary == "helm" {
 			c.Version = chartVersion(filepath.Join(dir, "Chart.yaml"))

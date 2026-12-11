@@ -1234,3 +1234,16 @@ func TestParseManifestCI(t *testing.T) {
 		})
 	}
 }
+
+// ReleaseTypes gibt eine Kopie zurueck: Aufrufer koennen das erlaubte Vokabular
+// nicht veraendern.
+func TestReleaseTypesReturnsCopy(t *testing.T) {
+	got := ReleaseTypes()
+	if len(got) == 0 {
+		t.Fatal("ReleaseTypes leer")
+	}
+	got[0] = "tampered"
+	if ReleaseTypes()[0] == "tampered" {
+		t.Fatal("ReleaseTypes muss eine Kopie liefern")
+	}
+}

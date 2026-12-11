@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/serverkraken/reusable-workflows/internal/domain"
+	"github.com/serverkraken/reusable-workflows/internal/manifest"
 	"github.com/serverkraken/reusable-workflows/internal/ports"
 )
 
@@ -1056,5 +1057,110 @@ func TestLegacyCISkipsCIAndroid(t *testing.T) {
 	}
 	if len(res.Profile.LegacyCI) != 1 || res.Profile.LegacyCI[0].Path != ".github/workflows/hausgemacht.yml" {
 		t.Fatalf("fremde Datei muss legacy bleiben: %+v", res.Profile.LegacyCI)
+	}
+}
+
+// Spec 4.5: release_type im Manifest bestimmt den release-please-Typ der
+// Komponente; Sprache und Atome bleiben. Der Override schlaegt das Feld.
+func TestReleaseTypeFromManifest(t *testing.T) {
+	const rustManifest = "schema: 1\ncomponents:\n  - path: .\n    language: rust\n    release_type: simple\n"
+	tests := []struct {
+		name         string
+		manifest     string
+		files        map[string]string
+		override     string
+		wantPrimary  string
+		wantRootType string
+		wantSubType  string
+		wantLegacy   string
+	}{
+		{
+			name:         "Feld setzt Typ",
+			manifest:     rustManifest,
+			wantPrimary:  "rust",
+			wantRootType: "simple",
+			wantLegacy:   "simple",
+		},
+		{
+			name:         "Override schlaegt Feld",
+			manifest:     rustManifest,
+			override:     "go",
+			wantPrimary:  "rust",
+			wantRootType: "go",
+			wantLegacy:   "go",
+		},
+		{
+			name:         "ohne Feld wie heute",
+			manifest:     "schema: 1\ncomponents:\n  - path: .\n    language: rust\n",
+			wantPrimary:  "rust",
+			wantRootType: "rust",
+			wantLegacy:   "rust",
+		},
+		{
+			name:         "nur Unterkomponente",
+			manifest:     "schema: 1\ncomponents:\n  - path: .\n    language: rust\n  - path: sub\n    language: go\n    release_type: simple\n",
+			files:        map[string]string{"sub/go.mod": "module sub\n\ngo 1.22\n"},
+			wantPrimary:  "rust",
+			wantRootType: "rust",
+			wantSubType:  "simple",
+			wantLegacy:   "rust",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{
+				"Cargo.toml":          "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+				".github/onboard.yml": tt.manifest,
+			}
+			for rel, content := range tt.files {
+				files[rel] = content
+			}
+			repo := miseRepo(t, files)
+			res, err := (Service{}).Detect(context.Background(), Request{RepoPath: repo, LanguageOverride: tt.override})
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			var root, sub *domain.Component
+			for i := range res.Profile.Components {
+				c := &res.Profile.Components[i]
+				switch c.Path {
+				case ".":
+					root = c
+				case "sub":
+					sub = c
+				}
+			}
+			if root == nil {
+				t.Fatalf("keine Wurzelkomponente: %+v", res.Profile.Components)
+			}
+			if root.PrimaryLanguage != tt.wantPrimary {
+				t.Errorf("PrimaryLanguage=%q, erwartet %q", root.PrimaryLanguage, tt.wantPrimary)
+			}
+			if root.ReleasePleaseType != tt.wantRootType {
+				t.Errorf("Wurzel ReleasePleaseType=%q, erwartet %q", root.ReleasePleaseType, tt.wantRootType)
+			}
+			if tt.wantSubType != "" {
+				if sub == nil || sub.ReleasePleaseType != tt.wantSubType {
+					t.Errorf("Unterkomponente ReleasePleaseType=%+v, erwartet %q", sub, tt.wantSubType)
+				}
+			}
+			if res.Legacy.ReleaseType != tt.wantLegacy {
+				t.Errorf("Legacy.ReleaseType=%q, erwartet %q", res.Legacy.ReleaseType, tt.wantLegacy)
+			}
+		})
+	}
+}
+
+// Waechter: jede Ausgabe von releasePleaseType muss im Manifest-Vokabular
+// stehen, sonst lehnt der Parser ein Manifest ab, das die Erkennung erzeugt hat.
+func TestReleasePleaseTypesAreManifestTypes(t *testing.T) {
+	allowed := map[string]bool{}
+	for _, rt := range manifest.ReleaseTypes() {
+		allowed[rt] = true
+	}
+	for _, primary := range []string{"generic", "gitops", "simple", "go", "python", "rust", "helm", "node", "flutter"} {
+		if got := releasePleaseType(primary); !allowed[got] {
+			t.Errorf("releasePleaseType(%q)=%q ist nicht im Manifest-Vokabular %v", primary, got, manifest.ReleaseTypes())
+		}
 	}
 }

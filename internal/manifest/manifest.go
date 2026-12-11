@@ -210,8 +210,8 @@ var (
 	// anstandslos (Audit A-6). Die Bereiche prueft validateCron weiter unten.
 	cronRe    = regexp.MustCompile(`^[-0-9*,/A-Za-z]+( [-0-9*,/A-Za-z]+){4}$`)
 	languages = []string{"go", "python", "rust", "helm", "flutter", "node", "generic"}
-	// releaseTypes is the image of releasePleaseType in internal/app/detect/service.go:1907-1916;
-	// whoever changes one changes both.
+	// releaseTypes is the image of releasePleaseType (internal/app/detect/service.go);
+	// whoever changes one changes both. ReleaseTypes exposes it for the guard test.
 	releaseTypes = []string{"simple", "go", "python", "rust", "helm", "node", "dart"}
 	types        = []string{"helm"}
 	modes        = []string{"renovate"}
@@ -223,6 +223,12 @@ var (
 	// threshold than the manifest reads is worse than a render-time error.
 	severities = []string{"UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"}
 )
+
+// ReleaseTypes returns the allowed component release_type values. The slice is
+// a copy, so callers cannot change the allowed set.
+func ReleaseTypes() []string {
+	return append([]string(nil), releaseTypes...)
+}
 
 func Load(repoPath string) (*Manifest, string, bool, error) {
 	raw, err := os.ReadFile(filepath.Join(repoPath, filepath.FromSlash(FileName)))
