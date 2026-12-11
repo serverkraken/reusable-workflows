@@ -386,6 +386,9 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `working_directory` | string | no    | `'.'`                             | Crate root directory. |
 | input | `rust_toolchain` | string | no       | `''`                              | rustup toolchain. Empty → the channel from rust-toolchain.toml (or rust-toolchain) is installed and checked, else stable. Set, it only takes effect without a toolchain file. |
 | input | `clippy_args`    | string | no       | `'-D warnings'`                   | Extra arguments to clippy after `--`. |
+| input | `workspace` | boolean | no | `false` | Pass --workspace to cargo clippy (all workspace members). |
+| input | `locked` | boolean | no | `false` | Pass --locked to cargo clippy (fail if Cargo.lock is out of date). |
+| input | `all_targets` | boolean | no | `false` | Pass --all-targets to cargo clippy (tests, benches and examples too). |
 
 ---
 

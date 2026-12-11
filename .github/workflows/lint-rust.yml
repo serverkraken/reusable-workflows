@@ -30,6 +30,21 @@ on:
         required: false
         type: string
         default: '-D warnings'
+      workspace:
+        description: 'Pass --workspace to cargo clippy (all workspace members).'
+        required: false
+        type: boolean
+        default: false
+      locked:
+        description: 'Pass --locked to cargo clippy (fail if Cargo.lock is out of date).'
+        required: false
+        type: boolean
+        default: false
+      all_targets:
+        description: 'Pass --all-targets to cargo clippy (tests, benches and examples too).'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -319,11 +334,29 @@ jobs:
         # `$CLIPPY_ARGS` expands after parsing: it still word-splits into a
         # flag list (that is the point), but `||`, `#` and friends arrive at
         # clippy as literal arguments and are rejected loudly.
+        # The switches go through env: too (check-run-interpolation.sh). They are
+        # named SK_* and not CARGO_*: cargo reads CARGO_* variables as its own
+        # configuration, so a name like CARGO_LOCKED could be picked up by cargo
+        # itself and not by this script.
         env:
           CLIPPY_ARGS: ${{ inputs.clippy_args }}
+          SK_WORKSPACE: ${{ inputs.workspace }}
+          SK_LOCKED: ${{ inputs.locked }}
+          SK_ALL_TARGETS: ${{ inputs.all_targets }}
         run: |
+          set -euo pipefail
+          # --no-deps stays on purpose (spec 4.1): it only leaves out
+          # dependencies that are not among the selected packages, and
+          # --workspace selects all members.
+          flags=()
+          if [[ "$SK_WORKSPACE" == true ]]; then flags+=(--workspace); fi
+          if [[ "$SK_ALL_TARGETS" == true ]]; then flags+=(--all-targets); fi
+          if [[ "$SK_LOCKED" == true ]]; then flags+=(--locked); fi
+          # The command goes to the summary. Without switches it stays
+          # "cargo clippy", the old line.
+          echo "command=cargo clippy${flags[*]+ ${flags[*]}}" >> "$GITHUB_OUTPUT"
           # shellcheck disable=SC2086
-          cargo clippy --no-deps -- $CLIPPY_ARGS
+          cargo clippy --no-deps ${flags[@]+"${flags[@]}"} -- $CLIPPY_ARGS
 
       - name: Summary
         if: always()
@@ -334,6 +367,7 @@ jobs:
           TC_SOURCE: ${{ steps.toolchain-file.outputs.source }}
           TC_VERSION: ${{ steps.toolchain-check.outputs.version }}
           TC_INPUT: ${{ inputs.rust_toolchain }}
+          CLIPPY_CMD: ${{ steps.clippy.outputs.command || 'cargo clippy' }}
         run: |
           # Version aus dem Pruefschritt, sonst aus rustc im working_directory.
           tc_version="$TC_VERSION"
@@ -372,5 +406,5 @@ jobs:
             echo "| Check | Status |"
             echo "|---|---|"
             echo "| cargo fmt --check | $(glyph "$FMT_OUTCOME") |"
-            echo "| cargo clippy | $(glyph "$CLIPPY_OUTCOME") |"
+            echo "| ${CLIPPY_CMD} | $(glyph "$CLIPPY_OUTCOME") |"
           } >> "$GITHUB_STEP_SUMMARY" || true
