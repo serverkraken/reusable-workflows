@@ -161,7 +161,7 @@ Der Katalog folgt [Semantic Versioning](https://semver.org/), getrieben von [rel
 | `@v5.0`   | immer das neueste 5.0.x   | `v5`                         |
 | `@v5.0.0` | unveränderlich            | `v5`                         |
 
-**Ein Pin friert die Workflow-Datei ein, nicht alles, was sie ausführt.** 25 Atome
+**Ein Pin friert die Workflow-Datei ein, nicht alles, was sie ausführt.** 26 Atome
 checken zur Laufzeit den Katalog aus, um Composite-Actions und Skripte unter
 `actions/` und `scripts/` zu laden — und zwar am **schwebenden Major-Tag**, nicht
 an der Version, mit der sie aufgerufen wurden. Ein Aufruf von `@v5.0.0` führt

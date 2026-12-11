@@ -36,6 +36,37 @@ on:
         required: false
         type: number
         default: 30
+      workspace:
+        description: 'Pass --workspace to cargo llvm-cov (all workspace members).'
+        required: false
+        type: boolean
+        default: false
+      locked:
+        description: 'Pass --locked to cargo llvm-cov (fail if Cargo.lock is out of date).'
+        required: false
+        type: boolean
+        default: false
+      tools_from_mise:
+        description: 'Install cargo-llvm-cov in the version mise.toml pins (needs the two secrets; cargo_llvm_cov_version is then ignored).'
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      release_please_app_client_id:
+        required: false
+        description: 'GitHub App Client ID; only needed with tools_from_mise.'
+      release_please_app_private_key:
+        required: false
+        description: 'PEM private key for the GitHub App; only needed with tools_from_mise.'
+    outputs:
+      failure_reason:
+        description: >-
+          Why the job failed: `secrets_missing`, `unsupported_toolchain_file`,
+          `toolchain_mismatch`, `tool_missing`, `tool_ambiguous`,
+          `tool_source_outside_repo`, `tool_version_mismatch` or
+          `rust_not_from_toolchain_file`. Empty when the job passed, failed on
+          tests or coverage (or died before the checks ran).
+        value: ${{ jobs.test.outputs.failure_reason }}
 
 permissions:
   contents: read
@@ -61,6 +92,8 @@ jobs:
     # Lauf baut wieder kalt und reisst denselben Deckel. Ein Neustart ist
     # dann kein Versuch, sondern eine Wiederholung.
     timeout-minutes: ${{ inputs.timeout_minutes }}
+    outputs:
+      failure_reason: ${{ steps.mise-secrets.outputs.failure_reason || steps.toolchain-file.outputs.failure_reason || steps.toolchain-check.outputs.failure_reason || steps.mise-reason.outputs.failure_reason }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -86,7 +119,13 @@ jobs:
           fi
 
 
+      # Mit tools_from_mise laeuft Adopter-Code im Job (mise-Hooks, `_.source`).
+      # Dann bleibt kein Token im Workspace liegen, den dieser Code lesen koennte:
+      # persist-credentials ist genau dann false. Ohne tools_from_mise bleibt
+      # alles wie bisher.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: ${{ !inputs.tools_from_mise }}
 
       - name: Validate coverage_threshold
         env:
@@ -125,6 +164,61 @@ jobs:
             echo "::error::coverage_threshold must be a number between 0 and 100, got \"${THRESHOLD}\" — an empty or non-numeric value makes the coverage gate pass silently" >&2
             exit 1
           fi
+
+      # tools_from_mise: Katalog-Checkout fuer die Composite-Action
+      # setup-mise-tools. Die Secrets sind optional und werden nur hier
+      # gebraucht; fehlen sie bei tools_from_mise, bricht der Job VOR dem Mint ab.
+      - name: Check mise secrets
+        id: mise-secrets
+        if: inputs.tools_from_mise
+        env:
+          SK_TOOLS_FROM_MISE: ${{ inputs.tools_from_mise }}
+          CLIENT_ID: ${{ secrets.release_please_app_client_id }}
+          PRIVATE_KEY: ${{ secrets.release_please_app_private_key }}
+        run: |
+          set -euo pipefail
+          if [[ "$SK_TOOLS_FROM_MISE" == "true" && ( -z "$CLIENT_ID" || -z "$PRIVATE_KEY" ) ]]; then
+            echo "::error::tools_from_mise is set, but the secrets release_please_app_client_id and release_please_app_private_key are missing — pass them (secrets: inherit)" >&2
+            echo "failure_reason=secrets_missing" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+      # Der Katalog wird nur GELESEN (Composite-Action): der Token bekommt genau
+      # contents:read, und der Katalog-Checkout speichert keine Credentials.
+      - name: Mint catalog-scoped App token
+        id: catalog-token
+        if: inputs.tools_from_mise
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ secrets.release_please_app_client_id }}
+          private-key: ${{ secrets.release_please_app_private_key }}
+          owner: serverkraken
+          repositories: reusable-workflows
+          permission-contents: read
+
+      - name: Resolve catalog ref
+        id: catalog-ref
+        if: inputs.tools_from_mise
+        env:
+          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
+          SELF_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$IS_SELF_CI" == "true" ]]; then
+            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
+          else
+            # renovate-marker: catalog-major-ref
+            echo "ref=v5" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout catalog
+        if: inputs.tools_from_mise
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ steps.catalog-ref.outputs.ref }}
+          token: ${{ steps.catalog-token.outputs.token }}
+          path: .catalog
+          persist-credentials: false
 
       # Die Toolchain steht beim Adopter in rust-toolchain.toml. Ohne diesen
       # Schritt verliesse sich das Atom auf rustups Auto-Install, dessen Stand
@@ -361,7 +455,29 @@ jobs:
         with:
           workspaces: ${{ inputs.working_directory }}
 
+      # Mit tools_from_mise kommt cargo-llvm-cov in der Version der mise.toml
+      # des Adopters; der Katalog-Pin cargo_llvm_cov_version gilt dann nicht.
+      - name: Install cargo-llvm-cov from mise.toml
+        id: mise-tools
+        if: inputs.tools_from_mise
+        uses: ./.catalog/actions/setup-mise-tools
+        with:
+          tools: cargo-llvm-cov
+          working_directory: ${{ inputs.working_directory }}
+          check_rust_source: 'true'
+
+      # Den Fehlergrund holt der Atom-Schritt aus der Datei, die das Skript
+      # schreibt (Output einer gescheiterten Composite-Action ist nicht belegt).
+      - name: Collect mise failure reason
+        id: mise-reason
+        if: always() && inputs.tools_from_mise
+        run: |
+          if [[ -f "$RUNNER_TEMP/mise-tools.reason" ]]; then
+            echo "failure_reason=$(cat "$RUNNER_TEMP/mise-tools.reason")" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: taiki-e/install-action@920ab1831fbf4fb3ef75c8ead83556c918bb7290 # v2
+        if: ${{ !inputs.tools_from_mise }}
         with:
           tool: cargo-llvm-cov@${{ inputs.cargo_llvm_cov_version }}
 
@@ -370,6 +486,11 @@ jobs:
         working-directory: ${{ inputs.working_directory }}
         env:
           THRESHOLD: ${{ inputs.coverage_threshold }}
+          # SK_* und nicht CARGO_*: cargo liest CARGO_*-Variablen als eigene
+          # Konfiguration (check-run-interpolation.sh: nie `${{ }}` im Skript).
+          SK_WORKSPACE: ${{ inputs.workspace }}
+          SK_LOCKED: ${{ inputs.locked }}
+          SK_TOOLS_FROM_MISE: ${{ inputs.tools_from_mise }}
         # Genau EIN Export, nur die Summen, und die Schwelle prueft die Shell.
         #
         # `--fail-under-lines` darf hier NICHT stehen: cargo-llvm-cov schreibt
@@ -392,7 +513,18 @@ jobs:
         # es gibt keine Datei, und die Summary meldet "tests failed".
         run: |
           rc=0
-          cargo llvm-cov --json --summary-only --output-path llvm-cov.json || rc=$?
+          flags=()
+          if [[ "$SK_WORKSPACE" == true ]]; then flags+=(--workspace); fi
+          if [[ "$SK_LOCKED" == true ]]; then flags+=(--locked); fi
+          # Mit tools_from_mise wird das Programm direkt gerufen, nicht ueber
+          # `cargo llvm-cov`: cargo stellt ~/.cargo/bin vor den PATH und fuehrte
+          # dort ein anderes cargo-llvm-cov aus als das aus mise (Spec 4.5).
+          if [[ "$SK_TOOLS_FROM_MISE" == "true" ]]; then
+            cmd=(cargo-llvm-cov llvm-cov)
+          else
+            cmd=(cargo llvm-cov)
+          fi
+          "${cmd[@]}" ${flags[@]+"${flags[@]}"} --json --summary-only --output-path llvm-cov.json || rc=$?
           pct=""
           if [[ -f llvm-cov.json ]]; then
             raw=$(jq -r '.data[0].totals.lines.percent' llvm-cov.json 2>/dev/null)
@@ -417,6 +549,8 @@ jobs:
           TC_SOURCE: ${{ steps.toolchain-file.outputs.source }}
           TC_VERSION: ${{ steps.toolchain-check.outputs.version }}
           TC_INPUT: ${{ inputs.rust_toolchain }}
+          SK_TOOLS_FROM_MISE: ${{ inputs.tools_from_mise }}
+          MISE_SUMMARY: ${{ steps.mise-tools.outputs.summary }}
         run: |
           # Version aus dem Pruefschritt, sonst aus rustc im working_directory.
           tc_version="$TC_VERSION"
@@ -441,7 +575,12 @@ jobs:
           {
             echo "## test-rust"
             echo ""
-            echo "**Tool:** cargo-llvm-cov"
+            if [[ "$SK_TOOLS_FROM_MISE" == "true" ]]; then
+              echo "**Tool:** ${MISE_SUMMARY:-cargo-llvm-cov}"
+              echo "**Note:** cargo_llvm_cov_version is ignored — the version comes from mise.toml"
+            else
+              echo "**Tool:** cargo-llvm-cov"
+            fi
             echo "**Working dir:** \`${WD}\`"
             echo "**Toolchain:** ${tc_version} (${tc_source})"
             echo "**Result:** ${result}"
@@ -451,3 +590,4 @@ jobs:
             echo "| Coverage | ${PCT:-N/A}% |"
             echo "| Threshold | ${THRESHOLD}% |"
           } >> "$GITHUB_STEP_SUMMARY" || true
+          rm -rf "${RUNNER_TEMP}/mise" "${RUNNER_TEMP}/mise-tools.reason"

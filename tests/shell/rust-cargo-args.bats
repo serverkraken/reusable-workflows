@@ -67,3 +67,119 @@ argv_line() { paste -sd' ' "$WORK/argv"; }
   CLIPPY_ARGS='-D warnings || true #' clippy
   [ "$(tail -n 5 "$WORK/argv")" = "$(printf '%s\n' -D warnings '||' true '#')" ]
 }
+
+# --- test-rust.yml: Schritte coverage, mise-secrets und mise-reason ----------
+# Der Rumpf von `id: coverage` laeuft mit Stub-cargo und Stub-cargo-llvm-cov.
+# Beide schreiben Programmname und Argumente nach $WORK/argv und legen eine
+# llvm-cov.json mit 100 % Zeilenabdeckung an; so zeigt argv, WER aufgerufen wurde.
+
+setup_test_rust() {
+  RUN="$WORK/run"
+  mkdir -p "$RUN"
+  python3 "$BATS_TEST_DIRNAME/lib/extract-run-body.py" \
+    "$BATS_TEST_DIRNAME/../../.github/workflows/test-rust.yml" coverage \
+    > "$WORK/coverage.sh"
+  python3 "$BATS_TEST_DIRNAME/lib/extract-run-body.py" \
+    "$BATS_TEST_DIRNAME/../../.github/workflows/test-rust.yml" mise-secrets \
+    > "$WORK/mise-secrets.sh"
+  python3 "$BATS_TEST_DIRNAME/lib/extract-run-body.py" \
+    "$BATS_TEST_DIRNAME/../../.github/workflows/test-rust.yml" mise-reason \
+    > "$WORK/mise-reason.sh"
+  for prog in cargo cargo-llvm-cov; do
+    cat > "$WORK/bin/$prog" <<STUB
+#!/usr/bin/env bash
+{ printf '%s\n' "$prog"; printf '%s\n' "\$@"; } > "$WORK/argv"
+echo "$prog" >> "$WORK/calls"
+printf '%s' '{"data":[{"totals":{"lines":{"covered":1,"count":1,"percent":100},"functions":{"covered":1,"count":1},"regions":{"covered":1,"count":1}}}]}' > llvm-cov.json
+STUB
+    chmod +x "$WORK/bin/$prog"
+  done
+}
+
+# coverage: ruft den Rumpf mit SK_WORKSPACE, SK_LOCKED, SK_TOOLS_FROM_MISE auf.
+coverage() {
+  rm -f "$WORK/argv" "$WORK/calls" "$RUN/llvm-cov.json"
+  : > "$WORK/out"
+  run env -C "$RUN" PATH="$WORK/bin:$PATH" THRESHOLD=0 \
+    SK_WORKSPACE="${SK_WORKSPACE:-false}" SK_LOCKED="${SK_LOCKED:-false}" \
+    SK_TOOLS_FROM_MISE="${SK_TOOLS_FROM_MISE:-false}" \
+    GITHUB_OUTPUT="$WORK/out" bash "$WORK/coverage.sh"
+}
+
+@test "llvm-cov: Default unverändert" {
+  setup_test_rust
+  coverage
+  [ "$status" -eq 0 ]
+  [ "$(paste -sd' ' "$WORK/argv")" = "cargo llvm-cov --json --summary-only --output-path llvm-cov.json" ]
+}
+
+@test "llvm-cov: workspace und locked" {
+  setup_test_rust
+  SK_WORKSPACE=true SK_LOCKED=true coverage
+  [ "$status" -eq 0 ]
+  [ "$(paste -sd' ' "$WORK/argv")" = "cargo llvm-cov --workspace --locked --json --summary-only --output-path llvm-cov.json" ]
+}
+
+@test "llvm-cov: tools_from_mise ruft das Programm direkt" {
+  setup_test_rust
+  SK_TOOLS_FROM_MISE=true coverage
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p "$WORK/argv")" = "cargo-llvm-cov" ]
+  [ "$(sed -n 2p "$WORK/argv")" = "llvm-cov" ]
+  [ "$(cat "$WORK/calls")" = "cargo-llvm-cov" ]
+}
+
+# mise_secrets: ruft den Rumpf von `id: mise-secrets` auf.
+mise_secrets() {
+  : > "$WORK/out"
+  run env GITHUB_OUTPUT="$WORK/out" SK_TOOLS_FROM_MISE="$1" \
+    CLIENT_ID="$2" PRIVATE_KEY="$3" bash "$WORK/mise-secrets.sh"
+}
+
+@test "Secrets fehlen bei tools_from_mise" {
+  setup_test_rust
+  mise_secrets true "" "key"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"tools_from_mise is set, but the secrets release_please_app_client_id and release_please_app_private_key are missing — pass them (secrets: inherit)"* ]]
+  grep -qx 'failure_reason=secrets_missing' "$WORK/out"
+}
+
+@test "Secrets egal ohne tools_from_mise" {
+  setup_test_rust
+  mise_secrets false "" ""
+  [ "$status" -eq 0 ]
+}
+
+@test "Secrets vorhanden" {
+  setup_test_rust
+  mise_secrets true "id" "key"
+  [ "$status" -eq 0 ]
+}
+
+@test "mise-reason übernimmt den Code" {
+  setup_test_rust
+  : > "$WORK/out"
+  mkdir -p "$WORK/tmp"
+  printf 'tool_missing\n' > "$WORK/tmp/mise-tools.reason"
+  run env GITHUB_OUTPUT="$WORK/out" RUNNER_TEMP="$WORK/tmp" bash "$WORK/mise-reason.sh"
+  [ "$status" -eq 0 ]
+  grep -qx 'failure_reason=tool_missing' "$WORK/out"
+}
+
+@test "mise-reason ohne Datei" {
+  setup_test_rust
+  : > "$WORK/out"
+  mkdir -p "$WORK/tmp"
+  run env GITHUB_OUTPUT="$WORK/out" RUNNER_TEMP="$WORK/tmp" bash "$WORK/mise-reason.sh"
+  [ "$status" -eq 0 ]
+  ! grep -q 'failure_reason' "$WORK/out"
+}
+
+@test "Job-Output fasst alle Gründe zusammen" {
+  # Die Zeile unter jobs.test.outputs (die Workflow-Ebene hat `value:` statt der Kette).
+  line="$(grep -m1 '^      failure_reason: \${{ steps\.' "$BATS_TEST_DIRNAME/../../.github/workflows/test-rust.yml")"
+  [ -n "$line" ]
+  for s in mise-secrets toolchain-file toolchain-check mise-reason; do
+    [[ "$line" == *"steps.${s}.outputs.failure_reason"* ]]
+  done
+}

@@ -754,6 +754,12 @@ Runs `flutter test --coverage` and enforces a line-coverage threshold.
 | input | `coverage_threshold`    | number | no       | `80`                              | Minimum line coverage percentage (integer 0-100). |
 | input | `cargo_llvm_cov_version`| string | no       | `'0.9.1'`                         | cargo-llvm-cov release version (bare semver — `taiki-e/install-action` rejects a leading `v`). |
 | input | `timeout_minutes`       | number | no       | `30`                              | Job timeout in minutes. |
+| input | `workspace` | boolean | no | `false` | Pass --workspace to cargo llvm-cov (all workspace members). |
+| input | `locked` | boolean | no | `false` | Pass --locked to cargo llvm-cov (fail if Cargo.lock is out of date). |
+| input | `tools_from_mise` | boolean | no | `false` | Install cargo-llvm-cov in the version mise.toml pins (needs the two secrets; cargo_llvm_cov_version is then ignored). |
+| secret | `release_please_app_client_id` | — | no | — | GitHub App Client ID; only needed with tools_from_mise. |
+| secret | `release_please_app_private_key` | — | no | — | PEM private key for the GitHub App; only needed with tools_from_mise. |
+| output | `failure_reason` | — | — | — | Why the job failed: `secrets_missing`, `unsupported_toolchain_file`, `toolchain_mismatch`, `tool_missing`, `tool_ambiguous`, `tool_source_outside_repo`, `tool_version_mismatch` or `rust_not_from_toolchain_file`. Empty when the job passed, failed on tests or coverage (or died before the checks ran). |
 
 ---
 
