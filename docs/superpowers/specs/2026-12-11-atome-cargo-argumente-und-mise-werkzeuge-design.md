@@ -10,7 +10,8 @@ angenommen 2026-12-11), dort „Katalog-PRs“ Punkt 2.
 löst deren Entscheidung 12 ein („die Atome bekommen die Version des Repos in Katalog-PR 2“)
 und deren Abgrenzungen in den Nicht-Zielen (Zeile 123-135) und in 4.9 (Zeile 435-437).
 **Entscheidungen:** Soenne hat am 2026-12-11 alle sieben Empfehlungen aus Abschnitt 12
-übernommen. Überarbeitet nach dem Opus-Review desselben Tages (Urteil „nach Korrekturen“, drei
+übernommen und nach dem Plan-Review (Opus 5.5, Befund B3) Entscheidung 8 (Output
+`failure_reason`) ergänzt. Überarbeitet nach dem Opus-Review desselben Tages (Urteil „nach Korrekturen“, drei
 Blocker: `cargo fmt --all` ohne Lücke, Toolchain-Schritt ohne die Vorleistungen von
 `dtolnay/rust-toolchain`, Katalog-Token in `lint-shell`); die geklärten Annahmen des Reviews
 sind mit Beleg eingearbeitet.
@@ -310,6 +311,28 @@ Neue Zeilen in `docs/contracts.md` (gleicher Commit wie die Atome, `AGENTS.md:27
 | `test-rust` | input | `workspace`, `locked`, `tools_from_mise` | boolean | no | `false` |
 | `test-rust` | secret | `release_please_app_client_id`, `release_please_app_private_key` | — | no | — |
 | `lint-shell` | input | `tools_from_mise` | boolean | no | `false` |
+| `test-rust` | output | `failure_reason` | — | — | — |
+| `lint-shell` | output | `failure_reason` | — | — | — |
+
+In `docs/contracts.md` folgen die Output-Zeilen der Form von `:423`/`:443`, z. B. für `test-rust`:
+`| output | `failure_reason` | — | — | — | Why the job failed: `secrets_missing`, … or `rust_not_from_toolchain_file`. Empty when the job passed, failed on tests or coverage (or died before the checks ran). |`
+
+**Output `failure_reason`** (Entscheidung 8, Muster `mise-run.yml:45-51`): Er nennt, an welcher
+Ablehnung das Atom gescheitert ist, und ist leer, wenn das Atom keine Ablehnung meldet. Ein
+roter Test, eine zu niedrige Abdeckung oder shellcheck-Funde lassen ihn leer; dafür gibt es die
+bestehende Summary bzw. `findings_count`. Werte:
+
+| Atom | Werte |
+|---|---|
+| `test-rust` | `secrets_missing` (4.7); `unsupported_toolchain_file`, `toolchain_mismatch` (4.4); `tool_missing`, `tool_ambiguous`, `tool_source_outside_repo`, `tool_version_mismatch`, `rust_not_from_toolchain_file` (4.5) |
+| `lint-shell` | `tools_exclusive` (4.6, `shellcheck_version` und `tools_from_mise`); `tool_missing`, `tool_ambiguous`, `tool_source_outside_repo`, `tool_version_mismatch` (4.5) |
+
+Die Codes aus 4.5 setzt `scripts/mise-tools.sh` innerhalb der Composite-Action. Ob die Outputs
+einer gescheiterten Composite-Action beim Job ankommen, ist im Katalog nicht belegt: Alle
+vorhandenen `failure_reason` stammen aus `run:`-Schritten des Atoms selbst. Deshalb schreibt das
+Skript den Code zusätzlich nach `$RUNNER_TEMP/mise-tools.reason`, und ein Schritt des Atoms mit
+`if: always()` übernimmt ihn in seinen eigenen Output. `lint-rust` bekommt den Output nicht
+(nicht Teil der Entscheidung).
 
 Neue Composite-Action `actions/setup-mise-tools` im Abschnitt „Composite Actions“. Nur
 optionale Eingänge und Secrets mit sicherem Default: `feat:`, Minor (`AGENTS.md:25`). Der
@@ -447,8 +470,14 @@ Erwartete `ci.yml`: `secscan`; `lint-rust-root` mit `workspace`, `locked`, `all_
   Clippy-Fund nur im Member (`lint-rust`, `workspace`); Clippy-Fund nur in `#[cfg(test)]`
   (`all_targets`); ein scheiternder Test nur im Member (`test-rust`, `workspace`; ohne
   Schalter liefen nur die Tests des Wurzel-Pakets); veraltetes `Cargo.lock` (`locked`, für
-  `lint-rust` und `test-rust`); `mise.toml` ohne cargo-llvm-cov (`tool_missing`); `lint-shell`
-  mit `tools_from_mise` und `shellcheck_version`.
+  `lint-rust` und `test-rust`); `mise.toml` ohne cargo-llvm-cov (`test-rust`, erwartet
+  `failure_reason` = `tool_missing`); `lint-shell` mit `tools_from_mise` und
+  `shellcheck_version` (erwartet `tools_exclusive`); `lint-shell` mit `tools_from_mise` ohne
+  `shellcheck_version` an der Katalog-Wurzel ohne `mise.toml` (`test-lint-shell-mise-missing`,
+  erwartet `tool_missing`; belegt die Verdrahtung von `setup-mise-tools` in `lint-shell`). Die
+  Assertions prüfen `result` **und** `failure_reason` (Muster
+  `failure-paths-nightly.yml:685-735`), damit ein Fehlschlag aus einem anderen Grund nicht als
+  Beleg zählt.
 - **Self-hosted** (`nightly-runner-parity.yml`, Muster `selfhosted-mise-run`, `:134-140`), auf
   dem Standard-Pool der Atome, weil nur dort `$HOME` nicht beschreibbar ist und rustup-Version
   und Auto-Install unbekannt sind: `lint-rust` mit der Fixture `rust-workspace`
@@ -617,3 +646,11 @@ bleiben zur Nachvollziehbarkeit stehen.
    - Alles aus `mise.toml` installieren (`mise install` wie `mise-run`), dann `mise which
      <binary>`: jedes Backend geht, aber werft-api lüde node, lychee, vacuum usw. in jeden
      Lint-Lauf, und jede kaputte Zeile in `mise.toml` bräche alle Atome.
+8. **Output `failure_reason` an `test-rust` und `lint-shell`.** **Entschieden: ja (Soenne,
+   2026-12-11).** Ergänzt nach dem Plan-Review (Opus 5.5, B3). (4.8, 6)
+   - Vorteile: Die Fehlerpfade belegen den Grund des Abbruchs, nicht nur „rot“. Ohne ihn wäre
+     `lint-shell` mit `tools_from_mise` an der Katalog-Wurzel immer rot (`tool_missing`), und
+     eine fehlende Exklusivprüfung fiele nicht auf. Muster wie `mise-run`, `npm-publish`,
+     `crowdsec-test`. Nachteil: Der Vertrag wächst um einen Output je Atom (Minor).
+   - Kein Output, nur Strukturtests auf die Workflow-Datei: kein Vertragszuwachs, aber die
+     Verdrahtung in `lint-shell` wäre nur strukturell belegt.
