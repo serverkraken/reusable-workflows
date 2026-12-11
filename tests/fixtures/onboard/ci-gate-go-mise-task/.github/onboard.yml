@@ -1,0 +1,4 @@
+schema: 1
+ci:
+  atoms: [lint-go, test-go]
+  mise_task: ci-eigen

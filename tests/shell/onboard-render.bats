@@ -278,12 +278,74 @@ golden_check_preview() {
   golden_check_preview "mise-ci-with-shell"
 }
 
+# ci-gate-*: Adopter-Manifeste mit ci-Block (Atom-Freigabe, eigene Task, Release-
+# Typ). Die Goldens werden unten durch Inhaltstests ergaenzt, die nicht von
+# UPDATE_GOLDEN abhaengen: ein Golden allein haelt nur fest, was gerendert wurde.
+@test "golden: ci-gate-go-mise-task (Atome und eigene Task)" {
+  golden_check_preview "ci-gate-go-mise-task"
+}
+
+@test "golden: ci-gate-rust-simple (Release-Typ simple, Shell-Pfade)" {
+  golden_check_preview "ci-gate-rust-simple"
+}
+
+@test "golden: ci-gate-empty (kein Atom, kein shellcheck)" {
+  golden_check_preview "ci-gate-empty"
+}
+
+@test "ci-gate-go-mise-task: Atome und eigene Task" {
+  local ci="$FIX/ci-gate-go-mise-task/expected/.github/workflows/ci.yml"
+  [ -f "$ci" ]
+  grep -q '^  secscan:$' "$ci"
+  grep -q '^  lint-go-root:$' "$ci"
+  grep -q '^  test-go-root:$' "$ci"
+  grep -q '^  mise-ci:$' "$ci"
+  grep -qxF "      tasks: '[\"ci-eigen\"]'" "$ci"
+  run grep -q 'shellcheck' "$ci"
+  [ "$status" -eq 1 ]
+}
+
+@test "ci-gate-rust-simple: Werte und Release-Typ" {
+  local fx="$FIX/ci-gate-rust-simple/expected"
+  local ci="$fx/.github/workflows/ci.yml"
+  [ -f "$ci" ]
+  grep -q '^  lint-rust-root:$' "$ci"
+  grep -q '^  test-rust-root:$' "$ci"
+  run grep -qE 'lint-rust-(core|api)' "$ci"
+  [ "$status" -eq 1 ]
+  grep -qxF '      coverage_threshold: 85' "$ci"
+  grep -qF 'SK_RUST_TOOLCHAIN' "$ci"
+  grep -qF 'SK_CLIPPY_ARGS' "$ci"
+  grep -qF 'SK_CARGO_LLVM_COV_VERSION' "$ci"
+  grep -qF 'SK_SHELLCHECK_VERSION' "$ci"
+  [ "$(awk '/^      paths: \|-$/{f=1;next} f && /^        [^ ]/{sub(/^ +/, ""); print; next} {f=0}' "$ci")" = "$(printf 'mise-tasks/*\ntools/hooks/*.sh')" ]
+  grep -qxF "      tasks: '[\"ci-eigen\"]'" "$ci"
+  local rc="$fx/release-please-config.json"
+  [ -f "$rc" ]
+  [ "$(jq '.packages | length' "$rc")" -eq 1 ]
+  [ "$(jq -r '.packages["."]["release-type"]' "$rc")" = "simple" ]
+}
+
+@test "ci-gate-empty: kein Atom, kein shellcheck" {
+  local ci="$FIX/ci-gate-empty/expected/.github/workflows/ci.yml"
+  [ -f "$ci" ]
+  grep -q '^  secscan:$' "$ci"
+  grep -q '^  mise-ci:$' "$ci"
+  grep -qxF "      tasks: '[\"ci\"]'" "$ci"
+  run grep -q '^  lint-rust-root:$' "$ci"
+  [ "$status" -eq 1 ]
+  run grep -q '^  test-rust-root:$' "$ci"
+  [ "$status" -eq 1 ]
+  run grep -q '^  shellcheck:$' "$ci"
+  [ "$status" -eq 1 ]
+}
+
 # Direkt vor `  mise-ci:` steht genau eine Leerzeile. Die Vorlage waehlt den
 # Trenner ($sep) danach, ob davor ein iac-/shell-Block gerendert wurde; deren
 # eigene Ausgabe bleibt unveraendert (siehe generic-shell unten).
 # grep, nicht rg: der CI-Runner hat kein ripgrep (siehe repo-badges.bats).
 @test "golden: mise-ci hat direkt davor genau eine Leerzeile (alle mise-ci-Fixtures)" {
-  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell; do
+  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell ci-gate-go-mise-task ci-gate-rust-simple ci-gate-empty; do
     local ci="$FIX/$f/expected/.github/workflows/ci.yml"
     [ -f "$ci" ]
     local n; n="$(grep -n '^  mise-ci:$' "$ci" | cut -d: -f1)"
