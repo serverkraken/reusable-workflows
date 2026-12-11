@@ -654,3 +654,30 @@ bleiben zur Nachvollziehbarkeit stehen.
      `crowdsec-test`. Nachteil: Der Vertrag wächst um einen Output je Atom (Minor).
    - Kein Output, nur Strukturtests auf die Workflow-Datei: kein Vertragszuwachs, aber die
      Verdrahtung in `lint-shell` wäre nur strukturell belegt.
+
+## 13. Abweichungen in der Umsetzung
+
+Die Spec bleibt oben unverändert; dieser Abschnitt hält fest, wo die Umsetzung bewusst von
+ihrem Wortlaut abweicht (Plan-Annahmen A2, A4, A5, A6, dazu eine Entscheidung während der
+Umsetzung).
+
+- **A2, Abschnitt 6: kein Self-CI-Job `lint-shell-mise-happy`.** `lint-shell` hat kein
+  `working_directory` und liest `mise.toml` an der Wurzel; im Katalog liegt dort keine, und
+  eine angelegte würde die Fixtures von `mise-run` beeinflussen. Ersatz: der direkte Job
+  `setup-mise-tools-shellcheck` prüft den Baustein mit shellcheck, die Verdrahtung in
+  `lint-shell` belegt der Nachtpfad `test-lint-shell-mise-missing`. Ein grüner Lauf von
+  `lint-shell` mit `tools_from_mise` fehlt damit bis zum ersten Adopter (werft-api).
+- **A4, Abschnitt 4.5 Schritt 5: Soll-Version aus dem zweiten `mise ls`.** Vor `mise install`
+  kann `version` eine unaufgelöste Angabe sein (z. B. `0.12`); das Skript liest die Soll-Version
+  deshalb nach der Installation aus einem zweiten `mise ls --current --json` statt „aus Schritt 3“.
+- **A5, Abschnitt 4.7: Adopter-Checkout in `test-rust` mit `persist-credentials: ${{
+  !inputs.tools_from_mise }}`.** Die Spec verlangt `false` im Abschnitt zu `tools_from_mise`;
+  ohne den Schalter bleibt das Verhalten wie heute (Abschnitt 5, handgeschriebene Aufrufer).
+  Der Katalog-Checkout und beide Checkouts in `lint-shell` laufen immer mit `false`.
+- **A6, Abschnitt 4.4: `rust-toolchain.toml` und `rust-toolchain` in einem Verzeichnis werden
+  abgelehnt** (`unsupported_toolchain_file`), statt rustups Vorrang nachzubilden: eine
+  Doppeldeklaration ist ein Konfigurationsfehler, und der Vorrang wäre eine weitere stille Regel.
+- **Mehrzeilige `components`-Arrays werden akzeptiert (Abschnitt 4.4, Ruling während Task 3).**
+  Die Spec nannte nur die einzeilige Form. Mehrzeilig in Doppelanführungszeichen ist verbreitet;
+  eine Ablehnung hätte bestehende Adopter rot gemacht. Jedes Element wird einzeln gegen
+  `^[A-Za-z0-9_-]+$` geprüft, die Schutzwirkung gegen Shell-Einschleusung bleibt.

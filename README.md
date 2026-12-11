@@ -135,12 +135,12 @@ jobs:
 | `cleanup-images.yml`         | GHCR-Retention                                                 |
 | `lint-go.yml` / `test-go.yml`           | go vet + golangci-lint / go test + Coverage-Gate    |
 | `lint-python.yml` / `test-python.yml`   | ruff + mypy / pytest + Coverage-Gate (poetry/uv/pip automatisch erkannt) |
-| `lint-rust.yml` / `test-rust.yml`       | cargo fmt + clippy / cargo test + cargo-llvm-cov    |
+| `lint-rust.yml` / `test-rust.yml`       | cargo fmt + clippy / cargo test + cargo-llvm-cov; `test-rust` holt cargo-llvm-cov mit `tools_from_mise: true` aus der `mise.toml` (Details: [`docs/operations.md`](docs/operations.md) § 8) |
 | `lint-flutter.yml` / `test-flutter.yml` | dart format + flutter analyze / flutter test + Coverage-Gate |
 | `build-flutter-android.yml`  | PR-Gate: flutter build apk (debug, unsigniert) — kompiliert die Android-Seite |
 | `lint-helm.yml`              | helm lint + ct lint                                            |
 | `helm-render.yml`            | helm template je Beispiel-Values + kubeconform (CRD-Schemata) + dyff-Vergleich zum Basisstand |
-| `lint-shell.yml`             | shellcheck über getrackte Shell-Skripte, optional shfmt        |
+| `lint-shell.yml`             | shellcheck über getrackte Shell-Skripte, optional shfmt; mit `tools_from_mise: true` in der Version aus der `mise.toml` ([`docs/operations.md`](docs/operations.md) § 8) |
 | `test-bats.yml`              | bats-Suiten mit gepinntem bats, optional gepinnte apt-Pakete, Testzahlen aus JUnit |
 | `crowdsec-test.yml`          | CrowdSec-Parser und -Szenarien gegen Beispiel-Logs prüfen (gepinntes Image, ohne Netz, `.expect` je Probe) |
 | `tofu-validate.yml`          | tofu fmt + init + validate + tflint je Stack, credential-frei  |
