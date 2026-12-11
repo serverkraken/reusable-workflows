@@ -21,6 +21,7 @@ type Manifest struct {
 	Workflows  *Workflows
 	Release    *Release
 	GitOps     []Consumer
+	CI         *CI
 }
 
 type Component struct {
@@ -246,7 +247,7 @@ func Parse(src []byte) (*Manifest, error) {
 }
 
 func decode(root *Node) (*Manifest, error) {
-	if err := allowKeys(root, "schema", "components", "workflows", "release", "gitops"); err != nil {
+	if err := allowKeys(root, "schema", "components", "workflows", "release", "gitops", "ci"); err != nil {
 		return nil, err
 	}
 	m := &Manifest{}
@@ -440,6 +441,11 @@ func decode(root *Node) (*Manifest, error) {
 				c.Mode = v
 			}
 			m.GitOps = append(m.GitOps, c)
+		}
+	}
+	if n, ok := root.Map["ci"]; ok {
+		if m.CI, err = decodeCI(n); err != nil {
+			return nil, err
 		}
 	}
 	return m, nil
