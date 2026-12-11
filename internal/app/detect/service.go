@@ -269,6 +269,7 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	profile.Warnings = append(profile.Warnings, unsupportedLanguageWarnings(profile.Components, manifestComponents)...)
 	profile.Warnings = append(profile.Warnings, helmOnlyKeyWarnings(profile.Components, manifestComponents)...)
 	profile.Warnings = append(profile.Warnings, noReleaseEligibleWarnings(profile.Components)...)
+	profile.Warnings = append(profile.Warnings, ciWarnings(req.RepoPath, ciSpec, profile.Components, profile.Shell, shellFromManifest)...)
 	if !hasManifest {
 		profile.Warnings = append(profile.Warnings, unassignedSubdirDockerfileWarnings(req.RepoPath, profile.Components, fe)...)
 	}
