@@ -402,6 +402,7 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `follow_sources` | boolean | no | `true` | Pass -x so `source lib/common.sh` is checked too. |
 | input | `scan_shebangs` | boolean | no | `true` | Also check tracked files WITHOUT a .sh suffix whose first line is a shell shebang. A linter that silently skips `scripts/deploy` checks half the scripts in many repos. Scoped by the same `paths` globs with the .sh requirement dropped, so it never widens into a whole-repo scan. |
 | input | `shfmt` | boolean | no | `false` | Also run `shfmt -d` (format check). |
+| input | `tools_from_mise` | boolean | no | `false` | Install shellcheck (and shfmt) in the versions mise.toml pins (shellcheck_version must then be empty). |
 | input | `sarif` | boolean | no | `true` | Upload SARIF to GitHub code-scanning. Auto-skipped on forks and private repos (needs paid GitHub Code Security there). |
 | input | `fail_on_findings` | boolean | no | `true` | Exit non-zero when shellcheck reports findings. |
 | input | `report_slug` | string | no | `''` | Suffix that makes this call's SARIF category and artifact name unique. Required when a repo calls this atom more than once in the same workflow. |
@@ -409,6 +410,7 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `timeout_minutes` | number | no | `15` | Job timeout in minutes (since v4.33.0). |
 | output | `findings_count` | — | — | — | Number of shellcheck findings — und der LEERE String, wenn shellcheck gar nicht durchlief. Ein Aufrufer muss auf `== '0'` pruefen, nicht auf `!= '0'`. |
 | output | `file_count` | — | — | — | Number of files the paths globs matched, gesetzt BEVOR das Atom bei null Treffern abbricht. Damit laesst sich "am gewollten Check gescheitert" von "vorher abgestuerzt" unterscheiden: leer heisst, der Collect-Schritt lief nicht. |
+| output | `failure_reason` | — | — | — | Why the job failed: `tools_exclusive`, `tool_missing`, `tool_ambiguous`, `tool_source_outside_repo` or `tool_version_mismatch`. Empty when the job passed, failed on findings (or died before the checks ran). |
 | secret | `release_please_app_client_id` | — | yes | — | GitHub App Client ID with contents:read on the catalog repo. |
 | secret | `release_please_app_private_key` | — | yes | — | PEM private key for the GitHub App. |
 

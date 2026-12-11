@@ -3,9 +3,10 @@
 #
 # Stability surface (workflow_call contract — breaking changes = major bump):
 #   inputs:  paths, severity, shellcheck_version, follow_sources,
-#            scan_shebangs, shfmt, sarif, fail_on_findings, report_slug, runs_on
+#            scan_shebangs, shfmt, tools_from_mise, sarif, fail_on_findings,
+#            report_slug, runs_on
 #   secrets: release_please_app_client_id, release_please_app_private_key
-#   outputs: findings_count, file_count
+#   outputs: findings_count, file_count, failure_reason
 name: lint-shell
 on:
   workflow_call:
@@ -44,6 +45,11 @@ on:
         default: true
       shfmt:
         description: 'Also run `shfmt -d` (format check).'
+        required: false
+        type: boolean
+        default: false
+      tools_from_mise:
+        description: 'Install shellcheck (and shfmt) in the versions mise.toml pins (shellcheck_version must then be empty).'
         required: false
         type: boolean
         default: false
@@ -89,6 +95,13 @@ on:
           gescheitert" von "vorher abgestuerzt" unterscheiden: leer heisst,
           der Collect-Schritt lief nicht.
         value: ${{ jobs.lint.outputs.file_count }}
+      failure_reason:
+        description: >-
+          Why the job failed: `tools_exclusive`, `tool_missing`,
+          `tool_ambiguous`, `tool_source_outside_repo` or
+          `tool_version_mismatch`. Empty when the job passed, failed on
+          findings (or died before the checks ran).
+        value: ${{ jobs.lint.outputs.failure_reason }}
     secrets:
       release_please_app_client_id:
         required: true
@@ -113,6 +126,7 @@ jobs:
     outputs:
       findings_count: ${{ steps.count.outputs.findings_count }}
       file_count: ${{ steps.files.outputs.count }}
+      failure_reason: ${{ steps.mise-exclusive.outputs.failure_reason || steps.mise-reason.outputs.failure_reason }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -132,7 +146,31 @@ jobs:
             exit 1
           fi
 
+      # Beide Wege nebeneinander waeren mehrdeutig: welche shellcheck-Version
+      # gilt, die des Inputs oder die der mise.toml?
+      - name: Reject shellcheck_version with tools_from_mise
+        id: mise-exclusive
+        env:
+          SK_TOOLS_FROM_MISE: ${{ inputs.tools_from_mise }}
+          SHELLCHECK_VERSION: ${{ inputs.shellcheck_version }}
+        run: |
+          set -euo pipefail
+          if [[ "$SK_TOOLS_FROM_MISE" == "true" && -n "$SHELLCHECK_VERSION" ]]; then
+            echo "::error::shellcheck_version and tools_from_mise are mutually exclusive — the version comes from mise.toml" >&2
+            echo "failure_reason=tools_exclusive" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+      # Zwei Checkouts, beide ohne gespeicherte Credentials: sonst bliebe der
+      # Token als `http.<url>.extraheader` in der Git-Config des Workspace
+      # liegen. Mit tools_from_mise laeuft Code aus der mise.toml des Adopters
+      # (mise-Hooks, `_.source`) im Job (Spec 4.6, Risiko 10.2); dieser Code
+      # soll keinen Token vorfinden. Der Katalog wird nur GELESEN
+      # (Composite Actions, Skripte): der Token bekommt genau contents:read.
+      # Gleiche Begruendung wie in test-bats.yml.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
       - name: Mint catalog-scoped App token
         id: catalog-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
@@ -141,6 +179,7 @@ jobs:
           private-key: ${{ secrets.release_please_app_private_key }}
           owner: serverkraken
           repositories: reusable-workflows
+          permission-contents: read
       - name: Resolve catalog ref
         id: catalog-ref
         env:
@@ -160,12 +199,40 @@ jobs:
           ref: ${{ steps.catalog-ref.outputs.ref }}
           token: ${{ steps.catalog-token.outputs.token }}
           path: .catalog
+          persist-credentials: false
 
       - name: Install shellcheck
+        if: ${{ !inputs.tools_from_mise }}
         uses: ./.catalog/actions/install-shellcheck
         with:
           version: ${{ inputs.shellcheck_version }}
           shfmt: ${{ inputs.shfmt }}
+
+      # Mit tools_from_mise kommen shellcheck (und shfmt) in der Version der
+      # mise.toml des Adopters; der Katalog-Default gilt dann nicht.
+      - name: Install shellcheck from mise.toml
+        id: mise-tools
+        if: inputs.tools_from_mise
+        uses: ./.catalog/actions/setup-mise-tools
+        with:
+          tools: ${{ inputs.shfmt && 'shellcheck shfmt' || 'shellcheck' }}
+          working_directory: '.'
+
+      # Den Fehlergrund holt der Atom-Schritt aus der Datei, die das Skript
+      # schreibt (Output einer gescheiterten Composite-Action ist nicht belegt).
+      # Nur ein Code aus Kleinbuchstaben und Unterstrich wird uebernommen: der
+      # Inhalt der Datei ist kein Vertrauensanker, und eine Zeile mit Zeilenumbruch
+      # wuerde sonst weitere Outputs in $GITHUB_OUTPUT einschleusen.
+      - name: Collect mise failure reason
+        id: mise-reason
+        if: always() && inputs.tools_from_mise
+        run: |
+          if [[ -f "$RUNNER_TEMP/mise-tools.reason" ]]; then
+            reason="$(cat "$RUNNER_TEMP/mise-tools.reason")"
+            if [[ "$reason" =~ ^[a-z_]+$ ]]; then
+              echo "failure_reason=${reason}" >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
       - name: Collect files
         id: files
@@ -358,6 +425,8 @@ jobs:
           FAIL_ON_FINDINGS: ${{ inputs.fail_on_findings }}
           SHFMT_ENABLED: ${{ inputs.shfmt }}
           SHFMT_OUTCOME: ${{ steps.fmt.outcome }}
+          SK_TOOLS_FROM_MISE: ${{ inputs.tools_from_mise }}
+          MISE_SUMMARY: ${{ steps.mise-tools.outputs.summary }}
         run: |
           sc_version=$(shellcheck --version 2>/dev/null | awk '/^version:/ {print $2}' || echo unknown)
           if [[ "${FILE_COUNT:-}" == "0" ]]; then
@@ -385,7 +454,11 @@ jobs:
           {
             echo "## lint-shell"
             echo ""
-            echo "**Tool:** shellcheck ${sc_version}"
+            if [[ "$SK_TOOLS_FROM_MISE" == "true" ]]; then
+              echo "**Tool:** ${MISE_SUMMARY:-shellcheck ${sc_version}}"
+            else
+              echo "**Tool:** shellcheck ${sc_version}"
+            fi
             echo "**Files:** ${FILE_COUNT}"
             echo "**Severity:** \`${SEVERITY}\`"
             echo "**Result:** ${result}"
@@ -401,6 +474,7 @@ jobs:
               fi
             fi
           } >> "$GITHUB_STEP_SUMMARY" || true
+          rm -rf "${RUNNER_TEMP}/mise" "${RUNNER_TEMP}/mise-tools.reason"
 
       - name: Fail on findings
         if: inputs.fail_on_findings && steps.count.outputs.findings_count != '0'
