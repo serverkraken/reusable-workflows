@@ -219,6 +219,7 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 		topics = []string{}
 	}
 
+	ciSpec := ciSpecFrom(man, hasManifest)
 	profile := domain.Profile{
 		SchemaVersion:  1,
 		TargetRepo:     req.TargetRepo,
@@ -233,6 +234,12 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 		IaC:            classifyIaC(req.RepoPath, fe),
 		Shell:          classifyShell(req.RepoPath, fe),
 		MiseCI:         classifyMiseCI(req.RepoPath, gitops, components),
+		CI:             ciSpec,
+	}
+	// Spec 4.4: ci.shell_paths ersetzt die Erkennung, auch ohne .sh-Datei.
+	shellFromManifest := ciSpec != nil && len(man.CI.ShellPaths) > 0
+	if shellFromManifest {
+		profile.Shell = &domain.ShellSignal{Paths: append([]string{}, man.CI.ShellPaths...)}
 	}
 	if hasManifest {
 		profile.ManifestSHA256 = manifestSHA

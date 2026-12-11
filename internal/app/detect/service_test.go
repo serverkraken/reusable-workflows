@@ -1164,3 +1164,136 @@ func TestReleasePleaseTypesAreManifestTypes(t *testing.T) {
 		}
 	}
 }
+
+// writeFilesRepo builds a throwaway repo from a map of slash paths to contents.
+func writeFilesRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	repo := t.TempDir()
+	for rel, body := range files {
+		full := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return repo
+}
+
+func TestCIBlockInProfile(t *testing.T) {
+	const cargo = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+	const sh = "#!/bin/sh\necho ok\n"
+	tests := []struct {
+		name      string
+		files     map[string]string
+		wantCI    string   // "" = Schluessel ci fehlt
+		wantShell []string // nil = nicht geprueft
+	}{
+		{
+			name:   "ohne Manifest",
+			files:  map[string]string{"go.mod": "module example.com/app\n\ngo 1.25\n"},
+			wantCI: "",
+		},
+		{
+			name: "Manifest ohne ci",
+			files: map[string]string{
+				"go.mod":              "module example.com/app\n\ngo 1.25\n",
+				".github/onboard.yml": "schema: 1\ncomponents:\n  - path: .\n",
+			},
+			wantCI: "",
+		},
+		{
+			name: "leere Freigabe",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: []\n",
+			},
+			wantCI: `{"atoms":[]}`,
+		},
+		{
+			name: "alle Werte",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [test-rust]\n  mise_task: ci-eigen\n  coverage_threshold: 85\n",
+			},
+			wantCI: `{"atoms":["test-rust"],"mise_task":"ci-eigen","coverage_threshold":85}`,
+		},
+		{
+			name: "shell_paths ohne .sh",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-shell]\n  shell_paths: [\"mise-tasks/*\"]\n",
+			},
+			wantCI:    `{"atoms":["lint-shell"]}`,
+			wantShell: []string{"mise-tasks/*"},
+		},
+		{
+			name: "shell_paths ersetzt Erkennung",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				"tools/hooks/x.sh":    sh,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-shell]\n  shell_paths: [\"mise-tasks/*\", \"tools/hooks/*.sh\"]\n",
+			},
+			wantCI:    `{"atoms":["lint-shell"]}`,
+			wantShell: []string{"mise-tasks/*", "tools/hooks/*.sh"},
+		},
+		{
+			name: "Erkennung ohne shell_paths",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				"tools/hooks/x.sh":    sh,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: []\n",
+			},
+			wantCI:    `{"atoms":[]}`,
+			wantShell: []string{"tools/**/*.sh"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := (Service{}).Detect(context.Background(), Request{RepoPath: writeFilesRepo(t, tt.files)})
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			raw, err := json.Marshal(res.Profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var keys map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &keys); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := keys["ci"]
+			switch {
+			case tt.wantCI == "" && ok:
+				t.Fatalf("ci = %s, want key absent", got)
+			case tt.wantCI != "" && (!ok || string(got) != tt.wantCI):
+				t.Fatalf("ci = %s (present=%v), want %s", got, ok, tt.wantCI)
+			}
+			if tt.wantShell != nil {
+				if res.Profile.Shell == nil {
+					t.Fatal("Shell is nil, want shell paths from the manifest")
+				}
+				if !reflect.DeepEqual(res.Profile.Shell.Paths, tt.wantShell) {
+					t.Fatalf("Shell.Paths = %#v, want %#v", res.Profile.Shell.Paths, tt.wantShell)
+				}
+			}
+		})
+	}
+}
+
+func TestCISpecAtomsNeverNil(t *testing.T) {
+	res, err := (Service{}).Detect(context.Background(), Request{RepoPath: writeFilesRepo(t, map[string]string{
+		"Cargo.toml":          "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+		".github/onboard.yml": "schema: 1\nci:\n  atoms: []\n",
+	})})
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	if res.Profile.CI == nil {
+		t.Fatal("CI is nil, want a CISpec for the ci block")
+	}
+	if res.Profile.CI.Atoms == nil || len(res.Profile.CI.Atoms) != 0 {
+		t.Fatalf("CI.Atoms = %#v, want non-nil empty slice", res.Profile.CI.Atoms)
+	}
+}

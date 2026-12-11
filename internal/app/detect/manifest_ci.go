@@ -1,6 +1,9 @@
 package detect
 
-import "github.com/serverkraken/reusable-workflows/internal/manifest"
+import (
+	"github.com/serverkraken/reusable-workflows/internal/domain"
+	"github.com/serverkraken/reusable-workflows/internal/manifest"
+)
 
 // manifestRootReleaseType liefert den im Manifest fuer die Wurzelkomponente
 // deklarierten release_type, sonst "".
@@ -17,4 +20,23 @@ func manifestRootReleaseType(man *manifest.Manifest, manifestComponents bool) st
 		}
 	}
 	return ""
+}
+
+// ciSpecFrom uebersetzt den Block `ci` des Manifests ins Profil. Ohne Manifest
+// oder ohne Block ist das Ergebnis nil, dann bleibt der Schluessel `ci` im
+// Profil weg. Atoms wird kopiert und bleibt auch bei leerer Freigabe ein
+// nicht-nil Slice, damit das Profil `"atoms":[]` statt `null` emittiert.
+func ciSpecFrom(man *manifest.Manifest, hasManifest bool) *domain.CISpec {
+	if !hasManifest || man == nil || man.CI == nil {
+		return nil
+	}
+	spec := &domain.CISpec{
+		Atoms:    append([]string{}, man.CI.Atoms...),
+		MiseTask: man.CI.MiseTask,
+	}
+	if th := man.CI.CoverageThreshold; th != nil {
+		v := *th
+		spec.CoverageThreshold = &v
+	}
+	return spec
 }
