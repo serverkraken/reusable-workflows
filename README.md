@@ -75,7 +75,7 @@ Neue Repos werden nicht von Hand verdrahtet: Der `onboard`-Workflow rendert die 
 
 Ein Repo ohne Lint-/Test-Atom (Atome gibt es für Go, Python, Rust, Helm und Flutter; ohne Sprachmarker oder mit z. B. node bestünde die `ci.yml` nur aus `secscan`) mit `mise.toml` und einer mise-Task `ci` bekommt zusätzlich den Job `mise-ci`, der `mise run ci` über `mise-run.yml` ausführt. Repos mit einer dieser fünf Sprachen und GitOps-Repos bekommen ihn nicht; Bedingungen und Grenzen: [`docs/operations.md`](docs/operations.md) §13.
 
-Repos, deren Layout die Erkennung nicht ableiten kann (Root-Modul + Image-Verzeichnisse, Charts neben Code, e2e-Suiten), deklarieren das in `.github/onboard.yml` — siehe [`docs/operations.md`](docs/operations.md) §11.
+Repos, deren Layout die Erkennung nicht ableiten kann (Root-Modul + Image-Verzeichnisse, Charts neben Code, e2e-Suiten), deklarieren das in `.github/onboard.yml` — siehe [`docs/operations.md`](docs/operations.md) §11. Welche Lint-/Test-Atome laufen und welche Task der Job `mise-ci` ruft, legt der Block `ci` im selben Manifest fest.
 
 Details und Operator-Handgriffe: [`docs/operations.md`](docs/operations.md) §5–§7.
 

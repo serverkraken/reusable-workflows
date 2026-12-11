@@ -230,7 +230,7 @@ Block `ci` vorhanden → nur die in `ci.atoms` gelisteten; `atoms: []` → keine
   Datei `mise-tasks/<name>`, bei `:` im Namen mit `/` als Trenner
   (`ci:eigen` → `mise-tasks/ci/eigen`), oder in `mise.toml` eine Kopfzeile
   `[tasks.<name>]` bzw. `[tasks."<name>"]` mit derselben Leerraumklasse wie heute
-  (`mise_ci.go:11-16`). Ein Name mit `:` passt nur in der gequoteten Form.
+  (`internal/app/detect/ci_gate.go:42-54`). Ein Name mit `:` passt nur in der gequoteten Form.
 - Der Job heißt weiter `mise-ci` und ruft genau eine Task.
 
 ### 4.4 Werte aus dem Repo

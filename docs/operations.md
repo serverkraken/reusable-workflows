@@ -112,7 +112,7 @@ Per target, up to two PRs:
 - **PR A** on `chore/onboard-reusable-workflows`: adds `ci.yml`, `release.yml`, `prerelease.yml`, `cleanup.yml`, `release-please-config.json`, `.release-please-manifest.json` — plus `ci-android.yml` for Flutter apps with an `android/` directory. Always opened when the rendered diff is non-empty.
 - **PR B** on `chore/remove-legacy-workflows`: deletes a curated list of legacy workflow names (`semantic-release.yml`, `docker-build.yml`, `trivy.yml`, `trivy.yaml`, `build.yml`, `publish.yml`). Only opened when at least one matches in the target.
 
-`ci.yml` gets a `mise-ci` job (calls `mise-run.yml` with `tasks: '["ci"]'`) only when all four conditions hold: the repo root has a regular file `mise.toml`; the repo has a mise task `ci` (a regular file `mise-tasks/ci`, or a line `[tasks.ci]` / `[tasks."ci"]` in `mise.toml`); the profile is not GitOps; and no component has a lint/test atom, i.e. the same case in which detection warns `no_lint_test_atom` and `ci.yml` would otherwise consist of `secscan` alone. Atoms exist for `go`, `python`, `rust`, `helm` and `flutter`; every other `primary_language` has none, so `generic` and `node` both count. Repos with one of those five languages do not get the job, because `lint-*` and `test-*` already run there. Symlinks do not count as files, and `mise-tasks/ci.sh`, `.mise.toml` or tasks in included files are not recognised. There is no opt-out switch: a repo without a mise task named `ci` gets no job. See [§13](#13-mise-tasks-in-der-pr-ci).
+`ci.yml` gets a `mise-ci` job (calls `mise-run.yml` with `tasks: '["ci"]'`) only when all four conditions hold: the repo root has a regular file `mise.toml`; the repo has a mise task `ci` (a regular file `mise-tasks/ci`, or a line `[tasks.ci]` / `[tasks."ci"]` in `mise.toml`); the profile is not GitOps; and no component has a rendered lint/test atom, i.e. the same case in which detection warns `no_lint_test_atom` and `ci.yml` would otherwise consist of `secscan` alone. With a `ci` block in the manifest, only the atoms listed in `ci.atoms` count as rendered. Atoms exist for `go`, `python`, `rust`, `helm` and `flutter`; every other `primary_language` has none, so `generic` and `node` both count. Without `ci.mise_task`, repos with rendered lint/test atoms do not get the job, because `lint-*` and `test-*` already run there. Symlinks do not count as files, and `mise-tasks/ci.sh`, `.mise.toml` or tasks in included files are not recognised. Without `ci.mise_task` there is no opt-out switch: a repo without a mise task named `ci` gets no job. With `ci.mise_task` (see [§11.2](#112-schema-v1)), the job calls that task instead, is rendered next to lint and test atoms too, and conditions 1 and 2 only produce the warning `declared_task_missing`. See [§13](#13-mise-tasks-in-der-pr-ci).
 
 ### 5.4 Idempotency
 
@@ -404,6 +404,7 @@ The rendered `ci.yml` (and `prerelease.yml`) in every onboarded adopter pulls a 
 | `SK_GOLANGCI_LINT_VERSION` | `golangci_lint_version` | lint-go | `v2.12.2` | string |
 | `SK_CLIPPY_ARGS` | `clippy_args` | lint-rust | `-D warnings` | string |
 | `SK_CARGO_LLVM_COV_VERSION` | `cargo_llvm_cov_version` | test-rust | `0.9.1`  | string |
+| `SK_SHELLCHECK_VERSION` | `shellcheck_version` | lint-shell | (install-shellcheck default) | string |
 | `SK_SIGN` | `sign` | docker-build, docker-build-multi (release + prerelease) | `true` | boolean |
 | `SK_ATTEST` | `attest` | docker-build, docker-build-multi (release + prerelease) | `true` | boolean |
 | `SK_SBOM` | `sbom` | docker-build, docker-build-multi (release + prerelease) | `true` | boolean |
@@ -416,6 +417,8 @@ The rendered `ci.yml` (and `prerelease.yml`) in every onboarded adopter pulls a 
 | `SK_FLUTTER_DART_DEFINE_SECRETS` | `dart_define_secret_names` | release-flutter-android (release.yml, prerelease.yml, prerelease-on-push.yml) | (empty) | string (comma-list of secret names) |
 
 **Org-level layering** (catalog maintainers): set a variable at the organization level (`https://github.com/organizations/serverkraken/settings/variables/actions`) to provide an org-wide default. Repo-level values override org-level. A change to the org var propagates to every non-overriding adopter on the next CI run, no re-rendering required.
+
+**Manifest values win over these variables:** `ci.coverage_threshold` in `.github/onboard.yml` renders as a literal in every rendered `test-*` atom that takes the threshold and overrides `SK_COVERAGE_THRESHOLD` at repo and org level (see § 11.2). Without the key the variable applies as before.
 
 **`SK_CGO_ENABLED` override-wins semantic:** the onboard render uses an auto-detected boolean from the adopter's Go source / `go.mod` as the template default. Setting `SK_CGO_ENABLED = true` forces cgo on (auto-detect missed a transitive dep); setting `= false` forces it off (false-positive). Either value wins over the profile-derived default.
 
@@ -608,6 +611,12 @@ Reach for the adopter manifest (`.github/onboard.yml`) when any of the following
 - **Declaring GitOps consumers.** Repos that other repos deploy from (via
   Renovate-managed image references) can inventory those consumers so they
   show up in the onboarding PR body and `docs/onboarding-status.md`.
+- **Lint and test atoms only on approval, and an own task for `mise-ci`.** Without a
+  `ci` block every detected lint/test atom renders. A `ci` block (see § 11.2) lists the
+  atoms that may render, and `ci.mise_task` names the task the `mise-ci` job runs.
+- **Release type independent of language.** A component whose release-please type must
+  differ from what its `language` implies (for example a Rust crate that stays `simple`)
+  sets `release_type` (see § 11.2).
 
 A repo with none of the above onboards exactly as before — the manifest is
 opt-in and entirely absent from every non-monorepo adopter today.
@@ -619,6 +628,7 @@ schema: 1
 components:                      # optional; absent → auto-detect as today
   - path: .
     language: go                 # optional; overrides detection
+    release_type: go             # optional; release-please type, default derived from language
     dockerfiles:                 # optional; in addition to those found in `path`
       - path: images/tools/Dockerfile
         image: serverkraken/mailstack/tools
@@ -667,6 +677,13 @@ gitops:                          # optional; list of consuming repos
       - kubernetes/apps/mailstack/**
       - bootstrap/templates/kubernetes/apps/mailstack/**
     mode: renovate               # default; `push` reserved, rejected in v1
+ci:                              # optional; absent → lint/test atoms as detected today
+  atoms: [lint-go, test-go]      # required once `ci` is set; `[]` renders no atom
+  mise_task: ci-eigen            # optional; task for the mise-ci job (default `ci`)
+  coverage_threshold: 85         # optional; 0–100; overrides vars.SK_COVERAGE_THRESHOLD
+  shell_paths:                   # optional; replaces the detected shell globs
+    - "mise-tasks/*"
+    - ".claude/hooks/*.sh"
 ```
 
 Semantics:
@@ -810,6 +827,32 @@ Semantics:
   with "gitops mode push is not yet supported". `scope` is expressed in
   **file globs, never image references**; it documents both the template
   and the rendered copy on purpose.
+- **`ci` present ⇒ it decides which lint and test atoms render.** Only the atoms in
+  `ci.atoms` render, and `atoms: []` renders none; without the block every detected
+  atom renders as before. `atoms` is required whenever `ci` is set, so a forgotten key
+  cannot silently release every atom (fail-open). The entries are the atom names from
+  `uses:`: `lint-go`, `test-go`, `lint-python`, `test-python`, `lint-rust`,
+  `test-rust`, `lint-helm`, `lint-flutter`, `test-flutter`, `lint-shell`. A name applies
+  to every component of the repo, and an atom that is not listed is left out, not
+  commented out.
+- **Manifest values beat repository variables.** `ci.coverage_threshold` renders as a
+  literal in every rendered `test-go`, `test-python`, `test-rust` and `test-flutter`
+  and overrides `vars.SK_COVERAGE_THRESHOLD`, repo and org level alike. `ci.shell_paths`
+  replaces the detected globs of `shellcheck`, also when no `.sh` file exists. Without
+  these keys the variable expression stays byte-identical.
+- **Quote every `ci.shell_paths` entry,** in block form as in the example and in flow
+  form: `- "*.sh"`. Unquoted `- *.sh` is a YAML alias and is rejected. `[*.sh]` is read
+  as a plain scalar by this reader but not by a standard YAML parser, so the quote rule
+  has no exception.
+- **Two warnings, neither aborts the run.** `declared_task_missing`: `ci.mise_task`
+  names a task that `mise.toml` or `mise-tasks/` does not define; the `mise-ci` job is
+  rendered anyway and fails on its first run. `ci_declared_unused`: an allowed atom that
+  no component provides (`lint-shell` without a shell signal), or a value that reaches
+  no rendered job (`shell_paths` without `lint-shell`, `coverage_threshold` without a
+  test atom).
+- **`release_type` on a component** overrides the release-please type that `language`
+  implies. It does not change `language` or the atoms, and a `language` override from
+  the dispatch input still wins over it.
 - The manifest is a **render input**: its SHA-256 is recorded in the lock
   (`inputs.manifest_sha256`). See § 11.5.
 
@@ -834,6 +877,11 @@ of digits, `*`, `,`, `-`, `/` and names (no quotes or other punctuation);
 stay inside the repository, and two non-root components must not share a
 directory basename — release-please derives the `package-name` (and hence
 the tag prefix) from it, so `images/svc` and `charts/svc` would collide.
+`ci.atoms` entries must be names from the list under Semantics and unique; `ci.mise_task` must match
+`^[A-Za-z0-9:_][A-Za-z0-9:_-]*$`; `ci.coverage_threshold` is an integer from 0 to 100;
+`ci.shell_paths` is a non-empty list whose entries match `^[A-Za-z0-9._/*-]+$`, do not
+start with `/` and have no `..` segment; `release_type` is one of `simple`, `go`,
+`python`, `rust`, `helm`, `node`, `dart`.
 
 **The YAML the reader accepts.** `internal/manifest` implements the small
 subset the schema needs rather than pulling in a YAML dependency, and
@@ -1265,14 +1313,14 @@ Das Atom `mise-run.yml` führt beliebige mise-Tasks des aufrufenden Repos nachei
 
 ### Vom Onboarding gerenderter Job `mise-ci`
 
-Das Onboarding rendert einen Job `mise-ci` (`tasks: '["ci"]'`, sonst die Standardwerte des Atoms) in die `ci.yml`, wenn alle vier Bedingungen gelten:
+Das Onboarding rendert einen Job `mise-ci` (`tasks: '["ci"]'`, sonst die Standardwerte des Atoms) in die `ci.yml`, wenn alle vier Bedingungen gelten. Setzt das Manifest `ci.mise_task` (§ 11.2), ruft der Job diese Task, Bedingung 4 entfällt, Bedingung 3 bleibt, und die Bedingungen 1 und 2 werden zur Warnung `declared_task_missing` statt zur Voraussetzung:
 
 1. Im Wurzelverzeichnis liegt eine reguläre Datei `mise.toml`.
 2. Es gibt eine mise-Task `ci`: eine reguläre Datei `mise-tasks/ci` (genau dieser Name, ohne Endung) oder in `mise.toml` eine Zeile `[tasks.ci]` bzw. `[tasks."ci"]`.
 3. Das Profil ist kein GitOps-Profil.
-4. Keine Komponente hat ein Lint- oder Test-Atom (derselbe Fall wie die Warnung `no_lint_test_atom`: die `ci.yml` bestünde sonst nur aus `secscan`). Atome gibt es für `go`, `python`, `rust`, `helm` und `flutter`; jede andere `primary_language` hat keines, neben `generic` zählt also auch `node`. Ein Profil ohne Komponenten erfüllt das ebenfalls.
+4. Keine Komponente hat ein gerendertes Lint- oder Test-Atom (mit `ci`-Block nur die in `ci.atoms` freigegebenen; derselbe Fall wie die Warnung `no_lint_test_atom`: die `ci.yml` bestünde sonst nur aus `secscan`). Atome gibt es für `go`, `python`, `rust`, `helm` und `flutter`; jede andere `primary_language` hat keines, neben `generic` zählt also auch `node`. Ein Profil ohne Komponenten erfüllt das ebenfalls.
 
-Repos mit einer der fünf Sprachen mit Atomen bekommen den Job nicht: Dort laufen `lint-*` und `test-*`, und `mise run ci` würde dieselben Prüfungen ein zweites Mal ausführen. Die Erkennung ist bewusst grob (kein TOML-Parser, in beiden Engines gleich); Symlinks zählen nicht, ebenso wenig `mise-tasks/ci.sh`, `.mise.toml` oder Tasks aus eingebundenen Dateien. Es gibt keinen Schalter in `.github/onboard.yml`; wer den Job nicht will, hat keine Task namens `ci`.
+Ohne `ci.mise_task` bekommen Repos mit gerenderten Lint-/Test-Atomen den Job nicht: Dort laufen `lint-*` und `test-*`, und `mise run ci` würde dieselben Prüfungen ein zweites Mal ausführen. Die Erkennung ist bewusst grob (kein TOML-Parser, in beiden Engines gleich); Symlinks zählen nicht, ebenso wenig `mise-tasks/ci.sh`, `.mise.toml` oder Tasks aus eingebundenen Dateien. Freigaben und eine eigene Task steuert der `ci`-Block in `.github/onboard.yml`, siehe § 11.2.
 
 Bekannte Grenzen des Zeilenmusters: Die Tabellenform `[tasks]` mit einer Zeile `ci = "…"` darunter wird nicht erkannt. Eine Kopfzeile mit Kommentar dahinter (`[tasks.ci] # …`) oder mit führendem Leerraum wird nicht erkannt. Steht `[tasks.ci]` allein auf einer Zeile innerhalb eines mehrzeiligen Strings, wird das Signal fälschlich gesetzt. Abhilfe in allen drei Fällen: die Task als Datei `mise-tasks/ci` anlegen.
 
