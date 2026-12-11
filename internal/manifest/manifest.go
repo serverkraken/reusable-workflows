@@ -26,7 +26,10 @@ type Manifest struct {
 
 type Component struct {
 	Path, Language, Type, Image, Context, Platforms, Scanners string
-	UploadSARIF                                               *bool
+	// ReleaseType overrides the release-please strategy inferred from Language,
+	// e.g. `simple` for a Rust crate that release-please cannot version itself.
+	ReleaseType string
+	UploadSARIF *bool
 	// Severity and FailOnFindings are the scan GATE, as opposed to Scanners
 	// which decides what is looked for. Split out because an image can be
 	// worth scanning while its findings must not block a release — mailstack's
@@ -207,8 +210,11 @@ var (
 	// anstandslos (Audit A-6). Die Bereiche prueft validateCron weiter unten.
 	cronRe    = regexp.MustCompile(`^[-0-9*,/A-Za-z]+( [-0-9*,/A-Za-z]+){4}$`)
 	languages = []string{"go", "python", "rust", "helm", "flutter", "node", "generic"}
-	types     = []string{"helm"}
-	modes     = []string{"renovate"}
+	// releaseTypes is the image of releasePleaseType in internal/app/detect/service.go:1907-1916;
+	// whoever changes one changes both.
+	releaseTypes = []string{"simple", "go", "python", "rust", "helm", "node", "dart"}
+	types        = []string{"helm"}
+	modes        = []string{"renovate"}
 	// scanners mirrors trivy's own `--scanners` vocabulary (trivy-image passes
 	// the value through unchanged).
 	scanners = []string{"vuln", "secret", "misconfig", "license"}
@@ -452,7 +458,7 @@ func decode(root *Node) (*Manifest, error) {
 }
 
 func decodeComponent(n *Node) (Component, error) {
-	if err := allowKeys(n, "path", "language", "type", "image", "context", "platforms", "scanners", "severity", "upload_sarif", "fail_on_findings", "release", "unittest", "app_version", "dockerfiles"); err != nil {
+	if err := allowKeys(n, "path", "language", "release_type", "type", "image", "context", "platforms", "scanners", "severity", "upload_sarif", "fail_on_findings", "release", "unittest", "app_version", "dockerfiles"); err != nil {
 		return Component{}, err
 	}
 	c := Component{Line: n.Line}
@@ -468,6 +474,12 @@ func decodeComponent(n *Node) (Component, error) {
 	}
 	if c.Language != "" && !contains(languages, c.Language) {
 		return c, fmt.Errorf("line %d: language must be one of %v, got %q", n.Map["language"].Line, languages, c.Language)
+	}
+	if c.ReleaseType, err = optionalString(n, "release_type"); err != nil {
+		return c, err
+	}
+	if c.ReleaseType != "" && !contains(releaseTypes, c.ReleaseType) {
+		return c, fmt.Errorf("line %d: release_type must be one of %v, got %q", n.Map["release_type"].Line, releaseTypes, c.ReleaseType)
 	}
 	if c.Type, err = optionalString(n, "type"); err != nil {
 		return c, err

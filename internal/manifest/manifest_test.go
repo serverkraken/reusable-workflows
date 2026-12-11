@@ -85,6 +85,7 @@ func TestParseManifestRejects(t *testing.T) {
 		"bad image":           {"schema: 1\ncomponents:\n  - path: .\n    image: 'Bad Name'\n", "line 4: image must match"},
 		"bad language":        {"schema: 1\ncomponents:\n  - path: .\n    language: cobol\n", "line 4: language must be one of"},
 		"bad type":            {"schema: 1\ncomponents:\n  - path: .\n    type: kustomize\n", "line 4: type must be one of"},
+		"bad release_type":    {"schema: 1\ncomponents:\n  - path: .\n    release_type: maven\n", "line 4: release_type must be one of"},
 		"bad bool":            {"schema: 1\ncomponents:\n  - path: .\n    unittest: yes\n", "line 4: expected true or false"},
 		"mode push":           {"schema: 1\ngitops:\n  - repo: a/b\n    mode: push\n", "line 4: gitops mode push is not yet supported"},
 		"bad mode":            {"schema: 1\ngitops:\n  - repo: a/b\n    mode: manual\n", "line 4: mode must be one of"},
@@ -383,6 +384,26 @@ func TestParseManifestLanguageTypes(t *testing.T) {
 		if m.Components[0].Language != lang {
 			t.Fatalf("lang=%s got %s", lang, m.Components[0].Language)
 		}
+	}
+}
+
+func TestParseManifestReleaseType(t *testing.T) {
+	for _, rt := range []string{"simple", "go", "python", "rust", "helm", "node", "dart"} {
+		src := fmt.Sprintf("schema: 1\ncomponents:\n  - path: .\n    language: rust\n    release_type: %s\n", rt)
+		m, err := Parse([]byte(src))
+		if err != nil {
+			t.Fatalf("release_type=%s: %v", rt, err)
+		}
+		if m.Components[0].ReleaseType != rt {
+			t.Fatalf("release_type=%s got %q", rt, m.Components[0].ReleaseType)
+		}
+	}
+	m, err := Parse([]byte("schema: 1\ncomponents:\n  - path: .\n    language: rust\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Components[0].ReleaseType != "" {
+		t.Fatalf("without field got %q", m.Components[0].ReleaseType)
 	}
 }
 
