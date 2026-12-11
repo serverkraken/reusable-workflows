@@ -102,12 +102,75 @@ check() {
   refute_grep -q 'channel=9.9.9' "$WORK/out"
 }
 
-@test "mehrzeilige components" {
-  printf '[toolchain]\nchannel = "1.100.1"\ncomponents = [\n  "rustfmt",\n]\n' > "$WORK/ws/rust-toolchain.toml"
+@test "mehrzeilige components mit Endkomma werden gelesen" {
+  printf '[toolchain]\nchannel = "1.100.1"\ncomponents = [\n  "rustfmt",\n  "clippy", "llvm-tools-preview",\n]\nprofile = "minimal"\n' > "$WORK/ws/rust-toolchain.toml"
+  read_file .
+  [ "$status" -eq 0 ]
+  grep -qx 'components=rustfmt,clippy,llvm-tools-preview' "$WORK/out"
+}
+
+@test "mehrzeilige components ohne Endkomma, Kommentarzeile darin" {
+  printf '[toolchain]\nchannel = "1.100.1"\ncomponents = ["rustfmt",\n  # fuer Lints\n  "clippy"]\n' > "$WORK/ws/rust-toolchain.toml"
+  read_file .
+  [ "$status" -eq 0 ]
+  grep -qx 'components=rustfmt,clippy' "$WORK/out"
+}
+
+@test "mehrzeilige components mit schlechtem Namen" {
+  printf '[toolchain]\nchannel = "1.100.1"\ncomponents = [\n  "rustfmt",\n  "rust fmt",\n]\n' > "$WORK/ws/rust-toolchain.toml"
+  read_file .
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rust fmt"* ]]
+  grep -qx 'failure_reason=unsupported_toolchain_file' "$WORK/out"
+}
+
+@test "mehrzeilige components mit Kommentar hinter dem Wert" {
+  printf '[toolchain]\nchannel = "1.100.1"\ncomponents = [\n  "rustfmt", # fmt\n]\n' > "$WORK/ws/rust-toolchain.toml"
   read_file .
   [ "$status" -eq 1 ]
   [[ "$output" == *unsupported_toolchain_file* ]]
+}
+
+@test "mehrzeilige components ohne schliessende Klammer" {
+  printf '[toolchain]\nchannel = "1.100.1"\ncomponents = [\n  "rustfmt",\n' > "$WORK/ws/rust-toolchain.toml"
+  read_file .
+  [ "$status" -eq 1 ]
+  [[ "$output" == *unsupported_toolchain_file* ]]
+}
+
+@test "Verzeichnisname mit Zeilenumbruch wird abgewiesen" {
+  printf '[toolchain]\nchannel = "1.100.1"\n' > "$WORK/ws/rust-toolchain.toml"
+  read_file "$(printf 'x\nchannel=evil')"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *unsupported_toolchain_file* ]]
+  refute_grep -q 'evil' "$WORK/out"
+  [ "$(wc -l < "$WORK/out" | tr -d ' ')" -eq 1 ]
   grep -qx 'failure_reason=unsupported_toolchain_file' "$WORK/out"
+}
+
+@test "Verzeichnisname mit Doppelpunkten wird abgewiesen" {
+  printf '[toolchain]\nchannel = "1.100.1"\n' > "$WORK/ws/rust-toolchain.toml"
+  read_file 'a::error::boom'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *unsupported_toolchain_file* ]]
+  [[ "$output" != *a::error::boom* ]]
+  refute_grep -q 'source=' "$WORK/out"
+}
+
+@test "Altform: Kommentar und Leerzeilen vor [toolchain]" {
+  printf '# Toolchain\n\n[toolchain]\nchannel = "1.99.0"\n' > "$WORK/ws/rust-toolchain"
+  read_file .
+  [ "$status" -eq 0 ]
+  grep -qx 'channel=1.99.0' "$WORK/out"
+  grep -qx 'source=rust-toolchain' "$WORK/out"
+}
+
+@test "Altform: Kommentar als erste Zeile vor einem Kanalnamen" {
+  printf '# Toolchain\n1.99.0\n' > "$WORK/ws/rust-toolchain"
+  read_file .
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"first line"* ]]
+  refute_grep -q '^channel=' "$WORK/out"
 }
 
 @test "path statt channel" {

@@ -139,8 +139,8 @@ jobs:
       # Action eines Dritten geschieht. Darum ist die Mustersperre unten die
       # einzige Schranke: Kanal ^[A-Za-z0-9._-]+$, Komponente ^[A-Za-z0-9_-]+$,
       # alles andere bricht ab. Ausserdem liest der Schritt nur die einfachen
-      # Formen (doppelte Anfuehrungszeichen, einzeilige components, kein
-      # Kommentar hinter dem Wert): kein TOML-Parser, und eine halb gelesene
+      # Formen (doppelte Anfuehrungszeichen, components ein- oder mehrzeilig,
+      # kein Kommentar hinter dem Wert): kein TOML-Parser, und eine halb gelesene
       # Datei waere eine stille Abweichung. `profile` und `targets` bleiben
       # unbeachtet, dtolnay installiert immer mit --profile minimal.
       - name: Read rust-toolchain file
@@ -160,17 +160,53 @@ jobs:
           blank_re='^[[:space:]]*(#.*)?$'
           head_re='^[[:space:]]*\[([^]]*)\][[:space:]]*$'
           channel_re='^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]*)"[[:space:]]*$'
-          comps_re='^[[:space:]]*components[[:space:]]*=[[:space:]]*\[(.*)\][[:space:]]*$'
+          comps_open_re='^[[:space:]]*components[[:space:]]*=[[:space:]]*\[(.*)$'
+          list_end_re='^(.*)\][[:space:]]*$'
           elem_re='^[[:space:]]*"([^"]*)"[[:space:]]*$'
           channel=""
           components=""
           src=""
 
-          # Nur [toolchain]: channel und eine einzeilige components-Liste.
+          # Zerlegt den Text einer components-Liste (eine Zeile oder ein Stueck
+          # davon) in Namen. Jedes Element: "<name>" in doppelten Anfuehrungszeichen,
+          # der Name gegen name_re. Leere Elemente (Endkomma) zaehlen nicht.
+          add_elems() {
+            local text="$1" el name
+            if [[ ! "$text" =~ [^[:space:]] ]]; then
+              return 0
+            fi
+            while IFS= read -r el; do
+              if [[ ! "$el" =~ [^[:space:]] ]]; then
+                continue
+              fi
+              if [[ ! "$el" =~ $elem_re ]]; then
+                fail "$src: unsupported components entry: ${el} (only \"<name>\" in double quotes, no comment after the value)"
+              fi
+              name="${BASH_REMATCH[1]}"
+              if [[ ! "$name" =~ $name_re ]]; then
+                fail "$src: component \"${name}\" does not match ${name_re}"
+              fi
+              components="${components:+${components},}${name}"
+            done <<< "$(printf '%s\n' "$text" | tr ',' '\n')"
+          }
+
+          # Nur [toolchain]: channel und die components-Liste (ein- oder mehrzeilig).
           parse_toml() {
-            local file="$1" in_section=false line inner el name
+            local file="$1" in_section=false in_list=false line rest
             while IFS= read -r line || [[ -n "$line" ]]; do
               line="${line%$'\r'}"
+              if [[ "$in_list" == true ]]; then
+                if [[ "$line" =~ $blank_re ]]; then
+                  continue
+                fi
+                if [[ "$line" =~ $list_end_re ]]; then
+                  add_elems "${BASH_REMATCH[1]}"
+                  in_list=false
+                else
+                  add_elems "$line"
+                fi
+                continue
+              fi
               if [[ "$line" =~ $blank_re ]]; then
                 continue
               fi
@@ -189,35 +225,41 @@ jobs:
                 channel="${BASH_REMATCH[1]}"
               elif [[ "$line" =~ ^[[:space:]]*channel[[:space:]]*= ]]; then
                 fail "$src: unsupported channel line: ${line} (only channel = \"<name>\" in double quotes, no comment after the value)"
-              elif [[ "$line" =~ $comps_re ]]; then
-                inner="${BASH_REMATCH[1]}"
+              elif [[ "$line" =~ $comps_open_re ]]; then
+                rest="${BASH_REMATCH[1]}"
                 components=""
-                if [[ "$inner" =~ [^[:space:]] ]]; then
-                  while IFS= read -r el; do
-                    if [[ ! "$el" =~ $elem_re ]]; then
-                      fail "$src: unsupported components entry: ${el} (only \"<name>\" in double quotes)"
-                    fi
-                    name="${BASH_REMATCH[1]}"
-                    if [[ ! "$name" =~ $name_re ]]; then
-                      fail "$src: component \"${name}\" does not match ${name_re}"
-                    fi
-                    components="${components:+${components},}${name}"
-                  done <<< "$(printf '%s\n' "$inner" | tr ',' '\n')"
+                if [[ "$rest" =~ $list_end_re ]]; then
+                  add_elems "${BASH_REMATCH[1]}"
+                else
+                  add_elems "$rest"
+                  in_list=true
                 fi
               elif [[ "$line" =~ ^[[:space:]]*components[[:space:]]*= ]]; then
-                fail "$src: unsupported components line: ${line} (only a single-line list such as [\"rustfmt\", \"clippy\"])"
+                fail "$src: unsupported components line: ${line} (only a list such as [\"rustfmt\", \"clippy\"], on one line or several)"
               elif [[ "$line" =~ ^[[:space:]]*path[[:space:]]*= ]]; then
                 fail "$src: path = ... is not supported (${line})"
               fi
             done < "$file"
+            if [[ "$in_list" == true ]]; then
+              fail "$src: components list is not closed with ]"
+            fi
           }
 
           root="$(cd "$GITHUB_WORKSPACE" && pwd -P)"
           dir="$(cd "$GITHUB_WORKSPACE/$WD" && pwd -P)"
           case "$dir/" in
             "$root"/*) ;;
-            *) fail "working_directory ${WD} lies outside the workspace" ;;
+            *) fail "working_directory lies outside the workspace" ;;
           esac
+          # Der Pfad (pwd -P, folgt Symlinks) landet in $GITHUB_OUTPUT und in
+          # Meldungen. Ein Zeilenumbruch oder :: im Verzeichnisnamen koennte eine
+          # zweite Ausgabezeile oder einen Workflow-Befehl einschleusen. Darum
+          # wird der Pfad geprueft, bevor irgendetwas davon ausgegeben wird, und
+          # der Fehlertext nennt ihn nicht.
+          path_re='^[A-Za-z0-9._/-]*$'
+          if [[ ! "${dir#"$root"}" =~ $path_re ]]; then
+            fail "the path from the workspace root to working_directory may only contain A-Z a-z 0-9 . _ - /"
+          fi
 
           # Von working_directory aufwaerts bis zur Wurzel des Checkouts, wie rustup.
           file=""
@@ -241,17 +283,33 @@ jobs:
               echo "components="
               echo "source="
             } >> "$GITHUB_OUTPUT"
-            echo "no rust-toolchain.toml or rust-toolchain between ${WD} and the workspace root"
+            echo "no rust-toolchain.toml or rust-toolchain between working_directory and the workspace root"
             exit 0
           fi
 
           src="${file#"$root"/}"
-          first=""
-          IFS= read -r first < "$file" || true
-          first="${first%$'\r'}"
-          if [[ "$file" == */rust-toolchain && ! "$first" =~ ^\[toolchain\] ]]; then
-            # Altform: die erste Zeile ist der Kanalname.
-            channel="$(printf '%s' "$first" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [[ "$file" == */rust-toolchain ]]; then
+            # Altform: beginnt die erste Zeile, die weder leer noch Kommentar
+            # ist, mit [toolchain], ist es TOML. Sonst ist die erste Zeile der
+            # Kanalname; Kommentare kennt diese Form nicht.
+            first=""
+            IFS= read -r first < "$file" || true
+            first="${first%$'\r'}"
+            first_code=""
+            while IFS= read -r line || [[ -n "$line" ]]; do
+              line="${line%$'\r'}"
+              if [[ ! "$line" =~ $blank_re ]]; then
+                first_code="$line"
+                break
+              fi
+            done < "$file"
+            if [[ "$first_code" =~ ^\[toolchain\] ]]; then
+              parse_toml "$file"
+            elif [[ -z "$first_code" || "$first" != "$first_code" ]]; then
+              fail "$src: the first line must be the channel name or [toolchain], comments and blank lines come only before [toolchain]"
+            else
+              channel="$(printf '%s' "$first" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            fi
           else
             parse_toml "$file"
           fi
