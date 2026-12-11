@@ -233,7 +233,7 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 		GitOps:         gitops,
 		IaC:            classifyIaC(req.RepoPath, fe),
 		Shell:          classifyShell(req.RepoPath, fe),
-		MiseCI:         classifyMiseCI(req.RepoPath, gitops, components),
+		MiseCI:         classifyMiseCI(req.RepoPath, gitops, components, ciSpec),
 		CI:             ciSpec,
 	}
 	// Spec 4.4: ci.shell_paths ersetzt die Erkennung, auch ohne .sh-Datei.
