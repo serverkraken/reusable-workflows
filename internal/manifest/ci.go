@@ -30,7 +30,7 @@ var CIAtoms = []string{
 }
 
 // miseTaskPattern ist dasselbe Muster, das `mise-run.yml` erzwingt
-// (docs/operations.md:1302). Ein Task-Name, der dort scheitert, wuerde erst im
+// (docs/operations.md, § 13 zu mise-run.yml). Ein Task-Name, der dort scheitert, wuerde erst im
 // gerenderten Workflow auffallen.
 const miseTaskPattern = `^[A-Za-z0-9:_][A-Za-z0-9:_-]*$`
 
@@ -66,7 +66,7 @@ func decodeCI(n *Node) (*CI, error) {
 			return nil, err
 		}
 		if !contains(CIAtoms, atom) {
-			return nil, fmt.Errorf("line %d: ci.atoms: unknown atom %q", item.Line, atom)
+			return nil, fmt.Errorf("line %d: ci.atoms: unknown atom %q (allowed: %s)", item.Line, atom, strings.Join(CIAtoms, ", "))
 		}
 		if seen[atom] {
 			return nil, fmt.Errorf("line %d: ci.atoms lists %q twice", item.Line, atom)

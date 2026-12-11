@@ -116,7 +116,7 @@ func TestParseManifestRejects(t *testing.T) {
 		"ci empty block":              {"schema: 1\nci:\n", `line 2: key "ci" has no value`},
 		"ci without atoms":            {ciHead + "  mise_task: ci-eigen\n", "line 2: ci.atoms is required when ci is set"},
 		"ci unknown key":              {ciHead + "  atoms: []\n  shellcheck_version: 0.12.0\n", `line 4: unknown key "shellcheck_version"`},
-		"ci unknown atom":             {ciHead + "  atoms: [lint-node]\n", `line 3: ci.atoms: unknown atom "lint-node"`},
+		"ci unknown atom":             {ciHead + "  atoms: [lint-node]\n", `line 3: ci.atoms: unknown atom "lint-node" (allowed: lint-go, test-go, lint-python, test-python, lint-rust, test-rust, lint-helm, lint-flutter, test-flutter, lint-shell)`},
 		"ci duplicate atom":           {ciHead + "  atoms: [lint-go, lint-go]\n", `line 3: ci.atoms lists "lint-go" twice`},
 		"ci atoms scalar":             {ciHead + "  atoms: lint-go\n", "line 3: expected a list"},
 		"ci mise_task space":          {ciHead + "  atoms: []\n  mise_task: 'ci eigen'\n", "line 4: ci.mise_task must match"},

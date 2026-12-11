@@ -269,7 +269,7 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	profile.Warnings = append(profile.Warnings, unsupportedLanguageWarnings(profile.Components, manifestComponents)...)
 	profile.Warnings = append(profile.Warnings, helmOnlyKeyWarnings(profile.Components, manifestComponents)...)
 	profile.Warnings = append(profile.Warnings, noReleaseEligibleWarnings(profile.Components)...)
-	profile.Warnings = append(profile.Warnings, ciWarnings(req.RepoPath, ciSpec, profile.Components, profile.Shell, shellFromManifest)...)
+	profile.Warnings = append(profile.Warnings, ciWarnings(req.RepoPath, ciSpec, profile.Components, profile.Shell, shellFromManifest, profile.MiseCI)...)
 	if !hasManifest {
 		profile.Warnings = append(profile.Warnings, unassignedSubdirDockerfileWarnings(req.RepoPath, profile.Components, fe)...)
 	}
@@ -332,8 +332,9 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	// Dazu kommt: an dieser Stelle ist das PROFIL laengst fertig gebaut. Der
 	// Abbruch warf es weg wegen eines Feldes, das nur die Legacy-Ausgabe
 	// (`language=`/`release_type=`) braucht und das der Profilpfad nicht nutzt.
-	lang := req.LanguageOverride
-	if lang == "" || lang == "auto" {
+	lang := strings.TrimSpace(req.LanguageOverride)
+	noOverride := lang == "" || lang == "auto"
+	if noOverride {
 		if declared := manifestRootLanguage(man, manifestComponents); declared != "" {
 			lang = declared
 		}
@@ -342,11 +343,10 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	// release_type aus dem Manifest (Spec 4.5) gilt nur ohne Override. Dieselbe
-	// Abweichung wie beim Override, siehe service.go:269-292. Die Nachprüfung
-	// dieser Abweichung zur Spec steht noch aus.
+	// release_type aus dem Manifest (Spec 4.5) gilt nur ohne Override; der
+	// Override schlaegt das Feld (Spec 4.8).
 	legacyRelease := releasePleaseType(legacyLanguage)
-	if req.LanguageOverride == "" || req.LanguageOverride == "auto" {
+	if noOverride {
 		if declared := manifestRootReleaseType(man, manifestComponents); declared != "" {
 			legacyRelease = declared
 		}

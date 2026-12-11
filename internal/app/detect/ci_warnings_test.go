@@ -70,13 +70,19 @@ func TestCIWarnings(t *testing.T) {
 			name:  "Atom ohne Sprache",
 			files: map[string]string{"Cargo.toml": ciCargoToml},
 			ci:    "  atoms: [lint-go]\n",
-			want:  []wantCIWarning{{"ci_declared_unused", "", "lint-go"}},
+			want: []wantCIWarning{
+				{"ci_declared_unused", ".github/onboard.yml", "lint-go"},
+				{"ci_declared_unused", ".github/onboard.yml", "only secscan"},
+			},
 		},
 		{
 			name:  "lint-shell ohne Shell",
 			files: map[string]string{"Cargo.toml": ciCargoToml},
 			ci:    "  atoms: [lint-shell]\n",
-			want:  []wantCIWarning{{"ci_declared_unused", "", "lint-shell"}},
+			want: []wantCIWarning{
+				{"ci_declared_unused", ".github/onboard.yml", "lint-shell"},
+				{"ci_declared_unused", ".github/onboard.yml", "only secscan"},
+			},
 		},
 		{
 			name:  "lint-shell mit Shell-Skript",
@@ -87,13 +93,45 @@ func TestCIWarnings(t *testing.T) {
 			name:  "shell_paths ohne lint-shell",
 			files: map[string]string{"Cargo.toml": ciCargoToml},
 			ci:    "  atoms: []\n  shell_paths: [\"mise-tasks/*\"]\n",
-			want:  []wantCIWarning{{"ci_declared_unused", "", "shell_paths"}},
+			want: []wantCIWarning{
+				{"ci_declared_unused", ".github/onboard.yml", "shell_paths"},
+				{"ci_declared_unused", ".github/onboard.yml", "only secscan"},
+			},
 		},
 		{
 			name:  "Schwelle ohne Test-Atom",
 			files: map[string]string{"Cargo.toml": ciCargoToml},
 			ci:    "  atoms: [lint-rust]\n  coverage_threshold: 85\n",
-			want:  []wantCIWarning{{"ci_declared_unused", "", "coverage_threshold"}},
+			want:  []wantCIWarning{{"ci_declared_unused", ".github/onboard.yml", "coverage_threshold"}},
+		},
+		{
+			name:  "shell_paths mit lint-shell",
+			files: map[string]string{"Cargo.toml": ciCargoToml},
+			ci:    "  atoms: [lint-shell]\n  shell_paths: [\"mise-tasks/*\"]\n",
+		},
+		{
+			name:  "leere Freigabe ohne Task ci: nur secscan",
+			files: map[string]string{"Cargo.toml": ciCargoToml},
+			ci:    "  atoms: []\n",
+			want:  []wantCIWarning{{"ci_declared_unused", ".github/onboard.yml", "only secscan"}},
+		},
+		{
+			name:     "leere Freigabe mit Task ci: mise-ci traegt die CI",
+			files:    map[string]string{"Cargo.toml": ciCargoToml, "mise.toml": "[tasks.ci]\nrun = \"true\"\n"},
+			ci:       "  atoms: []\n",
+			wantMise: true,
+		},
+		{
+			name: "mise_task im GitOps-Profil erreicht keinen Job",
+			files: func() map[string]string {
+				f := map[string]string{"mise-tasks/ci-eigen": "#!/bin/sh\n"}
+				for k, v := range gitopsFiles {
+					f[k] = v
+				}
+				return f
+			}(),
+			ci:   "  atoms: []\n  mise_task: ci-eigen\n",
+			want: []wantCIWarning{{"ci_declared_unused", ".github/onboard.yml", "GitOps"}},
 		},
 		{
 			name: "stimmig",

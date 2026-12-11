@@ -16,13 +16,19 @@ import (
 // Warnung statt Abbruch: ein Abbruch setzte Drift und Sweep auf `error`
 // (Spec 4.8, Frage 5). Die Warnung steht im Onboarding-PR, dort korrigiert der
 // Adopter das Manifest.
-func ciWarnings(repo string, ci *domain.CISpec, components []domain.Component, shell *domain.ShellSignal, shellPathsSet bool) []domain.Warning {
+//
+// miseCI ist die Entscheidung von classifyMiseCI; sie wird hereingereicht, nicht
+// neu berechnet.
+func ciWarnings(repo string, ci *domain.CISpec, components []domain.Component, shell *domain.ShellSignal, shellPathsSet, miseCI bool) []domain.Warning {
 	if ci == nil {
 		return nil
 	}
 	var out []domain.Warning
 	if ci.MiseTask != "" && !hasMiseTask(repo, ci.MiseTask) {
 		out = append(out, missingTaskWarning(repo, ci.MiseTask))
+	}
+	if ci.MiseTask != "" && !miseCI {
+		out = append(out, unusedCIWarning(fmt.Sprintf("ci.mise_task is set, but this is a GitOps repo and no mise-ci job is rendered, so the task never runs; drop mise_task in %s", manifest.FileName)))
 	}
 	rendered := renderedAtomSet(components, ci, shell)
 	for _, a := range ci.Atoms {
@@ -35,6 +41,9 @@ func ciWarnings(repo string, ci *domain.CISpec, components []domain.Component, s
 	}
 	if ci.CoverageThreshold != nil && !hasRenderedTestAtom(rendered) {
 		out = append(out, unusedCIWarning(fmt.Sprintf("ci.coverage_threshold is set, but no test atom is rendered, so nothing enforces it; add a test atom to ci.atoms or drop coverage_threshold in %s", manifest.FileName)))
+	}
+	if len(rendered) == 0 && !miseCI && ci.MiseTask == "" {
+		out = append(out, unusedCIWarning(fmt.Sprintf("ci is set, but no lint or test job and no mise-ci job is rendered, so the PR CI is only secscan; set ci.mise_task or list atoms in ci.atoms in %s", manifest.FileName)))
 	}
 	return out
 }
@@ -73,12 +82,12 @@ func missingTaskWarning(repo, name string) domain.Warning {
 	return domain.Warning{
 		Code: "declared_task_missing",
 		Path: rel,
-		Message: fmt.Sprintf("ci.mise_task names task %q, but the repo does not define it (looked for %s); "+
+		Message: fmt.Sprintf("ci.mise_task names task %q, but the repo does not define it (looked for %s, or a [tasks.%s] table in mise.toml); "+
 			"the rendered mise-ci job still runs and fails on its first run; define the task or fix ci.mise_task in %s",
-			name, rel, manifest.FileName),
+			name, rel, name, manifest.FileName),
 	}
 }
 
 func unusedCIWarning(message string) domain.Warning {
-	return domain.Warning{Code: "ci_declared_unused", Message: message}
+	return domain.Warning{Code: "ci_declared_unused", Path: manifest.FileName, Message: message}
 }

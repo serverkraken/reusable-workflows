@@ -1090,6 +1090,14 @@ func TestReleaseTypeFromManifest(t *testing.T) {
 			wantLegacy:   "go",
 		},
 		{
+			name:         "Leerraum-Override gilt als ohne Override",
+			manifest:     rustManifest,
+			override:     " ",
+			wantPrimary:  "rust",
+			wantRootType: "simple",
+			wantLegacy:   "simple",
+		},
+		{
 			name:         "ohne Feld wie heute",
 			manifest:     "schema: 1\ncomponents:\n  - path: .\n    language: rust\n",
 			wantPrimary:  "rust",
@@ -1165,22 +1173,6 @@ func TestReleasePleaseTypesAreManifestTypes(t *testing.T) {
 	}
 }
 
-// writeFilesRepo builds a throwaway repo from a map of slash paths to contents.
-func writeFilesRepo(t *testing.T, files map[string]string) string {
-	t.Helper()
-	repo := t.TempDir()
-	for rel, body := range files {
-		full := filepath.Join(repo, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return repo
-}
-
 func TestCIBlockInProfile(t *testing.T) {
 	const cargo = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
 	const sh = "#!/bin/sh\necho ok\n"
@@ -1251,7 +1243,7 @@ func TestCIBlockInProfile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			res, err := (Service{}).Detect(context.Background(), Request{RepoPath: writeFilesRepo(t, tt.files)})
+			res, err := (Service{}).Detect(context.Background(), Request{RepoPath: miseRepo(t, tt.files)})
 			if err != nil {
 				t.Fatalf("Detect: %v", err)
 			}
@@ -1283,7 +1275,7 @@ func TestCIBlockInProfile(t *testing.T) {
 }
 
 func TestCISpecAtomsNeverNil(t *testing.T) {
-	res, err := (Service{}).Detect(context.Background(), Request{RepoPath: writeFilesRepo(t, map[string]string{
+	res, err := (Service{}).Detect(context.Background(), Request{RepoPath: miseRepo(t, map[string]string{
 		"Cargo.toml":          "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
 		".github/onboard.yml": "schema: 1\nci:\n  atoms: []\n",
 	})})
