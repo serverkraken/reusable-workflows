@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/serverkraken/reusable-workflows/internal/domain"
+	"github.com/serverkraken/reusable-workflows/internal/manifest"
 	"github.com/serverkraken/reusable-workflows/internal/ports"
 )
 
@@ -1056,5 +1057,235 @@ func TestLegacyCISkipsCIAndroid(t *testing.T) {
 	}
 	if len(res.Profile.LegacyCI) != 1 || res.Profile.LegacyCI[0].Path != ".github/workflows/hausgemacht.yml" {
 		t.Fatalf("fremde Datei muss legacy bleiben: %+v", res.Profile.LegacyCI)
+	}
+}
+
+// Spec 4.5: release_type im Manifest bestimmt den release-please-Typ der
+// Komponente; Sprache und Atome bleiben. Der Override schlaegt das Feld.
+func TestReleaseTypeFromManifest(t *testing.T) {
+	const rustManifest = "schema: 1\ncomponents:\n  - path: .\n    language: rust\n    release_type: simple\n"
+	tests := []struct {
+		name         string
+		manifest     string
+		files        map[string]string
+		override     string
+		wantPrimary  string
+		wantRootType string
+		wantSubType  string
+		wantLegacy   string
+	}{
+		{
+			name:         "Feld setzt Typ",
+			manifest:     rustManifest,
+			wantPrimary:  "rust",
+			wantRootType: "simple",
+			wantLegacy:   "simple",
+		},
+		{
+			name:         "Override schlaegt Feld",
+			manifest:     rustManifest,
+			override:     "go",
+			wantPrimary:  "rust",
+			wantRootType: "go",
+			wantLegacy:   "go",
+		},
+		{
+			name:         "Leerraum-Override gilt als ohne Override",
+			manifest:     rustManifest,
+			override:     " ",
+			wantPrimary:  "rust",
+			wantRootType: "simple",
+			wantLegacy:   "simple",
+		},
+		{
+			name:         "ohne Feld wie heute",
+			manifest:     "schema: 1\ncomponents:\n  - path: .\n    language: rust\n",
+			wantPrimary:  "rust",
+			wantRootType: "rust",
+			wantLegacy:   "rust",
+		},
+		{
+			name:         "nur Unterkomponente",
+			manifest:     "schema: 1\ncomponents:\n  - path: .\n    language: rust\n  - path: sub\n    language: go\n    release_type: simple\n",
+			files:        map[string]string{"sub/go.mod": "module sub\n\ngo 1.22\n"},
+			wantPrimary:  "rust",
+			wantRootType: "rust",
+			wantSubType:  "simple",
+			wantLegacy:   "rust",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{
+				"Cargo.toml":          "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+				".github/onboard.yml": tt.manifest,
+			}
+			for rel, content := range tt.files {
+				files[rel] = content
+			}
+			repo := miseRepo(t, files)
+			res, err := (Service{}).Detect(context.Background(), Request{RepoPath: repo, LanguageOverride: tt.override})
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			var root, sub *domain.Component
+			for i := range res.Profile.Components {
+				c := &res.Profile.Components[i]
+				switch c.Path {
+				case ".":
+					root = c
+				case "sub":
+					sub = c
+				}
+			}
+			if root == nil {
+				t.Fatalf("keine Wurzelkomponente: %+v", res.Profile.Components)
+			}
+			if root.PrimaryLanguage != tt.wantPrimary {
+				t.Errorf("PrimaryLanguage=%q, erwartet %q", root.PrimaryLanguage, tt.wantPrimary)
+			}
+			if root.ReleasePleaseType != tt.wantRootType {
+				t.Errorf("Wurzel ReleasePleaseType=%q, erwartet %q", root.ReleasePleaseType, tt.wantRootType)
+			}
+			if tt.wantSubType != "" {
+				if sub == nil || sub.ReleasePleaseType != tt.wantSubType {
+					t.Errorf("Unterkomponente ReleasePleaseType=%+v, erwartet %q", sub, tt.wantSubType)
+				}
+			}
+			if res.Legacy.ReleaseType != tt.wantLegacy {
+				t.Errorf("Legacy.ReleaseType=%q, erwartet %q", res.Legacy.ReleaseType, tt.wantLegacy)
+			}
+		})
+	}
+}
+
+// Waechter: jede Ausgabe von releasePleaseType muss im Manifest-Vokabular
+// stehen, sonst lehnt der Parser ein Manifest ab, das die Erkennung erzeugt hat.
+func TestReleasePleaseTypesAreManifestTypes(t *testing.T) {
+	allowed := map[string]bool{}
+	for _, rt := range manifest.ReleaseTypes() {
+		allowed[rt] = true
+	}
+	for _, primary := range []string{"generic", "gitops", "simple", "go", "python", "rust", "helm", "node", "flutter"} {
+		if got := releasePleaseType(primary); !allowed[got] {
+			t.Errorf("releasePleaseType(%q)=%q ist nicht im Manifest-Vokabular %v", primary, got, manifest.ReleaseTypes())
+		}
+	}
+}
+
+func TestCIBlockInProfile(t *testing.T) {
+	const cargo = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+	const sh = "#!/bin/sh\necho ok\n"
+	tests := []struct {
+		name      string
+		files     map[string]string
+		wantCI    string   // "" = Schluessel ci fehlt
+		wantShell []string // nil = nicht geprueft
+	}{
+		{
+			name:   "ohne Manifest",
+			files:  map[string]string{"go.mod": "module example.com/app\n\ngo 1.25\n"},
+			wantCI: "",
+		},
+		{
+			name: "Manifest ohne ci",
+			files: map[string]string{
+				"go.mod":              "module example.com/app\n\ngo 1.25\n",
+				".github/onboard.yml": "schema: 1\ncomponents:\n  - path: .\n",
+			},
+			wantCI: "",
+		},
+		{
+			name: "leere Freigabe",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: []\n",
+			},
+			wantCI: `{"atoms":[]}`,
+		},
+		{
+			name: "alle Werte",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [test-rust]\n  mise_task: ci-eigen\n  coverage_threshold: 85\n",
+			},
+			wantCI: `{"atoms":["test-rust"],"mise_task":"ci-eigen","coverage_threshold":85}`,
+		},
+		{
+			name: "shell_paths ohne .sh",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-shell]\n  shell_paths: [\"mise-tasks/*\"]\n",
+			},
+			wantCI:    `{"atoms":["lint-shell"]}`,
+			wantShell: []string{"mise-tasks/*"},
+		},
+		{
+			name: "shell_paths ersetzt Erkennung",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				"tools/hooks/x.sh":    sh,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-shell]\n  shell_paths: [\"mise-tasks/*\", \"tools/hooks/*.sh\"]\n",
+			},
+			wantCI:    `{"atoms":["lint-shell"]}`,
+			wantShell: []string{"mise-tasks/*", "tools/hooks/*.sh"},
+		},
+		{
+			name: "Erkennung ohne shell_paths",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				"tools/hooks/x.sh":    sh,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: []\n",
+			},
+			wantCI:    `{"atoms":[]}`,
+			wantShell: []string{"tools/**/*.sh"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := (Service{}).Detect(context.Background(), Request{RepoPath: miseRepo(t, tt.files)})
+			if err != nil {
+				t.Fatalf("Detect: %v", err)
+			}
+			raw, err := json.Marshal(res.Profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var keys map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &keys); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := keys["ci"]
+			switch {
+			case tt.wantCI == "" && ok:
+				t.Fatalf("ci = %s, want key absent", got)
+			case tt.wantCI != "" && (!ok || string(got) != tt.wantCI):
+				t.Fatalf("ci = %s (present=%v), want %s", got, ok, tt.wantCI)
+			}
+			if tt.wantShell != nil {
+				if res.Profile.Shell == nil {
+					t.Fatal("Shell is nil, want shell paths from the manifest")
+				}
+				if !reflect.DeepEqual(res.Profile.Shell.Paths, tt.wantShell) {
+					t.Fatalf("Shell.Paths = %#v, want %#v", res.Profile.Shell.Paths, tt.wantShell)
+				}
+			}
+		})
+	}
+}
+
+func TestCISpecAtomsNeverNil(t *testing.T) {
+	res, err := (Service{}).Detect(context.Background(), Request{RepoPath: miseRepo(t, map[string]string{
+		"Cargo.toml":          "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+		".github/onboard.yml": "schema: 1\nci:\n  atoms: []\n",
+	})})
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	if res.Profile.CI == nil {
+		t.Fatal("CI is nil, want a CISpec for the ci block")
+	}
+	if res.Profile.CI.Atoms == nil || len(res.Profile.CI.Atoms) != 0 {
+		t.Fatalf("CI.Atoms = %#v, want non-nil empty slice", res.Profile.CI.Atoms)
 	}
 }

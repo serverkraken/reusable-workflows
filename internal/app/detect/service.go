@@ -219,6 +219,7 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 		topics = []string{}
 	}
 
+	ciSpec := ciSpecFrom(man, hasManifest)
 	profile := domain.Profile{
 		SchemaVersion:  1,
 		TargetRepo:     req.TargetRepo,
@@ -232,7 +233,13 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 		GitOps:         gitops,
 		IaC:            classifyIaC(req.RepoPath, fe),
 		Shell:          classifyShell(req.RepoPath, fe),
-		MiseCI:         classifyMiseCI(req.RepoPath, gitops, components),
+		MiseCI:         classifyMiseCI(req.RepoPath, gitops, components, ciSpec),
+		CI:             ciSpec,
+	}
+	// Spec 4.4: ci.shell_paths ersetzt die Erkennung, auch ohne .sh-Datei.
+	shellFromManifest := ciSpec != nil && len(man.CI.ShellPaths) > 0
+	if shellFromManifest {
+		profile.Shell = &domain.ShellSignal{Paths: append([]string{}, man.CI.ShellPaths...)}
 	}
 	if hasManifest {
 		profile.ManifestSHA256 = manifestSHA
@@ -262,6 +269,7 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	profile.Warnings = append(profile.Warnings, unsupportedLanguageWarnings(profile.Components, manifestComponents)...)
 	profile.Warnings = append(profile.Warnings, helmOnlyKeyWarnings(profile.Components, manifestComponents)...)
 	profile.Warnings = append(profile.Warnings, noReleaseEligibleWarnings(profile.Components)...)
+	profile.Warnings = append(profile.Warnings, ciWarnings(req.RepoPath, ciSpec, profile.Components, profile.Shell, shellFromManifest, profile.MiseCI)...)
 	if !hasManifest {
 		profile.Warnings = append(profile.Warnings, unassignedSubdirDockerfileWarnings(req.RepoPath, profile.Components, fe)...)
 	}
@@ -324,8 +332,9 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	// Dazu kommt: an dieser Stelle ist das PROFIL laengst fertig gebaut. Der
 	// Abbruch warf es weg wegen eines Feldes, das nur die Legacy-Ausgabe
 	// (`language=`/`release_type=`) braucht und das der Profilpfad nicht nutzt.
-	lang := req.LanguageOverride
-	if lang == "" || lang == "auto" {
+	lang := strings.TrimSpace(req.LanguageOverride)
+	noOverride := lang == "" || lang == "auto"
+	if noOverride {
 		if declared := manifestRootLanguage(man, manifestComponents); declared != "" {
 			lang = declared
 		}
@@ -334,10 +343,18 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// release_type aus dem Manifest (Spec 4.5) gilt nur ohne Override; der
+	// Override schlaegt das Feld (Spec 4.8).
+	legacyRelease := releasePleaseType(legacyLanguage)
+	if noOverride {
+		if declared := manifestRootReleaseType(man, manifestComponents); declared != "" {
+			legacyRelease = declared
+		}
+	}
 	return Result{
 		Legacy: domain.LegacyOutputs{
 			Language:       legacyLanguage,
-			ReleaseType:    releasePleaseType(legacyLanguage),
+			ReleaseType:    legacyRelease,
 			CurrentVersion: version,
 			DefaultBranch:  branch,
 		},
@@ -543,6 +560,12 @@ func componentsFromManifest(repo string, m *manifest.Manifest, fe *fsErrors) ([]
 			CGO:               detectCGO(repo, mc.Path, primary, fe),
 			Unittest:          mc.Unittest,
 			AppVersion:        mc.AppVersion,
+		}
+		// Spec 4.5: release_type aus dem Manifest bestimmt nur den
+		// release-please-Typ. Sprache und Atome bleiben. Der Override-Block in
+		// Detect laeuft danach und schlaegt das Feld weiterhin.
+		if mc.ReleaseType != "" {
+			c.ReleasePleaseType = mc.ReleaseType
 		}
 		if primary == "helm" {
 			c.Version = chartVersion(filepath.Join(dir, "Chart.yaml"))

@@ -37,16 +37,17 @@ func detectMiseCI(t *testing.T, repo string) bool {
 
 const miseTomlPlain = "[tools]\nshellcheck = \"0.10.0\"\n"
 
+var gitopsFiles = map[string]string{
+	"mise.toml":                        "[tasks.ci]\nrun = \"true\"\n",
+	".sops.yaml":                       "creation_rules: []\n",
+	"makejinja.toml":                   "",
+	"kubernetes/apps/app1/kustom.yaml": "",
+}
+
 // Spec 4.1: mise.toml im Wurzelverzeichnis plus Task `ci`, kein Sprachprofil,
 // kein GitOps -> mise_ci. Die Faelle sind Zwillinge der bats-Tests in
 // tests/shell/onboard-detect.bats.
 func TestMiseCISignal(t *testing.T) {
-	gitopsFiles := map[string]string{
-		"mise.toml":                        "[tasks.ci]\nrun = \"true\"\n",
-		".sops.yaml":                       "creation_rules: []\n",
-		"makejinja.toml":                   "",
-		"kubernetes/apps/app1/kustom.yaml": "",
-	}
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
@@ -191,12 +192,12 @@ func TestClassifyMiseCIComponentCombinations(t *testing.T) {
 		{"ohne Komponenten, leere Liste", []domain.Component{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyMiseCI(repo, nil, tc.components); got != tc.want {
+			if got := classifyMiseCI(repo, nil, tc.components, nil); got != tc.want {
 				t.Errorf("classifyMiseCI = %v, erwartet %v", got, tc.want)
 			}
 		})
 	}
-	if classifyMiseCI(repo, &domain.GitOpsSignal{}, nil) {
+	if classifyMiseCI(repo, &domain.GitOpsSignal{}, nil, nil) {
 		t.Error("ein GitOps-Signal schliesst mise_ci aus, auch ohne Komponenten")
 	}
 }
@@ -210,5 +211,42 @@ func TestGenericShellFixtureHasNoMiseCI(t *testing.T) {
 	}
 	if p.Shell == nil {
 		t.Error("erwartet ein shell-Signal")
+	}
+}
+
+// Spec 2026-12-11, 4.3: mit ci-Block zaehlen die tatsaechlich gerenderten Atome
+// und die Task kommt aus ci.mise_task.
+func TestMiseCIWithCIBlock(t *testing.T) {
+	const ciToml = "[tasks.ci]\nrun = \"true\"\n"
+	withGitops := map[string]string{}
+	for k, v := range gitopsFiles {
+		withGitops[k] = v
+	}
+	withGitops["mise-tasks/ci-eigen"] = "#!/bin/sh\n"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		ci    string
+		want  bool
+	}{
+		{"eigene Task neben Rust-Atomen", map[string]string{"Cargo.toml": "", "mise.toml": miseTomlPlain, "mise-tasks/ci-eigen": "#!/bin/sh\n"}, "atoms: [lint-rust, test-rust]\n  mise_task: ci-eigen", true},
+		{"Task ci, leere Freigabe", map[string]string{"Cargo.toml": "", "mise.toml": ciToml}, "atoms: []", true},
+		{"Task ci, Atom freigegeben", map[string]string{"Cargo.toml": "", "mise.toml": ciToml}, "atoms: [lint-rust]", false},
+		{"Go, leere Freigabe", map[string]string{"go.mod": "module example.com/x\n\ngo 1.22\n", "mise.toml": ciToml}, "atoms: []", true},
+		{"Go, test-go freigegeben", map[string]string{"go.mod": "module example.com/x\n\ngo 1.22\n", "mise.toml": ciToml}, "atoms: [test-go]", false},
+		{"GitOps mit eigener Task", withGitops, "atoms: []\n  mise_task: ci-eigen", false},
+		{"eigene Task fehlt", map[string]string{"Cargo.toml": "", "mise.toml": miseTomlPlain}, "atoms: []\n  mise_task: ci-eigen", true},
+		{"eigene Task ohne mise.toml", map[string]string{"Cargo.toml": ""}, "atoms: []\n  mise_task: ci-eigen", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{}
+			for k, v := range tc.files {
+				files[k] = v
+			}
+			files[".github/onboard.yml"] = "schema: 1\nci:\n  " + tc.ci + "\n"
+			if got := detectMiseCI(t, miseRepo(t, files)); got != tc.want {
+				t.Errorf("mise_ci = %v, erwartet %v", got, tc.want)
+			}
+		})
 	}
 }

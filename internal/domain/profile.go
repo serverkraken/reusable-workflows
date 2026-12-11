@@ -18,6 +18,19 @@ type Profile struct {
 	IaC            *IaCSignal       `json:"iac,omitempty"`
 	Shell          *ShellSignal     `json:"shell,omitempty"`
 	MiseCI         bool             `json:"mise_ci,omitempty"`
+	// CI wird nur emittiert, wenn das Manifest den Block `ci` hat. Ohne Block
+	// bleibt das Profil-JSON jedes bestehenden Adopters byte-identisch.
+	CI *CISpec `json:"ci,omitempty"`
+}
+
+// CISpec ist die Freigabe des Adopters fuer die Katalog-Atome und optional
+// einen eigenen mise-Task. Atoms ist nie nil: eine leere Freigabe wird als
+// `[]` emittiert. Zeiger, weil 0 als Schwelle gueltig ist und sich von
+// "nicht gesetzt" unterscheiden muss.
+type CISpec struct {
+	Atoms             []string `json:"atoms"`
+	MiseTask          string   `json:"mise_task,omitempty"`
+	CoverageThreshold *int     `json:"coverage_threshold,omitempty"`
 }
 
 type Component struct {

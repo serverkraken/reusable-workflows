@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,6 +37,10 @@ gitops:
   - repo: serverkraken/homelab-study
     mode: renovate
 `
+
+// ciHead ist der Anfang eines Manifests mit `ci`-Block; die Testfaelle
+// haengen ihre Zeilen an, Zeile 3 ist also die erste Zeile unter `ci:`.
+const ciHead = "schema: 1\nci:\n"
 
 func TestParseValidManifest(t *testing.T) {
 	m, err := Parse([]byte(validManifest))
@@ -80,6 +85,7 @@ func TestParseManifestRejects(t *testing.T) {
 		"bad image":           {"schema: 1\ncomponents:\n  - path: .\n    image: 'Bad Name'\n", "line 4: image must match"},
 		"bad language":        {"schema: 1\ncomponents:\n  - path: .\n    language: cobol\n", "line 4: language must be one of"},
 		"bad type":            {"schema: 1\ncomponents:\n  - path: .\n    type: kustomize\n", "line 4: type must be one of"},
+		"bad release_type":    {"schema: 1\ncomponents:\n  - path: .\n    release_type: maven\n", "line 4: release_type must be one of"},
 		"bad bool":            {"schema: 1\ncomponents:\n  - path: .\n    unittest: yes\n", "line 4: expected true or false"},
 		"mode push":           {"schema: 1\ngitops:\n  - repo: a/b\n    mode: push\n", "line 4: gitops mode push is not yet supported"},
 		"bad mode":            {"schema: 1\ngitops:\n  - repo: a/b\n    mode: manual\n", "line 4: mode must be one of"},
@@ -107,6 +113,25 @@ func TestParseManifestRejects(t *testing.T) {
 			"line 5: schedule must be a 5-field cron expression"},
 		"duplicate package name": {"schema: 1\ncomponents:\n  - path: images/svc\n  - path: charts/svc\n",
 			`line 4: component charts/svc: package name "svc" already used by images/svc`},
+		"ci empty block":              {"schema: 1\nci:\n", `line 2: key "ci" has no value`},
+		"ci without atoms":            {ciHead + "  mise_task: ci-eigen\n", "line 2: ci.atoms is required when ci is set"},
+		"ci unknown key":              {ciHead + "  atoms: []\n  shellcheck_version: 0.12.0\n", `line 4: unknown key "shellcheck_version"`},
+		"ci unknown atom":             {ciHead + "  atoms: [lint-node]\n", `line 3: ci.atoms: unknown atom "lint-node" (allowed: lint-go, test-go, lint-python, test-python, lint-rust, test-rust, lint-helm, lint-flutter, test-flutter, lint-shell)`},
+		"ci duplicate atom":           {ciHead + "  atoms: [lint-go, lint-go]\n", `line 3: ci.atoms lists "lint-go" twice`},
+		"ci atoms scalar":             {ciHead + "  atoms: lint-go\n", "line 3: expected a list"},
+		"ci mise_task space":          {ciHead + "  atoms: []\n  mise_task: 'ci eigen'\n", "line 4: ci.mise_task must match"},
+		"ci mise_task quote":          {ciHead + "  atoms: []\n  mise_task: a\"b\n", "line 4: ci.mise_task must match"},
+		"ci coverage 101":             {ciHead + "  atoms: []\n  coverage_threshold: 101\n", "line 4: ci.coverage_threshold must be between 0 and 100, got 101"},
+		"ci coverage negative":        {ciHead + "  atoms: []\n  coverage_threshold: -1\n", "line 4: ci.coverage_threshold must be between 0 and 100, got -1"},
+		"ci coverage word":            {ciHead + "  atoms: []\n  coverage_threshold: achtzig\n", `line 4: expected an integer, got "achtzig"`},
+		"ci shell_paths empty":        {ciHead + "  atoms: []\n  shell_paths: []\n", "line 4: ci.shell_paths must not be empty when set"},
+		"ci shell_path dotdot":        {ciHead + "  atoms: []\n  shell_paths:\n    - \"a/../../x\"\n", "line 5: ci.shell_paths entry must stay inside the repository"},
+		"ci shell_path absolute":      {ciHead + "  atoms: []\n  shell_paths:\n    - \"/etc/*.sh\"\n", "line 5: ci.shell_paths entry must stay inside the repository"},
+		"ci shell_path colon":         {ciHead + "  atoms: []\n  shell_paths:\n    - \":(glob)*.sh\"\n", "line 5: ci.shell_paths entry must match"},
+		"ci shell_path unquoted star": {ciHead + "  atoms: []\n  shell_paths:\n    - *.sh\n", "line 5: anchors, aliases and tags are not supported"},
+		"ci atom empty string":        {ciHead + "  atoms: [\"\"]\n", "line 3: expected a non-empty string"},
+		"ci mise_task list":           {ciHead + "  atoms: []\n  mise_task: [a]\n", "line 4: expected a non-empty string"},
+		"ci shell_paths scalar":       {ciHead + "  atoms: []\n  shell_paths: \"*.sh\"\n", "line 4: expected a list"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -359,6 +384,26 @@ func TestParseManifestLanguageTypes(t *testing.T) {
 		if m.Components[0].Language != lang {
 			t.Fatalf("lang=%s got %s", lang, m.Components[0].Language)
 		}
+	}
+}
+
+func TestParseManifestReleaseType(t *testing.T) {
+	for _, rt := range []string{"simple", "go", "python", "rust", "helm", "node", "dart"} {
+		src := fmt.Sprintf("schema: 1\ncomponents:\n  - path: .\n    language: rust\n    release_type: %s\n", rt)
+		m, err := Parse([]byte(src))
+		if err != nil {
+			t.Fatalf("release_type=%s: %v", rt, err)
+		}
+		if m.Components[0].ReleaseType != rt {
+			t.Fatalf("release_type=%s got %q", rt, m.Components[0].ReleaseType)
+		}
+	}
+	m, err := Parse([]byte("schema: 1\ncomponents:\n  - path: .\n    language: rust\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Components[0].ReleaseType != "" {
+		t.Fatalf("without field got %q", m.Components[0].ReleaseType)
 	}
 }
 
@@ -1132,5 +1177,73 @@ func TestParseManifestE2EScheduleIsSemanticallyValidated(t *testing.T) {
 				t.Fatalf("legitimer Ausdruck abgewiesen: %v", err)
 			}
 		})
+	}
+}
+
+func TestParseManifestCI(t *testing.T) {
+	tests := map[string]struct {
+		src   string
+		check func(t *testing.T, m *Manifest)
+	}{
+		"voller Block": {ciHead + "  atoms: [lint-rust, test-rust, lint-shell]\n  mise_task: ci-eigen\n  coverage_threshold: 85\n  shell_paths:\n    - \"mise-tasks/*\"\n    - \"tools/hooks/*.sh\"\n", func(t *testing.T, m *Manifest) {
+			ci := m.CI
+			if ci == nil || !slices.Equal(ci.Atoms, []string{"lint-rust", "test-rust", "lint-shell"}) || ci.MiseTask != "ci-eigen" ||
+				ci.CoverageThreshold == nil || *ci.CoverageThreshold != 85 || !slices.Equal(ci.ShellPaths, []string{"mise-tasks/*", "tools/hooks/*.sh"}) {
+				t.Fatalf("ci=%+v", ci)
+			}
+		}},
+		"leere Freigabe": {ciHead + "  atoms: []\n", func(t *testing.T, m *Manifest) {
+			ci := m.CI
+			if ci == nil || ci.Atoms == nil || len(ci.Atoms) != 0 || ci.CoverageThreshold != nil || ci.ShellPaths != nil {
+				t.Fatalf("ci=%+v", ci)
+			}
+		}},
+		"Schwelle 0": {ciHead + "  atoms: []\n  coverage_threshold: 0\n", func(t *testing.T, m *Manifest) {
+			if m.CI == nil || m.CI.CoverageThreshold == nil || *m.CI.CoverageThreshold != 0 {
+				t.Fatalf("ci=%+v", m.CI)
+			}
+		}},
+		"Task mit Doppelpunkt": {ciHead + "  atoms: []\n  mise_task: ci:eigen\n", func(t *testing.T, m *Manifest) {
+			if m.CI == nil || m.CI.MiseTask != "ci:eigen" {
+				t.Fatalf("ci=%+v", m.CI)
+			}
+		}},
+		"gequoteter Stern": {ciHead + "  atoms: []\n  shell_paths:\n    - \"*.sh\"\n", func(t *testing.T, m *Manifest) {
+			if m.CI == nil || !slices.Equal(m.CI.ShellPaths, []string{"*.sh"}) {
+				t.Fatalf("ci=%+v", m.CI)
+			}
+		}},
+		"alle zehn Atome": {ciHead + "  atoms: [lint-go, test-go, lint-python, test-python, lint-rust, test-rust, lint-helm, lint-flutter, test-flutter, lint-shell]\n", func(t *testing.T, m *Manifest) {
+			if m.CI == nil || len(m.CI.Atoms) != 10 {
+				t.Fatalf("ci=%+v", m.CI)
+			}
+		}},
+		"Block fehlt": {"schema: 1\n", func(t *testing.T, m *Manifest) {
+			if m.CI != nil {
+				t.Fatalf("ci=%+v, want nil", m.CI)
+			}
+		}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			m, err := Parse([]byte(tt.src))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			tt.check(t, m)
+		})
+	}
+}
+
+// ReleaseTypes gibt eine Kopie zurueck: Aufrufer koennen das erlaubte Vokabular
+// nicht veraendern.
+func TestReleaseTypesReturnsCopy(t *testing.T) {
+	got := ReleaseTypes()
+	if len(got) == 0 {
+		t.Fatal("ReleaseTypes leer")
+	}
+	got[0] = "tampered"
+	if ReleaseTypes()[0] == "tampered" {
+		t.Fatal("ReleaseTypes muss eine Kopie liefern")
 	}
 }
