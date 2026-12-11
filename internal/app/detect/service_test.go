@@ -1204,6 +1204,14 @@ func TestCIBlockInProfile(t *testing.T) {
 			wantCI: `{"atoms":[]}`,
 		},
 		{
+			name: "Schalter",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-rust]\n  cargo_locked: true\n",
+			},
+			wantCI: `{"atoms":["lint-rust"],"cargo_locked":true}`,
+		},
+		{
 			name: "alle Werte",
 			files: map[string]string{
 				"Cargo.toml":          cargo,
