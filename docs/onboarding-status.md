@@ -1,6 +1,6 @@
 # Onboarding Status
 
-_Last updated by the onboarding workflow: 2026-12-10T14:12:28Z_
+_Last updated by the onboarding workflow: 2026-12-11T15:03:53Z_
 
 This document tracks which `serverkraken/*` repositories have been onboarded to the reusable-workflows catalog. The `onboard.yml` workflow updates rows for repos it touches. Run `scripts/seed-onboarding-status.sh` once to populate `not onboarded` rows for all org repos.
 
@@ -63,4 +63,4 @@ This document tracks which `serverkraken/*` repositories have been onboarded to 
 | serverkraken/pqc-haertung | 2026-12-07 | v4 | [PR](https://github.com/serverkraken/pqc-haertung/pull/1) | — | add-open, no-legacy | — |
 | serverkraken/werkbank | 2026-12-07 | v4 | [PR](https://github.com/serverkraken/werkbank/pull/13) | — | add-open, no-legacy | — |
 | serverkraken/arena-pakettest-privat | 2026-12-07 | v5 | [PR](https://github.com/serverkraken/arena-pakettest-privat/pull/1) | — | add-open, no-legacy | — |
-| serverkraken/werft-api | 2026-12-10 | v5 | [PR](https://github.com/serverkraken/werft-api/pull/6) | — | add-open, no-legacy | — |
+| serverkraken/werft-api | 2026-12-11 | v5 | [PR](https://github.com/serverkraken/werft-api/pull/26) | — | add-open, no-legacy | — |
