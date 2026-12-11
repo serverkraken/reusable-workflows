@@ -34,6 +34,28 @@ func TestProfileCIJSON(t *testing.T) {
 			wantCI: `{"atoms":["test-go"],"mise_task":"ci-eigen","coverage_threshold":0}`,
 			wantOK: true,
 		},
+		{
+			name: "Cargo-Schalter und tools_from_mise erscheinen nur gesetzt",
+			profile: Profile{CI: &CISpec{
+				Atoms:           []string{"test-rust"},
+				ToolsFromMise:   true,
+				CargoWorkspace:  true,
+				CargoLocked:     true,
+				CargoAllTargets: true,
+			}},
+			wantCI: `{"atoms":["test-rust"],"tools_from_mise":true,"cargo_workspace":true,"cargo_locked":true,"cargo_all_targets":true}`,
+			wantOK: true,
+		},
+		{
+			name: "gemischte Schalter: nur gesetzte erscheinen, false wird weggelassen",
+			profile: Profile{CI: &CISpec{
+				Atoms:           []string{"lint-rust"},
+				ToolsFromMise:   true,
+				CargoAllTargets: true,
+			}},
+			wantCI: `{"atoms":["lint-rust"],"tools_from_mise":true,"cargo_all_targets":true}`,
+			wantOK: true,
+		},
 	}
 
 	for _, tc := range tests {

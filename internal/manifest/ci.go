@@ -21,6 +21,18 @@ type CI struct {
 	CoverageThreshold *int
 	// ShellPaths ist nil, solange der Schluessel fehlt, und sonst nie leer.
 	ShellPaths []string
+	// ToolsFromMise holt die Werkzeuge der Atome aus mise.toml (test-rust,
+	// lint-shell). Fehlen und false sind gleich.
+	ToolsFromMise bool
+	// CargoWorkspace setzt --workspace fuer alle Rust-Komponenten (lint-rust,
+	// test-rust). Gilt repo-weit (Spec 4.9). Fehlen und false sind gleich.
+	CargoWorkspace bool
+	// CargoLocked setzt --locked fuer alle Rust-Komponenten (lint-rust,
+	// test-rust). Gilt repo-weit (Spec 4.9). Fehlen und false sind gleich.
+	CargoLocked bool
+	// CargoAllTargets setzt --all-targets fuer lint-rust. Gilt repo-weit
+	// (Spec 4.9). Fehlen und false sind gleich.
+	CargoAllTargets bool
 }
 
 // CIAtoms sind die Atome, die `ci.atoms` annehmen darf.
@@ -47,7 +59,7 @@ var (
 // decodeCI liest und prueft den Block `ci`. Jede Verletzung nennt die Zeile
 // im Manifest und das Feld, damit der Adopter sie dort findet.
 func decodeCI(n *Node) (*CI, error) {
-	if err := allowKeys(n, "atoms", "mise_task", "coverage_threshold", "shell_paths"); err != nil {
+	if err := allowKeys(n, "atoms", "mise_task", "coverage_threshold", "shell_paths", "tools_from_mise", "cargo_workspace", "cargo_locked", "cargo_all_targets"); err != nil {
 		return nil, err
 	}
 	an, ok := n.Map["atoms"]
@@ -116,6 +128,19 @@ func decodeCI(n *Node) (*CI, error) {
 			}
 			ci.ShellPaths = append(ci.ShellPaths, p)
 		}
+	}
+
+	if ci.ToolsFromMise, err = optionalBool(n, "tools_from_mise"); err != nil {
+		return nil, err
+	}
+	if ci.CargoWorkspace, err = optionalBool(n, "cargo_workspace"); err != nil {
+		return nil, err
+	}
+	if ci.CargoLocked, err = optionalBool(n, "cargo_locked"); err != nil {
+		return nil, err
+	}
+	if ci.CargoAllTargets, err = optionalBool(n, "cargo_all_targets"); err != nil {
+		return nil, err
 	}
 	return ci, nil
 }

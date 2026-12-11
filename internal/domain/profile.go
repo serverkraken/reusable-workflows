@@ -27,10 +27,17 @@ type Profile struct {
 // einen eigenen mise-Task. Atoms ist nie nil: eine leere Freigabe wird als
 // `[]` emittiert. Zeiger, weil 0 als Schwelle gueltig ist und sich von
 // "nicht gesetzt" unterscheiden muss.
+//
+// Die vier Schalter (tools_from_mise, cargo_*) sind bool mit `omitempty`:
+// ohne sie bleibt das Profil byte-gleich. Das Template fragt mit `has`.
 type CISpec struct {
 	Atoms             []string `json:"atoms"`
 	MiseTask          string   `json:"mise_task,omitempty"`
 	CoverageThreshold *int     `json:"coverage_threshold,omitempty"`
+	ToolsFromMise     bool     `json:"tools_from_mise,omitempty"`
+	CargoWorkspace    bool     `json:"cargo_workspace,omitempty"`
+	CargoLocked       bool     `json:"cargo_locked,omitempty"`
+	CargoAllTargets   bool     `json:"cargo_all_targets,omitempty"`
 }
 
 type Component struct {

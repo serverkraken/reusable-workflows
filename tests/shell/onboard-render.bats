@@ -293,6 +293,10 @@ golden_check_preview() {
   golden_check_preview "ci-gate-empty"
 }
 
+@test "golden: ci-gate-rust-strict (Cargo-Schalter, tools_from_mise)" {
+  golden_check_preview "ci-gate-rust-strict"
+}
+
 @test "ci-gate-go-mise-task: Atome und eigene Task" {
   local ci="$FIX/ci-gate-go-mise-task/expected/.github/workflows/ci.yml"
   [ -f "$ci" ]
@@ -340,12 +344,46 @@ golden_check_preview() {
   [ "$status" -eq 1 ]
 }
 
+@test "ci-gate-rust-strict: Schalter und Werkzeuge" {
+  local ci="$FIX/ci-gate-rust-strict/expected/.github/workflows/ci.yml"
+  [ -f "$ci" ]
+  grep -q '^  secscan:$' "$ci"
+  local lint_b test_b shell_b
+  lint_b="$(sed -n '/^  lint-rust-root:$/,/^  [a-z]/p' "$ci")"
+  test_b="$(sed -n '/^  test-rust-root:$/,/^  [a-z]/p' "$ci")"
+  shell_b="$(sed -n '/^  shellcheck:$/,/^  [a-z]/p' "$ci")"
+  [ -n "$lint_b" ]
+  [ -n "$test_b" ]
+  [ -n "$shell_b" ]
+  printf '%s\n' "$lint_b" | grep -qxF '      workspace: true'
+  printf '%s\n' "$lint_b" | grep -qxF '      locked: true'
+  printf '%s\n' "$lint_b" | grep -qxF '      all_targets: true'
+  grep -qF 'SK_RUST_TOOLCHAIN' "$ci"
+  grep -qF 'SK_CLIPPY_ARGS' "$ci"
+  printf '%s\n' "$test_b" | grep -qxF '      coverage_threshold: 80'
+  printf '%s\n' "$test_b" | grep -qxF '      workspace: true'
+  printf '%s\n' "$test_b" | grep -qxF '      locked: true'
+  printf '%s\n' "$test_b" | grep -qxF '      tools_from_mise: true'
+  run grep -q 'cargo_llvm_cov_version' <(printf '%s\n' "$test_b")
+  [ "$status" -eq 1 ]
+  run grep -q 'all_targets' <(printf '%s\n' "$test_b")
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$shell_b" | grep -qxF '        mise-tasks/*'
+  printf '%s\n' "$shell_b" | grep -qxF '        tools/hooks/*.sh'
+  printf '%s\n' "$shell_b" | grep -qxF '      tools_from_mise: true'
+  run grep -q 'shellcheck_version' <(printf '%s\n' "$shell_b")
+  [ "$status" -eq 1 ]
+  grep -qxF "      tasks: '[\"ci-repo\"]'" "$ci"
+  run grep -qE 'lint-rust-core' "$ci"
+  [ "$status" -eq 1 ]
+}
+
 # Direkt vor `  mise-ci:` steht genau eine Leerzeile. Die Vorlage waehlt den
 # Trenner ($sep) danach, ob davor ein iac-/shell-Block gerendert wurde; deren
 # eigene Ausgabe bleibt unveraendert (siehe generic-shell unten).
 # grep, nicht rg: der CI-Runner hat kein ripgrep (siehe repo-badges.bats).
 @test "golden: mise-ci hat direkt davor genau eine Leerzeile (alle mise-ci-Fixtures)" {
-  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell ci-gate-go-mise-task ci-gate-rust-simple ci-gate-empty; do
+  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell ci-gate-go-mise-task ci-gate-rust-simple ci-gate-empty ci-gate-rust-strict; do
     local ci="$FIX/$f/expected/.github/workflows/ci.yml"
     [ -f "$ci" ]
     local n; n="$(grep -n '^  mise-ci:$' "$ci" | cut -d: -f1)"
@@ -1864,4 +1902,59 @@ assert_mise_ci_separator() {
 @test "no ci block renders mise-ci task ci (protective)" {
   rendered=$(render_ci_for_profile "$(ci_block_profile generic ',"mise_ci":true')")
   grep -qF "tasks: '[\"ci\"]'" "$rendered"
+}
+
+# ---- ci-Block: Cargo-Schalter und tools_from_mise (Spec 2026-12-11, PR 2) ----
+
+# Schneidet den Job-Block $2 (Job-Id) aus der gerenderten Datei $1.
+ci_job_block() {
+  sed -n "/^  $2:\$/,/^    secrets: inherit\$/p" "$1"
+}
+
+@test "ci cargo switches render on lint-rust" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust","test-rust"],"cargo_workspace":true,"cargo_locked":true,"cargo_all_targets":true}')")
+  block=$(ci_job_block "$rendered" lint-rust-root)
+  tail4=$(printf '%s\n' "$block" | tail -n 5)
+  [ "$tail4" = "      clippy_args: \${{ vars.SK_CLIPPY_ARGS || '-D warnings' }}
+      workspace: true
+      locked: true
+      all_targets: true
+    secrets: inherit" ]
+}
+
+@test "ci cargo switches render on test-rust" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust","test-rust"],"cargo_workspace":true,"cargo_locked":true,"cargo_all_targets":true}')")
+  block=$(ci_job_block "$rendered" test-rust-root)
+  grep -q '^      workspace: true$' <<<"$block"
+  grep -q '^      locked: true$' <<<"$block"
+  ! grep -q 'all_targets' <<<"$block"
+  grep -q 'cargo_llvm_cov_version' <<<"$block"
+}
+
+@test "ci tools_from_mise replaces cargo_llvm_cov_version" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["test-rust"],"tools_from_mise":true}')")
+  block=$(ci_job_block "$rendered" test-rust-root)
+  grep -q '^      tools_from_mise: true$' <<<"$block"
+  ! grep -q 'cargo_llvm_cov_version' <<<"$block"
+}
+
+@test "ci tools_from_mise replaces shellcheck_version" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile generic ',"ci":{"atoms":["lint-shell"],"tools_from_mise":true},"shell":{"paths":["mise-tasks/*"]}')")
+  block=$(ci_job_block "$rendered" shellcheck)
+  grep -q '^      tools_from_mise: true$' <<<"$block"
+  ! grep -q 'shellcheck_version' <<<"$block"
+}
+
+@test "ci only cargo_locked" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust"],"cargo_locked":true}')")
+  block=$(ci_job_block "$rendered" lint-rust-root)
+  grep -q '^      locked: true$' <<<"$block"
+  ! grep -qE 'workspace:|all_targets:' <<<"$block"
+}
+
+# Schutztest: war schon vor der Template-Aenderung gruen.
+@test "ci block without switches renders as before" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust","test-rust"]}')")
+  ! grep -qE '^      (workspace|locked|all_targets|tools_from_mise):' "$rendered"
+  grep -q 'cargo_llvm_cov_version' "$rendered"
 }

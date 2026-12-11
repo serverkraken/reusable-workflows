@@ -21,7 +21,7 @@ on:
         type: string
         default: '.'
       rust_toolchain:
-        description: 'rustup toolchain. Empty → rustup reads rust-toolchain.toml if present, else stable.'
+        description: 'rustup toolchain. Empty → the channel from rust-toolchain.toml (or rust-toolchain) is installed and checked, else stable. Set, it only takes effect without a toolchain file.'
         required: false
         type: string
         default: ''
@@ -30,6 +30,21 @@ on:
         required: false
         type: string
         default: '-D warnings'
+      workspace:
+        description: 'Pass --workspace to cargo clippy (all workspace members).'
+        required: false
+        type: boolean
+        default: false
+      locked:
+        description: 'Pass --locked to cargo clippy (fail if Cargo.lock is out of date).'
+        required: false
+        type: boolean
+        default: false
+      all_targets:
+        description: 'Pass --all-targets to cargo clippy (tests, benches and examples too).'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,18 +84,236 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
-      - name: Install Rust toolchain (explicit)
-        if: inputs.rust_toolchain != ''
+      # Die Toolchain steht beim Adopter in rust-toolchain.toml. Ohne diesen
+      # Schritt verliesse sich das Atom auf rustups Auto-Install, dessen Stand
+      # auf den Runnern unbekannt ist. Hier wird die Datei gelesen und ihr Kanal
+      # ausdruecklich installiert und danach geprueft (Spec 4.4).
+      #
+      # Kanal und Komponenten gehen an dtolnay/rust-toolchain, und die Action
+      # setzt beide per `${{ }}` direkt in ihr eigenes `run:` ein; ihre
+      # Komponentenliste zerlegt sie mit `for c in ${components//,/ }`. Ein Wert
+      # aus der Adopter-Datei wuerde dort zu Shell-Quelltext, und
+      # check-run-interpolation.sh sieht das nicht, weil die Interpolation in der
+      # Action eines Dritten geschieht. Darum ist die Mustersperre unten die
+      # einzige Schranke: Kanal ^[A-Za-z0-9._-]+$, Komponente ^[A-Za-z0-9_-]+$,
+      # alles andere bricht ab. Ausserdem liest der Schritt nur die einfachen
+      # Formen (doppelte Anfuehrungszeichen, components ein- oder mehrzeilig,
+      # kein Kommentar hinter dem Wert): kein TOML-Parser, und eine halb gelesene
+      # Datei waere eine stille Abweichung. `profile` und `targets` bleiben
+      # unbeachtet, dtolnay installiert immer mit --profile minimal.
+      - name: Read rust-toolchain file
+        id: toolchain-file
+        if: inputs.rust_toolchain == ''
+        env:
+          WD: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::unsupported_toolchain_file: $1" >&2
+            echo "failure_reason=unsupported_toolchain_file" >> "$GITHUB_OUTPUT"
+            exit 1
+          }
+          chan_re='^[A-Za-z0-9._-]+$'
+          name_re='^[A-Za-z0-9_-]+$'
+          blank_re='^[[:space:]]*(#.*)?$'
+          head_re='^[[:space:]]*\[([^]]*)\][[:space:]]*$'
+          channel_re='^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]*)"[[:space:]]*$'
+          comps_open_re='^[[:space:]]*components[[:space:]]*=[[:space:]]*\[(.*)$'
+          list_end_re='^(.*)\][[:space:]]*$'
+          elem_re='^[[:space:]]*"([^"]*)"[[:space:]]*$'
+          channel=""
+          components=""
+          src=""
+
+          # Zerlegt den Text einer components-Liste (eine Zeile oder ein Stueck
+          # davon) in Namen. Jedes Element: "<name>" in doppelten Anfuehrungszeichen,
+          # der Name gegen name_re. Leere Elemente (Endkomma) zaehlen nicht.
+          add_elems() {
+            local text="$1" el name
+            if [[ ! "$text" =~ [^[:space:]] ]]; then
+              return 0
+            fi
+            while IFS= read -r el; do
+              if [[ ! "$el" =~ [^[:space:]] ]]; then
+                continue
+              fi
+              if [[ ! "$el" =~ $elem_re ]]; then
+                fail "$src: unsupported components entry: ${el} (only \"<name>\" in double quotes, no comment after the value)"
+              fi
+              name="${BASH_REMATCH[1]}"
+              if [[ ! "$name" =~ $name_re ]]; then
+                fail "$src: component \"${name}\" does not match ${name_re}"
+              fi
+              components="${components:+${components},}${name}"
+            done <<< "$(printf '%s\n' "$text" | tr ',' '\n')"
+          }
+
+          # Nur [toolchain]: channel und die components-Liste (ein- oder mehrzeilig).
+          parse_toml() {
+            local file="$1" in_section=false in_list=false line rest
+            while IFS= read -r line || [[ -n "$line" ]]; do
+              line="${line%$'\r'}"
+              if [[ "$in_list" == true ]]; then
+                if [[ "$line" =~ $blank_re ]]; then
+                  continue
+                fi
+                if [[ "$line" =~ $list_end_re ]]; then
+                  add_elems "${BASH_REMATCH[1]}"
+                  in_list=false
+                else
+                  add_elems "$line"
+                fi
+                continue
+              fi
+              if [[ "$line" =~ $blank_re ]]; then
+                continue
+              fi
+              if [[ "$line" =~ $head_re ]]; then
+                if [[ "${BASH_REMATCH[1]}" == "toolchain" ]]; then
+                  in_section=true
+                else
+                  in_section=false
+                fi
+                continue
+              fi
+              if [[ "$in_section" != true ]]; then
+                continue
+              fi
+              if [[ "$line" =~ $channel_re ]]; then
+                channel="${BASH_REMATCH[1]}"
+              elif [[ "$line" =~ ^[[:space:]]*channel[[:space:]]*= ]]; then
+                fail "$src: unsupported channel line: ${line} (only channel = \"<name>\" in double quotes, no comment after the value)"
+              elif [[ "$line" =~ $comps_open_re ]]; then
+                rest="${BASH_REMATCH[1]}"
+                components=""
+                if [[ "$rest" =~ $list_end_re ]]; then
+                  add_elems "${BASH_REMATCH[1]}"
+                else
+                  add_elems "$rest"
+                  in_list=true
+                fi
+              elif [[ "$line" =~ ^[[:space:]]*components[[:space:]]*= ]]; then
+                fail "$src: unsupported components line: ${line} (only a list such as [\"rustfmt\", \"clippy\"], on one line or several)"
+              elif [[ "$line" =~ ^[[:space:]]*path[[:space:]]*= ]]; then
+                fail "$src: path = ... is not supported (${line})"
+              fi
+            done < "$file"
+            if [[ "$in_list" == true ]]; then
+              fail "$src: components list is not closed with ]"
+            fi
+          }
+
+          root="$(cd "$GITHUB_WORKSPACE" && pwd -P)"
+          dir="$(cd "$GITHUB_WORKSPACE/$WD" && pwd -P)"
+          case "$dir/" in
+            "$root"/*) ;;
+            *) fail "working_directory lies outside the workspace" ;;
+          esac
+          # Der Pfad (pwd -P, folgt Symlinks) landet in $GITHUB_OUTPUT und in
+          # Meldungen. Ein Zeilenumbruch oder :: im Verzeichnisnamen koennte eine
+          # zweite Ausgabezeile oder einen Workflow-Befehl einschleusen. Darum
+          # wird der Pfad geprueft, bevor irgendetwas davon ausgegeben wird, und
+          # der Fehlertext nennt ihn nicht.
+          path_re='^[A-Za-z0-9._/-]*$'
+          if [[ ! "${dir#"$root"}" =~ $path_re ]]; then
+            fail "the path from the workspace root to working_directory may only contain A-Z a-z 0-9 . _ - /"
+          fi
+
+          # Von working_directory aufwaerts bis zur Wurzel des Checkouts, wie rustup.
+          file=""
+          while :; do
+            has_toml=false
+            has_legacy=false
+            if [[ -f "$dir/rust-toolchain.toml" ]]; then has_toml=true; fi
+            if [[ -f "$dir/rust-toolchain" ]]; then has_legacy=true; fi
+            if [[ "$has_toml" == true && "$has_legacy" == true ]]; then
+              fail "${dir#"$root"/}: rust-toolchain.toml and rust-toolchain both exist in one directory, keep one"
+            fi
+            if [[ "$has_toml" == true ]]; then file="$dir/rust-toolchain.toml"; break; fi
+            if [[ "$has_legacy" == true ]]; then file="$dir/rust-toolchain"; break; fi
+            if [[ "$dir" == "$root" ]]; then break; fi
+            dir="$(dirname "$dir")"
+          done
+
+          if [[ -z "$file" ]]; then
+            {
+              echo "channel="
+              echo "components="
+              echo "source="
+            } >> "$GITHUB_OUTPUT"
+            echo "no rust-toolchain.toml or rust-toolchain between working_directory and the workspace root"
+            exit 0
+          fi
+
+          src="${file#"$root"/}"
+          if [[ "$file" == */rust-toolchain ]]; then
+            # Altform: beginnt die erste Zeile, die weder leer noch Kommentar
+            # ist, mit [toolchain], ist es TOML. Sonst ist die erste Zeile der
+            # Kanalname; Kommentare kennt diese Form nicht.
+            first=""
+            IFS= read -r first < "$file" || true
+            first="${first%$'\r'}"
+            first_code=""
+            while IFS= read -r line || [[ -n "$line" ]]; do
+              line="${line%$'\r'}"
+              if [[ ! "$line" =~ $blank_re ]]; then
+                first_code="$line"
+                break
+              fi
+            done < "$file"
+            if [[ "$first_code" =~ ^\[toolchain\] ]]; then
+              parse_toml "$file"
+            elif [[ -z "$first_code" || "$first" != "$first_code" ]]; then
+              fail "$src: the first line must be the channel name or [toolchain], comments and blank lines come only before [toolchain]"
+            else
+              channel="$(printf '%s' "$first" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            fi
+          else
+            parse_toml "$file"
+          fi
+
+          if [[ -z "$channel" ]]; then
+            fail "$src: no channel found"
+          fi
+          if [[ ! "$channel" =~ $chan_re ]]; then
+            fail "$src: channel \"${channel}\" does not match ${chan_re}"
+          fi
+          {
+            echo "channel=${channel}"
+            echo "components=${components}"
+            echo "source=${src}"
+          } >> "$GITHUB_OUTPUT"
+          echo "toolchain ${channel} from ${src} (components: ${components:-none})"
+
+      - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
         with:
-          toolchain: ${{ inputs.rust_toolchain }}
-          components: rustfmt, clippy
+          toolchain: ${{ inputs.rust_toolchain || steps.toolchain-file.outputs.channel || 'stable' }}
+          components: ${{ steps.toolchain-file.outputs.components != '' && format('rustfmt, clippy, {0}', steps.toolchain-file.outputs.components) || 'rustfmt, clippy' }}
 
-      - name: Install Rust toolchain (from rust-toolchain.toml or stable)
-        if: inputs.rust_toolchain == ''
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-        with:
-          components: rustfmt, clippy
+      - name: Check toolchain
+        id: toolchain-check
+        if: inputs.rust_toolchain == '' && steps.toolchain-file.outputs.channel != ''
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          CHANNEL: ${{ steps.toolchain-file.outputs.channel }}
+          SOURCE: ${{ steps.toolchain-file.outputs.source }}
+        run: |
+          set -euo pipefail
+          # Das zweite Feld von `rustc --version`, im working_directory: dort
+          # gilt die Datei, die Pruefung belegt also die benutzte Toolchain.
+          v="$(rustc --version | awk '{print $2}')"
+          echo "version=${v}" >> "$GITHUB_OUTPUT"
+          # Nur ein numerischer Kanal ist pruefbar; stable, beta und nightly
+          # wandern weiter und stehen nur in der Summary.
+          if [[ "$CHANNEL" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            if [[ "$v" != "$CHANNEL" && "$v" != "$CHANNEL".* ]]; then
+              echo "::error::toolchain_mismatch: rustc reports ${v}, but ${SOURCE} pins ${CHANNEL} — a RUSTUP_TOOLCHAIN on the runner or an ignored file" >&2
+              echo "failure_reason=toolchain_mismatch" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+          fi
+          echo "rustc ${v} (${SOURCE} pins ${CHANNEL})"
 
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
@@ -101,11 +334,29 @@ jobs:
         # `$CLIPPY_ARGS` expands after parsing: it still word-splits into a
         # flag list (that is the point), but `||`, `#` and friends arrive at
         # clippy as literal arguments and are rejected loudly.
+        # The switches go through env: too (check-run-interpolation.sh). They are
+        # named SK_* and not CARGO_*: cargo reads CARGO_* variables as its own
+        # configuration, so a name like CARGO_LOCKED could be picked up by cargo
+        # itself and not by this script.
         env:
           CLIPPY_ARGS: ${{ inputs.clippy_args }}
+          SK_WORKSPACE: ${{ inputs.workspace }}
+          SK_LOCKED: ${{ inputs.locked }}
+          SK_ALL_TARGETS: ${{ inputs.all_targets }}
         run: |
+          set -euo pipefail
+          # --no-deps stays on purpose (spec 4.1): it only leaves out
+          # dependencies that are not among the selected packages, and
+          # --workspace selects all members.
+          flags=()
+          if [[ "$SK_WORKSPACE" == true ]]; then flags+=(--workspace); fi
+          if [[ "$SK_ALL_TARGETS" == true ]]; then flags+=(--all-targets); fi
+          if [[ "$SK_LOCKED" == true ]]; then flags+=(--locked); fi
+          # The command goes to the summary. Without switches it stays
+          # "cargo clippy", the old line.
+          echo "command=cargo clippy${flags[*]+ ${flags[*]}}" >> "$GITHUB_OUTPUT"
           # shellcheck disable=SC2086
-          cargo clippy --no-deps -- $CLIPPY_ARGS
+          cargo clippy --no-deps ${flags[@]+"${flags[@]}"} -- $CLIPPY_ARGS
 
       - name: Summary
         if: always()
@@ -113,7 +364,24 @@ jobs:
           WD: ${{ inputs.working_directory }}
           FMT_OUTCOME: ${{ steps.fmt.outcome }}
           CLIPPY_OUTCOME: ${{ steps.clippy.outcome }}
+          TC_SOURCE: ${{ steps.toolchain-file.outputs.source }}
+          TC_VERSION: ${{ steps.toolchain-check.outputs.version }}
+          TC_INPUT: ${{ inputs.rust_toolchain }}
+          CLIPPY_CMD: ${{ steps.clippy.outputs.command || 'cargo clippy' }}
         run: |
+          # Version aus dem Pruefschritt, sonst aus rustc im working_directory.
+          tc_version="$TC_VERSION"
+          if [[ -z "$tc_version" ]]; then
+            tc_version="$(cd "$WD" 2>/dev/null && rustc --version 2>/dev/null | awk '{print $2}')" || true
+            tc_version="${tc_version:-unknown}"
+          fi
+          if [[ -n "$TC_SOURCE" ]]; then
+            tc_source="$TC_SOURCE"
+          elif [[ -n "$TC_INPUT" ]]; then
+            tc_source="rust_toolchain input"
+          else
+            tc_source="stable"
+          fi
           glyph() {
             case "$1" in
               success) echo "✓" ;;
@@ -132,10 +400,11 @@ jobs:
             echo ""
             echo "**Tools:** cargo fmt, cargo clippy"
             echo "**Working dir:** \`${WD}\`"
+            echo "**Toolchain:** ${tc_version} (${tc_source})"
             echo "**Result:** ${result}"
             echo ""
             echo "| Check | Status |"
             echo "|---|---|"
             echo "| cargo fmt --check | $(glyph "$FMT_OUTCOME") |"
-            echo "| cargo clippy | $(glyph "$CLIPPY_OUTCOME") |"
+            echo "| ${CLIPPY_CMD} | $(glyph "$CLIPPY_OUTCOME") |"
           } >> "$GITHUB_STEP_SUMMARY" || true
