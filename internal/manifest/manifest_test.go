@@ -1230,6 +1230,12 @@ func TestParseManifestCI(t *testing.T) {
 				t.Fatalf("ci=%+v", ci)
 			}
 		}},
+		"Schalter nur cargo_locked": {ciHead + "  atoms: []\n  cargo_locked: true\n", func(t *testing.T, m *Manifest) {
+			ci := m.CI
+			if ci == nil || ci.ToolsFromMise || ci.CargoWorkspace || !ci.CargoLocked || ci.CargoAllTargets {
+				t.Fatalf("ci=%+v", ci)
+			}
+		}},
 		"Schalter fehlen": {ciHead + "  atoms: []\n", func(t *testing.T, m *Manifest) {
 			ci := m.CI
 			if ci == nil || ci.ToolsFromMise || ci.CargoWorkspace || ci.CargoLocked || ci.CargoAllTargets {
