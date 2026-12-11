@@ -132,6 +132,11 @@ func TestParseManifestRejects(t *testing.T) {
 		"ci atom empty string":        {ciHead + "  atoms: [\"\"]\n", "line 3: expected a non-empty string"},
 		"ci mise_task list":           {ciHead + "  atoms: []\n  mise_task: [a]\n", "line 4: expected a non-empty string"},
 		"ci shell_paths scalar":       {ciHead + "  atoms: []\n  shell_paths: \"*.sh\"\n", "line 4: expected a list"},
+		"ci tools_from_mise word":     {ciHead + "  atoms: []\n  tools_from_mise: ja\n", "line 4: expected true or false"},
+		"ci cargo_locked number":      {ciHead + "  atoms: []\n  cargo_locked: 1\n", "line 4: expected true or false"},
+		"ci cargo_workspace list":     {ciHead + "  atoms: []\n  cargo_workspace: []\n", "line 4: expected true or false"},
+		"ci cargo_args unknown":       {ciHead + "  atoms: []\n  cargo_args: --workspace\n", `line 4: unknown key "cargo_args"`},
+		"ci cargo_all_targets list":   {ciHead + "  atoms: []\n  cargo_all_targets: []\n", "line 4: expected true or false"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1211,6 +1216,24 @@ func TestParseManifestCI(t *testing.T) {
 		"gequoteter Stern": {ciHead + "  atoms: []\n  shell_paths:\n    - \"*.sh\"\n", func(t *testing.T, m *Manifest) {
 			if m.CI == nil || !slices.Equal(m.CI.ShellPaths, []string{"*.sh"}) {
 				t.Fatalf("ci=%+v", m.CI)
+			}
+		}},
+		"Schalter alle true": {ciHead + "  atoms: []\n  tools_from_mise: true\n  cargo_workspace: true\n  cargo_locked: true\n  cargo_all_targets: true\n", func(t *testing.T, m *Manifest) {
+			ci := m.CI
+			if ci == nil || !ci.ToolsFromMise || !ci.CargoWorkspace || !ci.CargoLocked || !ci.CargoAllTargets {
+				t.Fatalf("ci=%+v", ci)
+			}
+		}},
+		"Schalter alle false": {ciHead + "  atoms: []\n  tools_from_mise: false\n  cargo_workspace: false\n  cargo_locked: false\n  cargo_all_targets: false\n", func(t *testing.T, m *Manifest) {
+			ci := m.CI
+			if ci == nil || ci.ToolsFromMise || ci.CargoWorkspace || ci.CargoLocked || ci.CargoAllTargets {
+				t.Fatalf("ci=%+v", ci)
+			}
+		}},
+		"Schalter fehlen": {ciHead + "  atoms: []\n", func(t *testing.T, m *Manifest) {
+			ci := m.CI
+			if ci == nil || ci.ToolsFromMise || ci.CargoWorkspace || ci.CargoLocked || ci.CargoAllTargets {
+				t.Fatalf("ci=%+v", ci)
 			}
 		}},
 		"alle zehn Atome": {ciHead + "  atoms: [lint-go, test-go, lint-python, test-python, lint-rust, test-rust, lint-helm, lint-flutter, test-flutter, lint-shell]\n", func(t *testing.T, m *Manifest) {
