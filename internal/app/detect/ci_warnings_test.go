@@ -2,6 +2,8 @@ package detect
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,11 +18,13 @@ type wantCIWarning struct {
 	code, path, contains string
 }
 
-// ciWarningsOf filtert die Warnungen auf die beiden ci-Codes.
+// ciWarningsOf filtert die Warnungen auf die ci-Codes und auf die fehlende
+// mise.toml (declared_file_missing mit Path mise.toml, Spec 4.9).
 func ciWarningsOf(ws []domain.Warning) []domain.Warning {
 	var out []domain.Warning
 	for _, w := range ws {
-		if w.Code == "declared_task_missing" || w.Code == "ci_declared_unused" {
+		if w.Code == "declared_task_missing" || w.Code == "ci_declared_unused" ||
+			(w.Code == "declared_file_missing" && w.Path == "mise.toml") {
 			out = append(out, w)
 		}
 	}
@@ -31,7 +35,8 @@ func TestCIWarnings(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		files    map[string]string
-		ci       string // Block ci ohne Kopfzeile; leer heisst: kein Block
+		links    map[string]string // Symlinks rel -> Ziel, nach dem Anlegen des Repos
+		ci       string            // Block ci ohne Kopfzeile; leer heisst: kein Block
 		wantMise bool
 		want     []wantCIWarning
 	}{
@@ -144,6 +149,60 @@ func TestCIWarnings(t *testing.T) {
 			wantMise: true,
 		},
 		{
+			name:  "cargo_locked ohne Rust-Atom",
+			files: map[string]string{"go.mod": "module x\ngo 1.22\n"},
+			ci:    "  atoms: [lint-go]\n  cargo_locked: true\n",
+			want:  []wantCIWarning{{"ci_declared_unused", ".github/onboard.yml", "cargo_locked"}},
+		},
+		{
+			name:  "cargo_workspace ohne Rust-Atom",
+			files: map[string]string{"Cargo.toml": ciCargoToml},
+			ci:    "  atoms: []\n  cargo_workspace: true\n",
+			want: []wantCIWarning{
+				{"ci_declared_unused", ".github/onboard.yml", "cargo_workspace"},
+				{"ci_declared_unused", ".github/onboard.yml", "only secscan"},
+			},
+		},
+		{
+			name:  "cargo_all_targets nur mit test-rust",
+			files: map[string]string{"Cargo.toml": ciCargoToml},
+			ci:    "  atoms: [test-rust]\n  cargo_all_targets: true\n",
+			want:  []wantCIWarning{{"ci_declared_unused", ".github/onboard.yml", "cargo_all_targets"}},
+		},
+		{
+			name:  "cargo_all_targets mit lint-rust",
+			files: map[string]string{"Cargo.toml": ciCargoToml},
+			ci:    "  atoms: [lint-rust]\n  cargo_all_targets: true\n",
+		},
+		{
+			name:  "tools_from_mise ohne Verbraucher",
+			files: map[string]string{"Cargo.toml": ciCargoToml, "mise.toml": miseTomlPlain},
+			ci:    "  atoms: [lint-rust]\n  tools_from_mise: true\n",
+			want:  []wantCIWarning{{"ci_declared_unused", ".github/onboard.yml", "tools_from_mise"}},
+		},
+		{
+			name:  "tools_from_mise ohne mise.toml",
+			files: map[string]string{"Cargo.toml": ciCargoToml},
+			ci:    "  atoms: [test-rust]\n  tools_from_mise: true\n",
+			want:  []wantCIWarning{{"declared_file_missing", "mise.toml", "tools_from_mise"}},
+		},
+		{
+			name:  "mise.toml als Symlink",
+			files: map[string]string{"Cargo.toml": ciCargoToml, "real.toml": miseTomlPlain},
+			links: map[string]string{"mise.toml": "real.toml"},
+			ci:    "  atoms: [test-rust]\n  tools_from_mise: true\n",
+			want:  []wantCIWarning{{"declared_file_missing", "mise.toml", "tools_from_mise"}},
+		},
+		{
+			name: "stimmig mit Cargo- und Mise-Schaltern",
+			files: map[string]string{
+				"Cargo.toml":       ciCargoToml,
+				"mise.toml":        miseTomlPlain,
+				"tools/hooks/x.sh": "#!/bin/sh\n",
+			},
+			ci: "  atoms: [lint-rust, test-rust]\n  tools_from_mise: true\n  cargo_workspace: true\n  cargo_locked: true\n  cargo_all_targets: true\n",
+		},
+		{
 			name:  "ohne Block",
 			files: map[string]string{"Cargo.toml": ciCargoToml},
 		},
@@ -156,7 +215,13 @@ func TestCIWarnings(t *testing.T) {
 			if tc.ci != "" {
 				files[".github/onboard.yml"] = "schema: 1\nci:\n" + tc.ci
 			}
-			res, err := (Service{}).Detect(context.Background(), Request{RepoPath: miseRepo(t, files)})
+			repo := miseRepo(t, files)
+			for rel, target := range tc.links {
+				if err := os.Symlink(target, filepath.Join(repo, rel)); err != nil {
+					t.Fatalf("Symlink %s anlegen: %v", rel, err)
+				}
+			}
+			res, err := (Service{}).Detect(context.Background(), Request{RepoPath: repo})
 			if err != nil {
 				t.Fatalf("Detect: %v", err)
 			}
