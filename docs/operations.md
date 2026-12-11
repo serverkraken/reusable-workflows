@@ -400,7 +400,7 @@ The rendered `ci.yml` (and `prerelease.yml`) in every onboarded adopter pulls a 
 | `SK_CGO_ENABLED` | `cgo_enabled` | lint-go, test-go | profile auto-detect | boolean |
 | `SK_GO_VERSION` | `go_version` | lint-go, test-go | (read from `go.mod`) | string |
 | `SK_PYTHON_VERSION` | `python_version` | lint-python, test-python | (read from `pyproject.toml`) | string |
-| `SK_RUST_TOOLCHAIN` | `rust_toolchain` | lint-rust, test-rust | (rustup default) | string |
+| `SK_RUST_TOOLCHAIN` | `rust_toolchain` | lint-rust, test-rust | (channel from `rust-toolchain.toml`, else stable) | string |
 | `SK_GOLANGCI_LINT_VERSION` | `golangci_lint_version` | lint-go | `v2.12.2` | string |
 | `SK_CLIPPY_ARGS` | `clippy_args` | lint-rust | `-D warnings` | string |
 | `SK_CARGO_LLVM_COV_VERSION` | `cargo_llvm_cov_version` | test-rust | `0.9.1`  | string |

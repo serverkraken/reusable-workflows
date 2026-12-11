@@ -384,7 +384,7 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `runs_on`        | string | no       | `'["self-hosted","Linux","X64"]'` | JSON-encoded array of runner labels. |
 | input | `timeout_minutes` | number | no | `15` | Job timeout in minutes (since v4.33.0). |
 | input | `working_directory` | string | no    | `'.'`                             | Crate root directory. |
-| input | `rust_toolchain` | string | no       | `''`                              | rustup toolchain. Empty → rustup reads `rust-toolchain.toml` if present, else stable. |
+| input | `rust_toolchain` | string | no       | `''`                              | rustup toolchain. Empty → the channel from rust-toolchain.toml (or rust-toolchain) is installed and checked, else stable. Set, it only takes effect without a toolchain file. |
 | input | `clippy_args`    | string | no       | `'-D warnings'`                   | Extra arguments to clippy after `--`. |
 
 ---
@@ -747,7 +747,7 @@ Runs `flutter test --coverage` and enforces a line-coverage threshold.
 |-------|-------------------------|--------|----------|-----------------------------------|-------------|
 | input | `runs_on`               | string | no       | `'["self-hosted","Linux","X64"]'` | JSON-encoded array of runner labels. |
 | input | `working_directory`     | string | no       | `'.'`                             | Crate root directory. |
-| input | `rust_toolchain`        | string | no       | `''`                              | rustup toolchain. Empty → rustup defaults. |
+| input | `rust_toolchain`        | string | no       | `''`                              | rustup toolchain. Empty → the channel from rust-toolchain.toml (or rust-toolchain) is installed and checked, else stable. Set, it only takes effect without a toolchain file. |
 | input | `coverage_threshold`    | number | no       | `80`                              | Minimum line coverage percentage (integer 0-100). |
 | input | `cargo_llvm_cov_version`| string | no       | `'0.9.1'`                         | cargo-llvm-cov release version (bare semver — `taiki-e/install-action` rejects a leading `v`). |
 | input | `timeout_minutes`       | number | no       | `30`                              | Job timeout in minutes. |
