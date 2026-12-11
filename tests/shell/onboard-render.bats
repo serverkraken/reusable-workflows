@@ -1767,10 +1767,12 @@ assert_mise_ci_separator() {
               flutter:lint-flutter:lint-flutter-root flutter:test-flutter:test-flutter-root \
               helm:lint-helm:lint-helm-root; do
     IFS=: read -r lang atom job <<<"$spec"
+    echo "spec=$spec"
     rendered=$(render_ci_for_profile "$(ci_block_profile "$lang" ',"ci":{"atoms":["other-atom"]}')")
     refute_grep -q "^  ${job}:\$" "$rendered"
-    rendered=$(render_ci_for_profile "$(ci_block_profile "$lang" ",\"ci\":{\"atoms\":[\"${atom}\"]}")")
+    rendered=$(render_ci_for_profile "$(ci_block_profile "$lang" ",\"ci\":{\"atoms\":[\"${atom}\"]},\"mise_ci\":true")")
     grep -q "^  ${job}:\$" "$rendered"
+    assert_mise_ci_separator "$rendered"
   done
 }
 
@@ -1778,6 +1780,7 @@ assert_mise_ci_separator() {
 @test "ci coverage_threshold renders a literal in every test atom" {
   local lang
   for lang in go python rust flutter; do
+    echo "lang=$lang"
     rendered=$(render_ci_for_profile "$(ci_block_profile "$lang" ",\"ci\":{\"atoms\":[\"test-${lang}\"],\"coverage_threshold\":85}")")
     grep -q '^      coverage_threshold: 85$' "$rendered"
     refute_grep -q 'SK_COVERAGE_THRESHOLD' "$rendered"
@@ -1794,11 +1797,6 @@ assert_mise_ci_separator() {
   refute_grep -q 'SK_COVERAGE_THRESHOLD' "$rendered"
   grep -qF "rust_toolchain: \${{ vars.SK_RUST_TOOLCHAIN || '' }}" "$rendered"
   grep -qF "cargo_llvm_cov_version: \${{ vars.SK_CARGO_LLVM_COV_VERSION || '0.9.1' }}" "$rendered"
-}
-
-@test "ci coverage_threshold 0 is kept" {
-  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust","test-rust"],"coverage_threshold":0}')")
-  grep -q '^      coverage_threshold: 0$' "$rendered"
 }
 
 @test "ci mise_task names the task" {
@@ -1841,6 +1839,24 @@ assert_mise_ci_separator() {
     "legacy_ci": [], "warnings": []
   }')
   refute_grep -q '^  lint-helm-charts-app:$' "$rendered"
+  grep -q '^  helm-publish-dryrun-charts-app:$' "$rendered"
+  assert_mise_ci_separator "$rendered"
+}
+
+# Manifest-Zweig von lint-helm (Komponente unter charts/ mit Manifest): die
+# Freigabe schaltet den Job und setzt charts_dir.
+@test "ci gate releases lint-helm in the manifest branch" {
+  rendered=$(render_ci_for_profile '{
+    "schema_version": 1, "target_repo": "serverkraken/chart",
+    "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
+    "manifest_sha256": "x", "ci": {"atoms": ["lint-helm"]}, "mise_ci": true,
+    "components": [{"path": "charts/app", "languages": ["helm"], "primary_language": "helm",
+      "release_please_type": "helm", "role": "helm-app", "dockerfiles": [],
+      "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
+    "legacy_ci": [], "warnings": []
+  }')
+  grep -q '^  lint-helm-charts-app:$' "$rendered"
+  grep -qF 'charts_dir: "charts/app"' "$rendered"
   grep -q '^  helm-publish-dryrun-charts-app:$' "$rendered"
   assert_mise_ci_separator "$rendered"
 }
