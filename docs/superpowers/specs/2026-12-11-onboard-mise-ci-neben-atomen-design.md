@@ -387,6 +387,12 @@ dem Profil, `default "ci"`, `atoms: []` und Schwelle `0`.
     Sprache hat (bzw. für `lint-shell` kein Shell-Signal), oder ein Wert, der keinen
     gerenderten Job erreicht (`shell_paths` ohne `lint-shell`, `coverage_threshold`
     ohne Test-Atom).
+    Ergänzung nach dem Branch-Review (2026-12-11): derselbe Code gilt für zwei
+    weitere Fälle, in denen kein gerenderter Job den Wert erreicht. Erstens
+    `mise_task` in einem GitOps-Profil, weil `mise-ci` dort nie gerendert wird
+    (Bedingung 3). Zweitens ein gesetzter `ci`-Block, der weder ein Lint-/Test-Atom
+    noch `mise-ci` übrig lässt, sodass die PR-CI nur aus `secscan` besteht. Beide
+    Warnungen tragen den Pfad `.github/onboard.yml`.
 
 **Bash:** keine Änderung an `classify_mise_ci_signal` und `emit_profile_json`. Ein
 Repo mit `ci`-Block hat ein Manifest, und daran bricht die Bash-Engine vorher ab

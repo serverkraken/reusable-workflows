@@ -396,7 +396,7 @@ The rendered `ci.yml` (and `prerelease.yml`) in every onboarded adopter pulls a 
 
 | Variable | Atom Input | Atoms Affected | Default | Type |
 |---|---|---|---|---|
-| `SK_COVERAGE_THRESHOLD` | `coverage_threshold` | test-go, test-python, test-rust | `80` | number |
+| `SK_COVERAGE_THRESHOLD` | `coverage_threshold` | test-go, test-python, test-rust, test-flutter | `80` | number |
 | `SK_CGO_ENABLED` | `cgo_enabled` | lint-go, test-go | profile auto-detect | boolean |
 | `SK_GO_VERSION` | `go_version` | lint-go, test-go | (read from `go.mod`) | string |
 | `SK_PYTHON_VERSION` | `python_version` | lint-python, test-python | (read from `pyproject.toml`) | string |
@@ -835,6 +835,10 @@ Semantics:
   `test-rust`, `lint-helm`, `lint-flutter`, `test-flutter`, `lint-shell`. A name applies
   to every component of the repo, and an atom that is not listed is left out, not
   commented out.
+- **`mise-ci` next to atoms only with `ci.mise_task`.** The job appears alongside
+  rendered lint and test atoms only when `ci.mise_task` is set. Without it, `mise-ci`
+  needs the conditions from § 13 (no rendered atom, task `ci`), and the job never
+  renders for a GitOps repo, with or without `ci.mise_task`.
 - **Manifest values beat repository variables.** `ci.coverage_threshold` renders as a
   literal in every rendered `test-go`, `test-python`, `test-rust` and `test-flutter`
   and overrides `vars.SK_COVERAGE_THRESHOLD`, repo and org level alike. `ci.shell_paths`
@@ -845,11 +849,15 @@ Semantics:
   as a plain scalar by this reader but not by a standard YAML parser, so the quote rule
   has no exception.
 - **Two warnings, neither aborts the run.** `declared_task_missing`: `ci.mise_task`
-  names a task that `mise.toml` or `mise-tasks/` does not define; the `mise-ci` job is
-  rendered anyway and fails on its first run. `ci_declared_unused`: an allowed atom that
-  no component provides (`lint-shell` without a shell signal), or a value that reaches
-  no rendered job (`shell_paths` without `lint-shell`, `coverage_threshold` without a
-  test atom).
+  names a task that `mise.toml` (a `[tasks.<name>]` table) or `mise-tasks/<name>` does
+  not define; the `mise-ci` job is rendered anyway and fails on its first run.
+  `ci_declared_unused`: an allowed atom that no component provides (`lint-shell`
+  without a shell signal), or a value that reaches no rendered job (`shell_paths`
+  without `lint-shell`, `coverage_threshold` without a test atom, `ci.mise_task` in a
+  GitOps repo, where `mise-ci` is never rendered). The same code also covers a `ci`
+  block that leaves no lint, test or `mise-ci` job to render, so the PR CI consists of
+  `secscan` only; set `ci.mise_task` or list atoms in `ci.atoms`. The warnings carry
+  the path `.github/onboard.yml`.
 - **`release_type` on a component** overrides the release-please type that `language`
   implies. It does not change `language` or the atoms, and a `language` override from
   the dispatch input still wins over it.
