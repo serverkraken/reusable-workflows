@@ -1213,6 +1213,18 @@ caller. A fork driving its own org has to change that constant.
 | input | `shfmt` | string | no | `'false'` | When "true", also install shfmt. |
 | input | `shfmt_version` | string | no | `''` | shfmt version (no leading v). Empty → pinned default. |
 
+### `actions/setup-mise-tools`
+
+Richtet mise mit dem gepinnten Stand ein (wie `mise-run.yml`, Isolation unter `$RUNNER_TEMP`) und installiert die in der `mise.toml` des Aufrufers gepinnten Binaries (`shellcheck`, `shfmt`, `cargo-llvm-cov`) über `scripts/mise-tools.sh`. Die Action prüft die installierte Version und legt die Werkzeuge auf `$GITHUB_PATH`.
+
+| Kind   | Name | Type | Required | Default | Description |
+|--------|------|------|----------|---------|-------------|
+| input | `tools` | string | yes | — | Space-separated binary names: `shellcheck`, `shfmt`, `cargo-llvm-cov`. |
+| input | `working_directory` | string | no | `'.'` | Directory holding the `mise.toml` of the caller. |
+| input | `check_rust_source` | string | no | `'false'` | When `"true"`, also require that a `rust` entry comes from `rust-toolchain.toml` or `rust-toolchain`. |
+| output | `summary` | string | — | — | Summary of the installed tools (from the install step). |
+| output | `failure_reason` | string | — | — | Failure code from the install step; empty on success. |
+
 ### `actions/install-bats`
 
 bats-core wird aus dem GitHub-Quellarchiv installiert (`install.sh` nach `$RUNNER_TEMP/bats`, `bin/` auf `$GITHUB_PATH`; kein sudo). bats-core veröffentlicht weder Release-Assets noch eine Prüfsummendatei. Der Standard ist deshalb auf den **Commit-SHA** des signierten, annotierten Tags `v1.14.0` gepinnt (`eb7f42f8…`); das Archiv wird als `archive/<sha>.tar.gz` geladen. Ein Tag lässt sich verschieben, ein Commit-SHA nicht: der Download ist an genau diesen Quellbaum gebunden. Der Abgleich mit `bats --version` ist **kein Integritätsnachweis** (das installierte Skript meldet, was es will), er fängt nur ein nicht zusammenpassendes Version/SHA-Paar. Renovate pflegt Version und SHA gemeinsam (eigener customManager mit `currentDigest` in `.github/renovate.json5`).

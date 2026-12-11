@@ -194,6 +194,7 @@ Gemeinsame Bausteine unter `actions/`, intern von den Atomen genutzt und für fo
 | `actions/setup-flutter-toolchain` | Java + Android-SDK + Flutter + pub get + build_runner        |
 | `actions/setup-python-deps`       | Paketmanager erkennen (poetry/uv/pip) + Dependencies installieren |
 | `actions/setup-tofu-toolchain`    | OpenTofu (+ optional tflint) gepinnt installieren            |
+| `actions/setup-mise-tools`        | Werkzeuge (shellcheck, shfmt, cargo-llvm-cov) in der Version aus der `mise.toml` des Aufrufers installieren und prüfen |
 | `actions/setup-sk-workflows`      | die Go-Onboarding-CLI aus Release-Assets oder Source installieren |
 | `actions/ghcr-login`              | GHCR-Login-Wrapper                                           |
 | `actions/compute-prerelease-tag`  | OCI-gültigen Tag aus Branch + Kurz-SHA berechnen             |
