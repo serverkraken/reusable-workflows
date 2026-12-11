@@ -1,0 +1,16 @@
+schema: 1
+components:
+  - path: .
+    language: rust
+    release_type: simple
+ci:
+  atoms: [lint-rust, test-rust, lint-shell]
+  mise_task: ci-repo
+  coverage_threshold: 80
+  shell_paths:
+    - "mise-tasks/*"
+    - "tools/hooks/*.sh"
+  tools_from_mise: true
+  cargo_workspace: true
+  cargo_locked: true
+  cargo_all_targets: true

@@ -293,6 +293,10 @@ golden_check_preview() {
   golden_check_preview "ci-gate-empty"
 }
 
+@test "golden: ci-gate-rust-strict (Cargo-Schalter, tools_from_mise)" {
+  golden_check_preview "ci-gate-rust-strict"
+}
+
 @test "ci-gate-go-mise-task: Atome und eigene Task" {
   local ci="$FIX/ci-gate-go-mise-task/expected/.github/workflows/ci.yml"
   [ -f "$ci" ]
@@ -340,12 +344,46 @@ golden_check_preview() {
   [ "$status" -eq 1 ]
 }
 
+@test "ci-gate-rust-strict: Schalter und Werkzeuge" {
+  local ci="$FIX/ci-gate-rust-strict/expected/.github/workflows/ci.yml"
+  [ -f "$ci" ]
+  grep -q '^  secscan:$' "$ci"
+  local lint_b test_b shell_b
+  lint_b="$(sed -n '/^  lint-rust-root:$/,/^  [a-z]/p' "$ci")"
+  test_b="$(sed -n '/^  test-rust-root:$/,/^  [a-z]/p' "$ci")"
+  shell_b="$(sed -n '/^  shellcheck:$/,/^  [a-z]/p' "$ci")"
+  [ -n "$lint_b" ]
+  [ -n "$test_b" ]
+  [ -n "$shell_b" ]
+  printf '%s\n' "$lint_b" | grep -qxF '      workspace: true'
+  printf '%s\n' "$lint_b" | grep -qxF '      locked: true'
+  printf '%s\n' "$lint_b" | grep -qxF '      all_targets: true'
+  grep -qF 'SK_RUST_TOOLCHAIN' "$ci"
+  grep -qF 'SK_CLIPPY_ARGS' "$ci"
+  printf '%s\n' "$test_b" | grep -qxF '      coverage_threshold: 80'
+  printf '%s\n' "$test_b" | grep -qxF '      workspace: true'
+  printf '%s\n' "$test_b" | grep -qxF '      locked: true'
+  printf '%s\n' "$test_b" | grep -qxF '      tools_from_mise: true'
+  run grep -q 'cargo_llvm_cov_version' <(printf '%s\n' "$test_b")
+  [ "$status" -eq 1 ]
+  run grep -q 'all_targets' <(printf '%s\n' "$test_b")
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$shell_b" | grep -qxF '        mise-tasks/*'
+  printf '%s\n' "$shell_b" | grep -qxF '        tools/hooks/*.sh'
+  printf '%s\n' "$shell_b" | grep -qxF '      tools_from_mise: true'
+  run grep -q 'shellcheck_version' <(printf '%s\n' "$shell_b")
+  [ "$status" -eq 1 ]
+  grep -qxF "      tasks: '[\"ci-repo\"]'" "$ci"
+  run grep -qE 'lint-rust-core' "$ci"
+  [ "$status" -eq 1 ]
+}
+
 # Direkt vor `  mise-ci:` steht genau eine Leerzeile. Die Vorlage waehlt den
 # Trenner ($sep) danach, ob davor ein iac-/shell-Block gerendert wurde; deren
 # eigene Ausgabe bleibt unveraendert (siehe generic-shell unten).
 # grep, nicht rg: der CI-Runner hat kein ripgrep (siehe repo-badges.bats).
 @test "golden: mise-ci hat direkt davor genau eine Leerzeile (alle mise-ci-Fixtures)" {
-  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell ci-gate-go-mise-task ci-gate-rust-simple ci-gate-empty; do
+  for f in mise-ci-file-task mise-ci-toml-task mise-ci-with-shell ci-gate-go-mise-task ci-gate-rust-simple ci-gate-empty ci-gate-rust-strict; do
     local ci="$FIX/$f/expected/.github/workflows/ci.yml"
     [ -f "$ci" ]
     local n; n="$(grep -n '^  mise-ci:$' "$ci" | cut -d: -f1)"
