@@ -1865,3 +1865,58 @@ assert_mise_ci_separator() {
   rendered=$(render_ci_for_profile "$(ci_block_profile generic ',"mise_ci":true')")
   grep -qF "tasks: '[\"ci\"]'" "$rendered"
 }
+
+# ---- ci-Block: Cargo-Schalter und tools_from_mise (Spec 2026-12-11, PR 2) ----
+
+# Schneidet den Job-Block $2 (Job-Id) aus der gerenderten Datei $1.
+ci_job_block() {
+  sed -n "/^  $2:\$/,/^    secrets: inherit\$/p" "$1"
+}
+
+@test "ci cargo switches render on lint-rust" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust","test-rust"],"cargo_workspace":true,"cargo_locked":true,"cargo_all_targets":true}')")
+  block=$(ci_job_block "$rendered" lint-rust-root)
+  tail4=$(printf '%s\n' "$block" | tail -n 5)
+  [ "$tail4" = "      clippy_args: \${{ vars.SK_CLIPPY_ARGS || '-D warnings' }}
+      workspace: true
+      locked: true
+      all_targets: true
+    secrets: inherit" ]
+}
+
+@test "ci cargo switches render on test-rust" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust","test-rust"],"cargo_workspace":true,"cargo_locked":true,"cargo_all_targets":true}')")
+  block=$(ci_job_block "$rendered" test-rust-root)
+  grep -q '^      workspace: true$' <<<"$block"
+  grep -q '^      locked: true$' <<<"$block"
+  ! grep -q 'all_targets' <<<"$block"
+  grep -q 'cargo_llvm_cov_version' <<<"$block"
+}
+
+@test "ci tools_from_mise replaces cargo_llvm_cov_version" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["test-rust"],"tools_from_mise":true}')")
+  block=$(ci_job_block "$rendered" test-rust-root)
+  grep -q '^      tools_from_mise: true$' <<<"$block"
+  ! grep -q 'cargo_llvm_cov_version' <<<"$block"
+}
+
+@test "ci tools_from_mise replaces shellcheck_version" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile generic ',"ci":{"atoms":["lint-shell"],"tools_from_mise":true},"shell":{"paths":["mise-tasks/*"]}')")
+  block=$(ci_job_block "$rendered" shellcheck)
+  grep -q '^      tools_from_mise: true$' <<<"$block"
+  ! grep -q 'shellcheck_version' <<<"$block"
+}
+
+@test "ci only cargo_locked" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust"],"cargo_locked":true}')")
+  block=$(ci_job_block "$rendered" lint-rust-root)
+  grep -q '^      locked: true$' <<<"$block"
+  ! grep -qE 'workspace:|all_targets:' <<<"$block"
+}
+
+# Schutztest: war schon vor der Template-Aenderung gruen.
+@test "ci block without switches renders as before" {
+  rendered=$(render_ci_for_profile "$(ci_block_profile rust ',"ci":{"atoms":["lint-rust","test-rust"]}')")
+  ! grep -qE '^      (workspace|locked|all_targets|tools_from_mise):' "$rendered"
+  grep -q 'cargo_llvm_cov_version' "$rendered"
+}
