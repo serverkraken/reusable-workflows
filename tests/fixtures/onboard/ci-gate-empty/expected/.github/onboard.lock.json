@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "catalog_version": "v5",
+  "rendered_against": "v5.0.0",
+  "inputs": {
+    "manifest_sha256": "sha256:41c545e90765b425696a521724e4992304d688cd83b2a78414baeb95821a4ddb"
+  },
+  "files": {
+    ".github/workflows/ci.yml": "sha256:e2ef066252bf098701f596cc49d4687e78379100ad408f2f560306db1ce5d90d",
+    ".github/workflows/release.yml": "sha256:af68825b43198643b77b3af442eb0de598024c6acd5b9e9e144241911df7ed20",
+    ".github/workflows/prerelease.yml": "sha256:6168c2ca745ecf357a665273f0628a825cd336b2c7da54beaa22e7a767134e35",
+    ".github/workflows/cleanup.yml": "sha256:9e4c3a63fe0fb8d44eaff0e3342b87a5113bc9c63449d4b02b008dad478eeac5",
+    "release-please-config.json": "sha256:ea50ac76ad79c8a0b855a168a14173cbe66679565a55f038cbe5a7a9139d2ece",
+    ".release-please-manifest.json": "sha256:b9c66e0126774ab9fa34536f15972438356e7035724a2c0f0ca3b125967e6399"
+  }
+}

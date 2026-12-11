@@ -2,18 +2,9 @@ package detect
 
 import (
 	"os"
-	"path/filepath"
-	"regexp"
 
 	"github.com/serverkraken/reusable-workflows/internal/domain"
 )
-
-// miseTaskCIRe erkennt die Tabellenkoepfe `[tasks.ci]` und `[tasks."ci"]` in
-// mise.toml. Bewusst kein TOML-Parser: nur ein Zeilenmuster, in beiden Engines
-// gleich (Zwilling: classify_mise_ci_signal in scripts/lib/onboard-detect-lib.sh).
-// Die Leerraumklasse ist ausgeschrieben, damit `grep -E` und RE2 dieselben
-// Zeichen meinen; `\s` laesse \v aus.
-var miseTaskCIRe = regexp.MustCompile(`(?m)^(\[tasks\.ci\]|\[tasks\."ci"\])[ \t\v\f\r]*$`)
 
 // classifyMiseCI sagt, ob der Onboarding-PR einen Job fuer `mise run ci`
 // bekommt. Alle vier Bedingungen muessen gelten
@@ -25,29 +16,30 @@ var miseTaskCIRe = regexp.MustCompile(`(?m)^(\[tasks\.ci\]|\[tasks\."ci"\])[ \t\
 //  4. keine Komponente hat ein Lint-/Test-Atom — dieselbe Frage, die auch die
 //     Warnung no_lint_test_atom beantwortet (hasAtomSet).
 //
+// Mit einem Manifest-Block `ci` (Spec 2026-12-11, 4.3) gilt: die Task heisst
+// ci.mise_task (Standard `ci`), und Bedingung 4 fragt nach den Atomen, die
+// ci.yml tatsaechlich rendert (renderedAtoms). Eine gesetzte ci.mise_task
+// schaltet die Bedingungen 1, 2 und 4 ab: die eigene Task laeuft neben den
+// Atomen, ihr Fehlen meldet eine Warnung, es verhindert den Job nicht.
+//
 // Der Rueckgabewert landet als `mise_ci` im Profil und fehlt dort, solange er
 // false ist, damit das Profil bestehender Adopter byte-identisch bleibt.
-func classifyMiseCI(repo string, gitops *domain.GitOpsSignal, components []domain.Component) bool {
+func classifyMiseCI(repo string, gitops *domain.GitOpsSignal, components []domain.Component, ci *domain.CISpec) bool {
 	if gitops != nil {
 		return false
 	}
+	if ci != nil && ci.MiseTask != "" {
+		return true
+	}
 	for _, c := range components {
-		if hasAtomSet(c.PrimaryLanguage) {
+		if ci == nil && hasAtomSet(c.PrimaryLanguage) {
+			return false
+		}
+		if ci != nil && len(renderedAtoms(c.PrimaryLanguage, ci)) > 0 {
 			return false
 		}
 	}
-	miseToml := filepath.Join(repo, "mise.toml")
-	if !isRegularFile(miseToml) {
-		return false
-	}
-	if isRegularFile(filepath.Join(repo, "mise-tasks", "ci")) {
-		return true
-	}
-	data, err := os.ReadFile(miseToml)
-	if err != nil {
-		return false
-	}
-	return miseTaskCIRe.Match(data)
+	return hasMiseTask(repo, "ci")
 }
 
 // isRegularFile ist wahr nur fuer eine regulaere Datei. Symlinks zaehlen nicht

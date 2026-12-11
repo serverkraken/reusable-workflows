@@ -1,0 +1,121 @@
+package manifest
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// CI ist der optionale Block `ci` im Adopter-Manifest (Spec 4.1–4.4). Er legt
+// fest, welche CI-Atome der Katalog fuer das Repo neben den Stufen-Workflows
+// rendert und mit welchen Freigaben. Ohne Block ist der Zeiger nil.
+type CI struct {
+	// Atoms ist Pflicht, sobald der Block da ist, und nie nil. Eine leere
+	// Liste ist eine gueltige Aussage: kein Atom ist freigegeben.
+	Atoms []string
+	// MiseTask nennt die mise-Task, die das Atom aufruft. Leer heisst: nicht
+	// gesetzt.
+	MiseTask string
+	// CoverageThreshold ist nil, solange der Schluessel fehlt. Null ist eine
+	// gueltige Schwelle und darf nicht mit "fehlt" verwechselt werden.
+	CoverageThreshold *int
+	// ShellPaths ist nil, solange der Schluessel fehlt, und sonst nie leer.
+	ShellPaths []string
+}
+
+// CIAtoms sind die Atome, die `ci.atoms` annehmen darf.
+var CIAtoms = []string{
+	"lint-go", "test-go", "lint-python", "test-python", "lint-rust", "test-rust",
+	"lint-helm", "lint-flutter", "test-flutter", "lint-shell",
+}
+
+// miseTaskPattern ist dasselbe Muster, das `mise-run.yml` erzwingt
+// (docs/operations.md, § 13 zu mise-run.yml). Ein Task-Name, der dort scheitert, wuerde erst im
+// gerenderten Workflow auffallen.
+const miseTaskPattern = `^[A-Za-z0-9:_][A-Za-z0-9:_-]*$`
+
+// shellPathPattern erlaubt kein `:`, weil Git dessen Pathspec-Magie
+// (`:(glob)`) auswertet (lint-shell.yml:197-205). Kein Anfuehrungszeichen und
+// kein Leerraum, weil der Wert in `paths: |-` landet.
+const shellPathPattern = `^[A-Za-z0-9._/*-]+$`
+
+var (
+	miseTaskRe  = regexp.MustCompile(miseTaskPattern)
+	shellPathRe = regexp.MustCompile(shellPathPattern)
+)
+
+// decodeCI liest und prueft den Block `ci`. Jede Verletzung nennt die Zeile
+// im Manifest und das Feld, damit der Adopter sie dort findet.
+func decodeCI(n *Node) (*CI, error) {
+	if err := allowKeys(n, "atoms", "mise_task", "coverage_threshold", "shell_paths"); err != nil {
+		return nil, err
+	}
+	an, ok := n.Map["atoms"]
+	if !ok {
+		return nil, fmt.Errorf("line %d: ci.atoms is required when ci is set", n.Line)
+	}
+	seq, err := seqValue(an)
+	if err != nil {
+		return nil, err
+	}
+	ci := &CI{Atoms: []string{}}
+	seen := map[string]bool{}
+	for _, item := range seq {
+		atom, err := stringValue(item)
+		if err != nil {
+			return nil, err
+		}
+		if !contains(CIAtoms, atom) {
+			return nil, fmt.Errorf("line %d: ci.atoms: unknown atom %q (allowed: %s)", item.Line, atom, strings.Join(CIAtoms, ", "))
+		}
+		if seen[atom] {
+			return nil, fmt.Errorf("line %d: ci.atoms lists %q twice", item.Line, atom)
+		}
+		seen[atom] = true
+		ci.Atoms = append(ci.Atoms, atom)
+	}
+
+	if ci.MiseTask, err = optionalString(n, "mise_task"); err != nil {
+		return nil, err
+	}
+	if ci.MiseTask != "" && !miseTaskRe.MatchString(ci.MiseTask) {
+		return nil, fmt.Errorf("line %d: ci.mise_task must match %s, got %q", n.Map["mise_task"].Line, miseTaskPattern, ci.MiseTask)
+	}
+
+	if cv, ok := n.Map["coverage_threshold"]; ok {
+		v, err := intValue(cv)
+		if err != nil {
+			return nil, err
+		}
+		if v < 0 || v > 100 {
+			return nil, fmt.Errorf("line %d: ci.coverage_threshold must be between 0 and 100, got %d", cv.Line, v)
+		}
+		ci.CoverageThreshold = &v
+	}
+
+	if sn, ok := n.Map["shell_paths"]; ok {
+		items, err := seqValue(sn)
+		if err != nil {
+			return nil, err
+		}
+		if len(items) == 0 {
+			return nil, fmt.Errorf("line %d: ci.shell_paths must not be empty when set", sn.Line)
+		}
+		for _, item := range items {
+			p, err := stringValue(item)
+			if err != nil {
+				return nil, err
+			}
+			// Erst der Ort, dann der Zeichensatz: `../x` ist aus erlaubten
+			// Zeichen gebaut und trotzdem ausserhalb des Repos.
+			if strings.HasPrefix(p, "/") || contains(strings.Split(p, "/"), "..") {
+				return nil, fmt.Errorf("line %d: ci.shell_paths entry must stay inside the repository, got %q", item.Line, p)
+			}
+			if !shellPathRe.MatchString(p) {
+				return nil, fmt.Errorf("line %d: ci.shell_paths entry must match %s, got %q", item.Line, shellPathPattern, p)
+			}
+			ci.ShellPaths = append(ci.ShellPaths, p)
+		}
+	}
+	return ci, nil
+}
