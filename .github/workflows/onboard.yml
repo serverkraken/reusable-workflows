@@ -964,7 +964,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           # Also emit a machine-readable copy for the status-doc step.
-          cp -r results results-for-status
+          cp -R results results-for-status
 
       - name: Update docs/onboarding-status.md
         if: ${{ !inputs.dry_run }}

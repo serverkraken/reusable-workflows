@@ -1297,9 +1297,9 @@ jobs:
           # Beide Haelften pruefen: die README-Ersetzung UND die erzeugten SVGs.
           # Nur eine davon waere auch dann erfuellt, wenn die andere still
           # ausfaellt.
-          echo "$files" | grep -qx 'tests/fixtures/version-badges/README.md' || {
+          grep -qx 'tests/fixtures/version-badges/README.md' <<<"$files" || {
             echo "::error::the README is not in the commit"; exit 1; }
-          echo "$files" | grep -q '^tests/fixtures/version-badges/badges/.*\.svg$' || {
+          grep -q '^tests/fixtures/version-badges/badges/.*\.svg$' <<<"$files" || {
             echo "::error::no badge SVG is in the commit"; exit 1; }
 
           echo "version-badges committed as the bot and pushed — the write path works."
@@ -1374,12 +1374,12 @@ jobs:
           files=$(git diff --name-only "${BASE}..${head}")
           echo "committed files:"
           while IFS= read -r f; do echo "  $f"; done <<<"$files"
-          echo "$files" | grep -qx 'tests/fixtures/chart-image-bump/values.yaml' || {
+          grep -qx 'tests/fixtures/chart-image-bump/values.yaml' <<<"$files" || {
             echo "::error::the values file is not in the commit"; exit 1; }
 
           # Und der Pin muss wirklich auf 9.9.9 stehen. Ein Commit, der die
           # Datei anfasst aber den falschen Wert schreibt, waere sonst gruen.
-          git show "${head}:tests/fixtures/chart-image-bump/values.yaml" | grep -q '9\.9\.9' || {
+          grep -q '9\.9\.9' < <(git show "${head}:tests/fixtures/chart-image-bump/values.yaml") || {
             echo "::error::the committed values.yaml does not carry the 9.9.9 pin"; exit 1; }
 
           echo "chart-image-bump committed the pin as the bot and pushed."
