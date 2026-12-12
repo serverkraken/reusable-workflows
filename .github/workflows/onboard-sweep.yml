@@ -173,7 +173,7 @@ jobs:
                 ;;
             esac
 
-            if echo "$onboarded" | grep -qx "$name"; then
+            if grep -Fqx -- "$name" <<<"$onboarded"; then
               # Bucket A: existing onboarded. Compute drift.
               status=$(scripts/onboard-sweep-drift-status.sh "$full" "$CURRENT") || status="error"
               # Status mapping. Special note on no-lock: a repo in

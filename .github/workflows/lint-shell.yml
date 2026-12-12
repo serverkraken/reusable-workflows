@@ -306,8 +306,8 @@ jobs:
             while IFS= read -r f; do
               [[ -f "$f" ]] || continue
               [[ "$f" == *.sh ]] && continue
-              if head -c 200 "$f" 2>/dev/null | head -1 \
-                | grep -Eq '^#!.*\b(ba|k|z|da)?sh\b'; then
+              if grep -Eq '^#!.*\b(ba|k|z|da)?sh\b' \
+                < <(head -c 200 "$f" 2>/dev/null | head -1); then
                 echo "$f" >> files.txt
               fi
             done < <(tr '\0' '\n' < shebang.z)
