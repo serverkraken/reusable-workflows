@@ -181,6 +181,20 @@ func TestCIWarnings(t *testing.T) {
 			want:  []wantCIWarning{{"ci_declared_unused", ".github/onboard.yml", "tools_from_mise"}},
 		},
 		{
+			name: "tools_from_mise mit lint-shell als einzigem Verbraucher",
+			files: map[string]string{
+				"Cargo.toml":       ciCargoToml,
+				"mise.toml":        miseTomlPlain,
+				"tools/hooks/x.sh": "#!/bin/sh\n",
+			},
+			ci: "  atoms: [lint-shell]\n  tools_from_mise: true\n",
+		},
+		{
+			name:  "cargo_workspace nur mit test-rust",
+			files: map[string]string{"Cargo.toml": ciCargoToml},
+			ci:    "  atoms: [test-rust]\n  cargo_workspace: true\n",
+		},
+		{
 			name:  "tools_from_mise ohne mise.toml",
 			files: map[string]string{"Cargo.toml": ciCargoToml},
 			ci:    "  atoms: [test-rust]\n  tools_from_mise: true\n",

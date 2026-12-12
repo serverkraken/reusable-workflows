@@ -164,9 +164,12 @@ jobs:
       # Zwei Checkouts, beide ohne gespeicherte Credentials: sonst bliebe der
       # Token als `http.<url>.extraheader` in der Git-Config des Workspace
       # liegen. Mit tools_from_mise laeuft Code aus der mise.toml des Adopters
-      # (mise-Hooks, `_.source`) im Job (Spec 4.6, Risiko 10.2); dieser Code
-      # soll keinen Token vorfinden. Der Katalog wird nur GELESEN
-      # (Composite Actions, Skripte): der Token bekommt genau contents:read.
+      # (mise-Hooks, `_.source`) im Job (Spec 4.6, Risiko 10.2). Dieser Code
+      # findet den Katalog-Token nicht (nicht im Workspace, nicht in der
+      # Git-Config), aber `github.token` bleibt waehrend `mise install` als
+      # MISE_GITHUB_TOKEN mit den Rechten des Jobs (contents: read) erreichbar.
+      # Der Katalog wird nur GELESEN (Composite Actions, Skripte): der Token
+      # bekommt genau contents:read.
       # Gleiche Begruendung wie in test-bats.yml.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:

@@ -468,12 +468,18 @@ jobs:
 
       # Den Fehlergrund holt der Atom-Schritt aus der Datei, die das Skript
       # schreibt (Output einer gescheiterten Composite-Action ist nicht belegt).
+      # Nur ein Code aus Kleinbuchstaben und Unterstrich wird uebernommen: der
+      # Inhalt der Datei ist kein Vertrauensanker, und eine Zeile mit Zeilenumbruch
+      # wuerde sonst weitere Outputs in $GITHUB_OUTPUT einschleusen.
       - name: Collect mise failure reason
         id: mise-reason
         if: always() && inputs.tools_from_mise
         run: |
           if [[ -f "$RUNNER_TEMP/mise-tools.reason" ]]; then
-            echo "failure_reason=$(cat "$RUNNER_TEMP/mise-tools.reason")" >> "$GITHUB_OUTPUT"
+            reason="$(cat "$RUNNER_TEMP/mise-tools.reason")"
+            if [[ "$reason" =~ ^[a-z_]+$ ]]; then
+              echo "failure_reason=${reason}" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - uses: taiki-e/install-action@920ab1831fbf4fb3ef75c8ead83556c918bb7290 # v2

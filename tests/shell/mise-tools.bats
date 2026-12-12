@@ -47,7 +47,10 @@ case "$1" in
     esac
     chmod +x "$WORK/inst/$bin/$bin"
     ;;
-  which) echo "$WORK/inst/$2/$2" ;;
+  which)
+    [[ -n "${MISE_WHICH_FAIL:-}" ]] && exit 1
+    [[ -n "${MISE_WHICH_RELATIVE:-}" ]] && { echo "$2"; exit 0; }
+    echo "$WORK/inst/$2/$2" ;;
   *) echo "mise stub: unexpected args: $*" >&2; exit 99 ;;
 esac
 STUB
@@ -203,4 +206,28 @@ ls_merge() { jq -s 'add' <<< "$(printf '%s\n' "$@")"; }
     run "$SCRIPT" cargo-llvm-cov
   [ "$status" -eq 0 ]
   [ ! -e "$RUNNER_TEMP/mise-tools.reason" ]
+}
+
+@test "mise which scheitert: tool_version_mismatch, PATH bleibt leer, kein Treffer im Arbeitsverzeichnis" {
+  # Decoy mit passender Version im Arbeitsverzeichnis und im PATH: darf nie zaehlen.
+  printf '#!/usr/bin/env bash\necho "cargo-llvm-cov 0.9.1"\n' > "$WORK/ws/cargo-llvm-cov"
+  chmod +x "$WORK/ws/cargo-llvm-cov"
+  cp "$WORK/ws/cargo-llvm-cov" "$WORK/bin/cargo-llvm-cov"
+  MISE_WHICH_FAIL=1 MISE_LS_JSON="$(ls_entry aqua:taiki-e/cargo-llvm-cov 0.9.1 "$WORK/ws/mise.toml")" FAKE_VERSION=0.9.1 \
+    run "$SCRIPT" cargo-llvm-cov
+  [ "$status" -eq 1 ]
+  [[ "$output" == *tool_version_mismatch* ]]
+  [ ! -s "$GITHUB_PATH" ]
+  grep -qxF 'failure_reason=tool_version_mismatch' "$GITHUB_OUTPUT"
+  [ "$(cat "$RUNNER_TEMP/mise-tools.reason")" = "tool_version_mismatch" ]
+}
+
+@test "mise which liefert keinen absoluten Pfad: tool_version_mismatch" {
+  printf '#!/usr/bin/env bash\necho "cargo-llvm-cov 0.9.1"\n' > "$WORK/ws/cargo-llvm-cov"
+  chmod +x "$WORK/ws/cargo-llvm-cov"
+  MISE_WHICH_RELATIVE=1 MISE_LS_JSON="$(ls_entry aqua:taiki-e/cargo-llvm-cov 0.9.1 "$WORK/ws/mise.toml")" FAKE_VERSION=0.9.1 \
+    run "$SCRIPT" cargo-llvm-cov
+  [ "$status" -eq 1 ]
+  [[ "$output" == *tool_version_mismatch* ]]
+  [ ! -s "$GITHUB_PATH" ]
 }

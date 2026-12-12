@@ -93,7 +93,6 @@ for bin in "$@"; do
     fi
   done
   if [[ ${#hits[@]} -eq 0 ]]; then
-    first="${bin}"
     first="$(allowed_keys "$bin" | awk '{print $1}')"
     fail tool_missing "${bin} is not pinned in mise.toml. Add under [tools]: \"${first}\" = \"<version>\""
   fi
@@ -129,7 +128,14 @@ for i in "${!bins[@]}"; do
   bin="${bins[$i]}"
   key="${keys[$i]}"
   want="$(jq -r --arg k "$key" '.[$k][0].version // ""' <<<"$ls_json")"
-  bin_dir="$(dirname "$(mise which "$bin")")"
+  # Erst den Pfad holen und pruefen, dann dirname: ein leeres Ergebnis wuerde
+  # sonst zu "." und damit zu einem Treffer im Arbeitsverzeichnis oder PATH.
+  bin_path="$(mise which "$bin")" ||
+    fail tool_version_mismatch "${bin}: mise which found no binary after install"
+  if [[ "$bin_path" != /* || ! -x "$bin_path" ]]; then
+    fail tool_version_mismatch "${bin}: mise which returned no absolute executable path"
+  fi
+  bin_dir="$(dirname "$bin_path")"
   got="$(probe_version "$bin" "$bin_dir")"
   if [[ -z "$want" || "$got" != "$want" ]]; then
     fail tool_version_mismatch "${bin}: mise.toml pins ${want:-<none>} (${key}), but the installed binary reports ${got:-<nothing>}"

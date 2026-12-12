@@ -63,6 +63,20 @@ argv_line() { paste -sd' ' "$WORK/argv"; }
   grep -qx 'command=cargo clippy --locked' "$WORK/out"
 }
 
+@test "clippy: nur workspace" {
+  SK_WORKSPACE=true clippy
+  [ "$status" -eq 0 ]
+  [ "$(argv_line)" = "clippy --no-deps --workspace -- -D warnings" ]
+  grep -qx 'command=cargo clippy --workspace' "$WORK/out"
+}
+
+@test "clippy: nur all_targets" {
+  SK_ALL_TARGETS=true clippy
+  [ "$status" -eq 0 ]
+  [ "$(argv_line)" = "clippy --no-deps --all-targets -- -D warnings" ]
+  grep -qx 'command=cargo clippy --all-targets' "$WORK/out"
+}
+
 @test "clippy: CLIPPY_ARGS bleibt Argument, kein Code" {
   CLIPPY_ARGS='-D warnings || true #' clippy
   [ "$(tail -n 5 "$WORK/argv")" = "$(printf '%s\n' -D warnings '||' true '#')" ]
@@ -173,6 +187,35 @@ mise_secrets() {
   run env GITHUB_OUTPUT="$WORK/out" RUNNER_TEMP="$WORK/tmp" bash "$WORK/mise-reason.sh"
   [ "$status" -eq 0 ]
   ! grep -q 'failure_reason' "$WORK/out"
+}
+
+@test "mise-reason schreibt keinen mehrzeiligen Inhalt" {
+  setup_test_rust
+  : > "$WORK/out"
+  mkdir -p "$WORK/tmp"
+  printf 'tool_missing\nevil=1\n' > "$WORK/tmp/mise-tools.reason"
+  run env GITHUB_OUTPUT="$WORK/out" RUNNER_TEMP="$WORK/tmp" bash "$WORK/mise-reason.sh"
+  [ "$status" -eq 0 ]
+  ! grep -q 'evil' "$WORK/out"
+  ! grep -q 'failure_reason' "$WORK/out"
+}
+
+@test "mise-reason verwirft ungültige Zeichen" {
+  setup_test_rust
+  : > "$WORK/out"
+  mkdir -p "$WORK/tmp"
+  printf 'Tool-Missing\n' > "$WORK/tmp/mise-tools.reason"
+  run env GITHUB_OUTPUT="$WORK/out" RUNNER_TEMP="$WORK/tmp" bash "$WORK/mise-reason.sh"
+  [ "$status" -eq 0 ]
+  ! grep -q 'failure_reason' "$WORK/out"
+}
+
+@test "mise-reason: Rumpf in test-rust und lint-shell gleich" {
+  python3 "$BATS_TEST_DIRNAME/lib/extract-run-body.py" \
+    "$BATS_TEST_DIRNAME/../../.github/workflows/lint-shell.yml" mise-reason \
+    > "$WORK/lint-shell.mise-reason.sh"
+  setup_test_rust
+  diff "$WORK/lint-shell.mise-reason.sh" "$WORK/mise-reason.sh"
 }
 
 @test "Job-Output fasst alle Gründe zusammen" {
