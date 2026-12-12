@@ -535,7 +535,7 @@ braucht.
 ## 10. Risiken
 
 1. **Toolchain-Schritt für alle:** Benutzt ein Adopter heute still stable statt seiner
-   Datei-Toolchain (rustup vor 1.28.1 oder Auto-Install abgeschaltet), wird sein Lauf nach dem
+   Datei-Toolchain (rustup 1.28.0 oder Auto-Install abgeschaltet), wird sein Lauf nach dem
    Update womöglich rot (z. B. andere Clippy-Lints). Das ist die Abweichung, die ADR 0025
    ausschließt; sie wird sichtbar statt behoben. Gegenmittel: Release-Notiz.
 2. **mise-Konfiguration führt Adopter-Code aus** (`mise trust`, Hooks, `_.source`), jetzt

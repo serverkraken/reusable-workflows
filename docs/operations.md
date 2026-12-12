@@ -520,7 +520,7 @@ before. Newly rejected forms (`unsupported_toolchain_file`):
   for components, `^[A-Za-z0-9._-]+$` for the channel).
 
 **Behaviour change, not only new rejections:** a repo whose runs used to build
-silently with `stable` (rustup before 1.28.1, or auto-install switched off)
+silently with `stable` (rustup 1.28.0, or auto-install switched off)
 now builds with the toolchain pinned in its file. It can turn red without any
 change of its own, for example through different Clippy lints or an older
 language version. Check the pinned channel before upgrading; this note is the
