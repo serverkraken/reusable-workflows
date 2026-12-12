@@ -914,7 +914,7 @@ jobs:
           # many artifacts all called `sbom-spdx` (live: mailstack run
           # 32675842176 had four), and an SBOM nobody can attribute to an
           # image cannot answer the one question an SBOM exists for.
-          name: sbom-spdx-${{ steps.suffix.outputs.value }}
+          name: sbom-spdx-${{ steps.suffix.outputs.digest_artifact }}
           path: sbom.spdx.json
           if-no-files-found: error
           retention-days: 30
