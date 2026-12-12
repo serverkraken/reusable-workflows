@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.2.0](https://github.com/serverkraken/reusable-workflows/compare/v5.1.0...v5.2.0) (2026-12-12)
+
+
+### Features
+
+* **atoms:** Cargo-Schalter, Toolchain aus rust-toolchain.toml und Werkzeuge aus mise.toml ([#493](https://github.com/serverkraken/reusable-workflows/issues/493)) ([eedf6dc](https://github.com/serverkraken/reusable-workflows/commit/eedf6dc0a3c9bb37f0331b49c443e0b74f20bb2d))
+
 ## [5.1.0](https://github.com/serverkraken/reusable-workflows/compare/v5.0.1...v5.1.0) (2026-12-11)
 
 
