@@ -197,6 +197,7 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       moving_tag: ${{ steps.resolve.outputs.moving_tag }}
       image_name: ${{ steps.resolve.outputs.image_name }}
+      digest_artifact: ${{ steps.resolve.outputs.digest_artifact }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -325,10 +326,17 @@ jobs:
             exit 1
           fi
           IMG="${INPUT_IMAGE:-$DEFAULT_IMAGE}"
+          # Namensteil der Digest- und SBOM-Artefakte: Image UND Tag. Zwei
+          # Aufrufe mit demselben image_name und verschiedenem tag im selben
+          # Lauf haetten sonst denselben Artefaktnamen, und der Merge-Job des
+          # zweiten zoege je nach Artefakt-ID das Digest des ERSTEN (Lauf
+          # 48952643029). Einmal hier berechnet, Build und Merge lesen es nur.
+          ART="${IMG//\//-}-${TAG//[^A-Za-z0-9._-]/-}"
           {
             echo "tag=$TAG"
             echo "moving_tag=$PRE_MOVING"
             echo "image_name=$IMG"
+            echo "digest_artifact=$ART"
           } >> "$GITHUB_OUTPUT"
 
   # Prueft VOR jeder Veroeffentlichung, ob der aufrufende Job `id-token: write`
@@ -538,6 +546,8 @@ jobs:
           # scopes — sanitize to dashes. Including image_name prevents collisions
           # when multiple docker-build callers run in parallel from the same
           # workflow (e.g. integration tests building distinct fixtures).
+          # Nur der Cache-Scope: er gilt bewusst je Image, nicht je Tag. Der
+          # Artefaktname kommt aus needs.version.outputs.digest_artifact.
           echo "value=$(echo "$IMG_NAME" | tr '/' '-')" >> "$GITHUB_OUTPUT"
 
       # Build-Secret fuer private Release-Assets (Adopter: agent-image zieht
@@ -623,7 +633,7 @@ jobs:
           # to also match "test-fixture-cve-amd64" (because `cve-amd64` is a
           # valid wildcard match for `*`), which mixed digests from unrelated
           # builds in the merge job.
-          name: digests-${{ matrix.arch }}-${{ steps.suffix.outputs.value }}
+          name: digests-${{ matrix.arch }}-${{ needs.version.outputs.digest_artifact }}
           path: /tmp/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -767,14 +777,14 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           path: /tmp/digests
-          name: digests-amd64-${{ steps.suffix.outputs.value }}
+          name: digests-amd64-${{ needs.version.outputs.digest_artifact }}
 
       - name: Download arm64 digest
         if: contains(inputs.platforms, 'linux/arm64')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           path: /tmp/digests
-          name: digests-arm64-${{ steps.suffix.outputs.value }}
+          name: digests-arm64-${{ needs.version.outputs.digest_artifact }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
 
@@ -903,7 +913,7 @@ jobs:
           # many artifacts all called `sbom-spdx` (live: mailstack run
           # 32675842176 had four), and an SBOM nobody can attribute to an
           # image cannot answer the one question an SBOM exists for.
-          name: sbom-spdx-${{ steps.suffix.outputs.value }}
+          name: sbom-spdx-${{ needs.version.outputs.digest_artifact }}
           path: sbom.spdx.json
           if-no-files-found: error
           retention-days: 30

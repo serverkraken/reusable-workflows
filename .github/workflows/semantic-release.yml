@@ -185,7 +185,7 @@ jobs:
             if [[ "$mode" != "100644" && "$mode" != "100755" ]]; then
               fail "${p}/go.mod is not a regular file in ${commit} (mode ${mode})"
             fi
-            if git show "${commit}:${p}/go.mod" </dev/null | grep -Eq '^[[:space:]]*replace([[:space:]]|\()'; then
+            if grep -Eq '^[[:space:]]*replace([[:space:]]|\()' < <(git show "${commit}:${p}/go.mod" </dev/null); then
               fail "${p}/go.mod contains a replace directive; a published submodule must not have one (Go ignores it for consumers and it leaks a local path)"
             fi
             # Die module-Zeile muss auf den Pfad im Repo enden (ab Major 2 mit
@@ -384,7 +384,7 @@ jobs:
             if [[ "$mode" != "100644" && "$mode" != "100755" ]]; then
               fail "${p}/go.mod is not a regular file in ${commit} (mode ${mode})"
             fi
-            if git show "${commit}:${p}/go.mod" </dev/null | grep -Eq '^[[:space:]]*replace([[:space:]]|\()'; then
+            if grep -Eq '^[[:space:]]*replace([[:space:]]|\()' < <(git show "${commit}:${p}/go.mod" </dev/null); then
               fail "${p}/go.mod contains a replace directive; a published submodule must not have one (Go ignores it for consumers and it leaks a local path)"
             fi
             # Die module-Zeile muss auf den Pfad im Repo enden (ab Major 2 mit
