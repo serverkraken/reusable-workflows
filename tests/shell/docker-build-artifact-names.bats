@@ -27,17 +27,19 @@ artifact_names() {
   [ "$(grep -c '^sbom-spdx-' <<<"$output")" -eq 1 ]
 }
 
-@test "jeder Artefaktname traegt den Tag (digest_artifact), nie nur den Image-Namen" {
+@test "jeder Artefaktname kommt aus needs.version.outputs.digest_artifact (Image + Tag)" {
   run artifact_names
   [ "$status" -eq 0 ]
   while IFS= read -r name; do
-    [[ "$name" == *'steps.suffix.outputs.digest_artifact'* ]] || {
+    [[ "$name" == *'needs.version.outputs.digest_artifact'* ]] || {
       echo "Artefaktname ohne Tag: $name" >&2
       return 1
     }
   done <<<"$output"
 }
 
-@test "digest_artifact wird in beiden suffix-Schritten aus dem Tag gebildet" {
-  [ "$(grep -c 'echo "digest_artifact=\${suffix}-\${IMG_TAG//' "$WF")" -eq 2 ]
+@test "digest_artifact wird genau einmal berechnet, im Job version, aus Image und Tag" {
+  [ "$(grep -c 'digest_artifact=' "$WF")" -eq 1 ]
+  grep -q 'ART="${IMG//\\//-}-${TAG//\[^A-Za-z0-9._-\]/-}"' "$WF"
+  grep -q 'digest_artifact: ${{ steps.resolve.outputs.digest_artifact }}' "$WF"
 }
