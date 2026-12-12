@@ -736,6 +736,229 @@ jobs:
           fi
           echo "mise-run: fehlgeschlagener Task, leere Liste, ungueltiger Name und ungueltiges Verzeichnis je aus der beabsichtigten Pruefung abgelehnt"
 
+  # ----- Cargo-Schalter: jeder Schalter mit Biss -----
+  # Je Schalter ein Paar auf EINER Fixture: mit Schalter rot, ohne Schalter
+  # gruen. Nur das Paar beweist, dass der Schalter etwas bewirkt: eine
+  # Fixture, die auch ohne Schalter rot ist, liesse jeden Lauf rot werden.
+  # Je Atom und Fixture genau zwei Aufrufe (Concurrency-Gruppe nach
+  # working_directory).
+  test-lint-rust-member-on:
+    uses: ./.github/workflows/lint-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-member-clippy
+      workspace: true
+
+  test-lint-rust-member-off:
+    uses: ./.github/workflows/lint-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-member-clippy
+
+  test-lint-rust-alltargets-on:
+    uses: ./.github/workflows/lint-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-test-clippy
+      all_targets: true
+
+  test-lint-rust-alltargets-off:
+    uses: ./.github/workflows/lint-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-test-clippy
+
+  test-lint-rust-locked-on:
+    uses: ./.github/workflows/lint-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-stale-lock
+      locked: true
+
+  test-lint-rust-locked-off:
+    uses: ./.github/workflows/lint-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-stale-lock
+
+  test-test-rust-member-on:
+    uses: ./.github/workflows/test-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-member-test-fail
+      coverage_threshold: 0
+      workspace: true
+
+  test-test-rust-member-off:
+    uses: ./.github/workflows/test-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-member-test-fail
+      coverage_threshold: 0
+
+  test-test-rust-locked-on:
+    uses: ./.github/workflows/test-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-stale-lock
+      coverage_threshold: 0
+      locked: true
+
+  test-test-rust-locked-off:
+    uses: ./.github/workflows/test-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-stale-lock
+      coverage_threshold: 0
+
+  assert-rust-switch-bite:
+    needs:
+      - test-lint-rust-member-on
+      - test-lint-rust-member-off
+      - test-lint-rust-alltargets-on
+      - test-lint-rust-alltargets-off
+      - test-lint-rust-locked-on
+      - test-lint-rust-locked-off
+      - test-test-rust-member-on
+      - test-test-rust-member-off
+      - test-test-rust-locked-on
+      - test-test-rust-locked-off
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert every switch turns a green fixture red
+        env:
+          LINT_MEMBER_ON: ${{ needs.test-lint-rust-member-on.result }}
+          LINT_MEMBER_OFF: ${{ needs.test-lint-rust-member-off.result }}
+          LINT_ALLTARGETS_ON: ${{ needs.test-lint-rust-alltargets-on.result }}
+          LINT_ALLTARGETS_OFF: ${{ needs.test-lint-rust-alltargets-off.result }}
+          LINT_LOCKED_ON: ${{ needs.test-lint-rust-locked-on.result }}
+          LINT_LOCKED_OFF: ${{ needs.test-lint-rust-locked-off.result }}
+          TEST_MEMBER_ON: ${{ needs.test-test-rust-member-on.result }}
+          TEST_MEMBER_ON_REASON: ${{ needs.test-test-rust-member-on.outputs.failure_reason }}
+          TEST_MEMBER_OFF: ${{ needs.test-test-rust-member-off.result }}
+          TEST_LOCKED_ON: ${{ needs.test-test-rust-locked-on.result }}
+          TEST_LOCKED_ON_REASON: ${{ needs.test-test-rust-locked-on.outputs.failure_reason }}
+          TEST_LOCKED_OFF: ${{ needs.test-test-rust-locked-off.result }}
+        run: |
+          set -euo pipefail
+          fail=0
+          pair() {
+            local name="$1" on="$2" off="$3"
+            if [[ "$on" != "failure" ]]; then
+              echo "::error::${name}: mit Schalter erwartet failure, war: ${on}" >&2
+              fail=1
+            fi
+            if [[ "$off" != "success" ]]; then
+              echo "::error::${name}: ohne Schalter erwartet success, war: ${off} — Fixture ist auch ohne Schalter rot, der Schalter ist unbewiesen" >&2
+              fail=1
+            fi
+          }
+          # Ein roter Test oder ein veraltetes Lock ist keine Ablehnung: ein
+          # failure_reason hiesse, dass eine andere Pruefung zugeschlagen hat.
+          no_reason() {
+            local name="$1" reason="$2"
+            if [[ -n "$reason" ]]; then
+              echo "::error::${name}: failure_reason='${reason}', erwartet leer — der Job ist an etwas anderem gescheitert als am Schalter" >&2
+              fail=1
+            fi
+          }
+          pair lint-rust-workspace "$LINT_MEMBER_ON" "$LINT_MEMBER_OFF"
+          pair lint-rust-all_targets "$LINT_ALLTARGETS_ON" "$LINT_ALLTARGETS_OFF"
+          pair lint-rust-locked "$LINT_LOCKED_ON" "$LINT_LOCKED_OFF"
+          pair test-rust-workspace "$TEST_MEMBER_ON" "$TEST_MEMBER_OFF"
+          pair test-rust-locked "$TEST_LOCKED_ON" "$TEST_LOCKED_OFF"
+          no_reason test-rust-workspace "$TEST_MEMBER_ON_REASON"
+          no_reason test-rust-locked "$TEST_LOCKED_ON_REASON"
+          if [[ "$fail" != "0" ]]; then
+            exit 1
+          fi
+          echo "cargo-switches: workspace, all_targets und locked kippen je eine gruene Fixture auf rot"
+
+  # ----- tools_from_mise: Ablehnungen -----
+  # Jeder Fall muss an SEINER Pruefung scheitern (failure_reason). Die
+  # Katalog-Wurzel hat keine mise.toml: ohne shellcheck_version scheitert
+  # lint-shell dort mit tool_missing, und das belegt die Verdrahtung von
+  # setup-mise-tools im Atom. Mit shellcheck_version muss stattdessen die
+  # Exklusivpruefung greifen (sonst kaeme dort ebenfalls tool_missing).
+  test-test-rust-mise-missing:
+    uses: ./.github/workflows/test-rust.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-mise-missing
+      coverage_threshold: 0
+      tools_from_mise: true
+
+  test-lint-shell-mise-exclusive:
+    uses: ./.github/workflows/lint-shell.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      paths: |-
+        tests/fixtures/shell-clean/scripts/*.sh
+      tools_from_mise: true
+      shellcheck_version: '0.10.0'
+      sarif: false
+
+  test-lint-shell-mise-missing:
+    uses: ./.github/workflows/lint-shell.yml
+    secrets: inherit
+    with:
+      runs_on: '["ubuntu-latest"]'
+      paths: |-
+        tests/fixtures/shell-clean/scripts/*.sh
+      tools_from_mise: true
+      sarif: false
+
+  assert-tools-from-mise-rejections:
+    needs:
+      - test-test-rust-mise-missing
+      - test-lint-shell-mise-exclusive
+      - test-lint-shell-mise-missing
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert each failure came from its own check
+        env:
+          RUST_MISSING_RESULT: ${{ needs.test-test-rust-mise-missing.result }}
+          RUST_MISSING_REASON: ${{ needs.test-test-rust-mise-missing.outputs.failure_reason }}
+          SHELL_EXCLUSIVE_RESULT: ${{ needs.test-lint-shell-mise-exclusive.result }}
+          SHELL_EXCLUSIVE_REASON: ${{ needs.test-lint-shell-mise-exclusive.outputs.failure_reason }}
+          SHELL_MISSING_RESULT: ${{ needs.test-lint-shell-mise-missing.result }}
+          SHELL_MISSING_REASON: ${{ needs.test-lint-shell-mise-missing.outputs.failure_reason }}
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            local name="$1" result="$2" reason="$3" want_reason="$4"
+            if [[ "$result" != "failure" ]]; then
+              echo "::error::tools-from-mise-${name}: expected the job to fail, got: ${result}" >&2
+              fail=1
+            fi
+            if [[ "$reason" != "$want_reason" ]]; then
+              echo "::error::tools-from-mise-${name}: failure_reason='${reason}', erwartet '${want_reason}' — der Job ist an etwas anderem gescheitert als an der beabsichtigten Pruefung" >&2
+              fail=1
+            fi
+          }
+          check mise-missing "$RUST_MISSING_RESULT" "$RUST_MISSING_REASON" tool_missing
+          check lint-shell-mise-exclusive "$SHELL_EXCLUSIVE_RESULT" "$SHELL_EXCLUSIVE_REASON" tools_exclusive
+          check lint-shell-mise-missing "$SHELL_MISSING_RESULT" "$SHELL_MISSING_REASON" tool_missing
+          if [[ "$fail" != "0" ]]; then
+            exit 1
+          fi
+          echo "tools-from-mise: fehlendes Werkzeug (test-rust, lint-shell) und Exklusivpruefung je aus der beabsichtigten Pruefung abgelehnt"
+
   # ----- npm-publish: fail-paths -----
   # Alle mit dry_run: true: Selbst wenn eine Sperre kaputt waere, wuerde nichts
   # veroeffentlicht; der Job wuerde dann gruen und die Zusicherung unten rot.
@@ -2185,6 +2408,8 @@ jobs:
       - assert-test-bats-rejections
       - assert-crowdsec-test-fail
       - assert-mise-run-rejections
+      - assert-rust-switch-bite
+      - assert-tools-from-mise-rejections
       - assert-npm-publish-rejections
       - assert-python-wheel-rejections
       - assert-semantic-release-submodule-replace

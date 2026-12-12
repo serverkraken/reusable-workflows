@@ -166,12 +166,22 @@ narrow it:
   was left **without** a catalog checkout for exactly this reason — the fix for
   its probe (audit D-12) stayed inline rather than gaining an App-token mint.
 
-Gemessen am 2026-08-27: **18 Atome** deklarieren den Key. Davon minten 16
-selbst, und zwei (`release.yml`, `docker-build-multi.yml`) reichen ihn nur
-weiter. Wichtiger noch — **13 der 16 minten ausschliesslich einen
-katalog-gescopten Lesetoken** (`owner: serverkraken`, `contents: read`); nur
-drei brauchen einen adopter-gescopten Schreibtoken: `semantic-release`,
-`chart-image-bump`, `version-badges`.
+Gemessen am 2026-12-11 (gezaehlt aus den `workflow_call.secrets` der Atome,
+Aufrufstellen in Orchestratoren nicht mitgerechnet): **32 Atome** deklarieren
+den Key. Davon minten 30 selbst, und zwei (`release.yml`,
+`docker-build-multi.yml`) reichen ihn nur weiter. Wichtiger noch — **27 der 30
+minten keinen adopter-gescopten Schreibtoken**; nur drei brauchen einen:
+`semantic-release`, `chart-image-bump`, `version-badges`. (Stand 2026-08-27
+waren es 18 und 16; seither sind die Tofu-, Paket- und weitere Atome dazu
+gekommen.)
+
+`test-rust` ist seit der Einfuehrung von `tools_from_mise` ein neuer, optionaler
+Verbraucher des Keys: Secrets `required: false`, Token-Mint und Katalog-Checkout
+nur bei `tools_from_mise: true`. Die Tokens in `lint-shell` und `test-rust`
+tragen nur `contents: read` (`permission-contents: read`). Beide Checkouts in
+`lint-shell` laufen mit `persist-credentials: false`; in `test-rust` gilt das
+fuer den Katalog-Checkout immer und fuer den Adopter-Checkout genau dann, wenn
+`tools_from_mise` gesetzt ist (danach laeuft Adopter-Code im Job).
 
 Das ist der Hebel: der ueberwiegende Teil der Key-Verbraucher braucht gar keine
 Schreibrechte irgendwo. Die Aufloesung ist deshalb in
@@ -378,8 +388,8 @@ Per-language lint and test atoms callable via `workflow_call`. Each atom accepts
 | `test-go.yml`         | `go test` + coverage gate (default ≥ 80 %)         |
 | `lint-python.yml`     | ruff check + format + mypy (poetry/uv/pip auto)    |
 | `test-python.yml`     | pytest + coverage gate ≥ 80 % (poetry/uv/pip auto) |
-| `lint-rust.yml`       | `cargo fmt --check` + `cargo clippy -D warnings`   |
-| `test-rust.yml`       | `cargo test` + `cargo-llvm-cov` coverage gate      |
+| `lint-rust.yml`       | `cargo fmt --check` + `cargo clippy -D warnings` (Schalter `workspace`, `locked`, `all_targets`; Toolchain aus `rust-toolchain.toml`) |
+| `test-rust.yml`       | `cargo test` + `cargo-llvm-cov` coverage gate (Schalter `workspace`, `locked`, `tools_from_mise`) |
 | `lint-helm.yml`       | `helm lint` + `ct lint` (`dependency_build: true` baut vorher die Chart-Abhängigkeiten, z. B. OCI-Library-Charts; `lint_values: ci/minimal-values.yaml` gibt `helm lint` eine Werte-Datei je Chart, wenn das Schema Werte verlangt, und dient unter `ci/` auch `ct lint`) |
 | `e2e-kind.yml`        | Consumer-owned kind e2e script; diagnostics artifact on failure; guaranteed cluster cleanup |
 | `helm-publish.yml`    | `helm lint` + `helm package` + OCI push (`dependency_build: true` baut vorher die Chart-Abhängigkeiten, z. B. OCI-Library-Charts; `lint_values` gibt `helm lint` eine Werte-Datei, wenn das Schema Werte verlangt) |
@@ -387,6 +397,142 @@ Per-language lint and test atoms callable via `workflow_call`. Each atom accepts
 | `version-badges.yml`  | Static SVG version badges + Component/Version/Tag table from the release-please manifest, committed to the repo (no external services) |
 
 The test atoms expose a `coverage_threshold` input (default `80`) so consumers can tighten or loosen the gate per repo. The Python atoms reuse the `actions/setup-python-deps` composite to auto-detect Poetry / uv / pip-bare project layouts.
+
+### Cargo switches (`lint-rust`, `test-rust`)
+
+Three optional boolean inputs, all `false` by default, so existing callers keep
+their command lines:
+
+| Input | `lint-rust` (clippy) | `test-rust` (`cargo llvm-cov`) |
+|---|---|---|
+| `workspace` | `--workspace` | `--workspace` (tests and coverage of all members; without it only the root package runs) |
+| `locked` | `--locked` | `--locked` |
+| `all_targets` | `--all-targets` | — (`test-rust` has no such input) |
+
+`lint-rust` runs `cargo clippy --no-deps [--workspace] [--all-targets] [--locked] -- $CLIPPY_ARGS`;
+the step summary lists the command actually run. `cargo fmt --check` runs
+**without `--all`**: at a workspace root it already checks every member, and
+`--all` would only add local path dependencies outside the workspace. Doctests
+are **not** run by `test-rust` (`cargo llvm-cov --doctests` needs a nightly
+toolchain); a repo that wants them keeps a `cargo test --doc` step in its own
+task.
+
+### Toolchain from `rust-toolchain.toml` (`lint-rust`, `test-rust`)
+
+With an empty `rust_toolchain` both Rust atoms look for `rust-toolchain.toml`,
+then `rust-toolchain`, in `working_directory` and upwards to the checkout root
+(the direction rustup searches). The channel is installed explicitly, with the
+file's `components` added to the atom's own, and then checked against
+`rustc --version`. Without a file and without `rust_toolchain` the atoms stay on
+`stable`.
+
+Readable forms: in `[toolchain]` a line `channel = "<name>"` (double quotes,
+channel `^[A-Za-z0-9._-]+$`) and a `components = [ "<name>", … ]` list, on one
+line or on several (name `^[A-Za-z0-9_-]+$`). The legacy file `rust-toolchain`
+is read as TOML when its first non-comment line is `[toolchain]`, otherwise its
+first line is the channel name. `profile` and `targets` from the file are not
+passed on (always `--profile minimal`, no targets). Everything else stops the
+run with `failure_reason: unsupported_toolchain_file`. The reason for not using
+a TOML parser: the values reach `dtolnay/rust-toolchain`, which interpolates
+them into its own `run:` script, so a half-read file would be a silent
+deviation and a free-form value a shell-injection path.
+
+A numeric channel (`1.100`, `1.100.1`) is verified: the version `rustc` reports
+in `working_directory` must equal the channel or start with it plus `.`
+(`1.100` matches `1.100.1`, `1.10` does not), else `failure_reason:
+toolchain_mismatch`. This catches a `RUSTUP_TOOLCHAIN` on the runner and an
+ignored file. `stable`, `beta`, `nightly[-date]` are only printed in the step
+summary (`**Toolchain:** 1.100.1 (rust-toolchain.toml)`). Set `rust_toolchain`
+(or `SK_RUST_TOOLCHAIN`) **only** for repos without a toolchain file: the file
+keeps precedence, as it does for rustup.
+
+### Tools from `mise.toml` (`tools_from_mise`)
+
+`test-rust` and `lint-shell` accept `tools_from_mise` (boolean, default
+`false`). When `true`, they replace `taiki-e/install-action` (cargo-llvm-cov)
+and `install-shellcheck` with the composite action `actions/setup-mise-tools`,
+which installs the versions **the caller's `mise.toml` pins**:
+
+- mise itself is installed at the catalog's pinned version into an isolated
+  state tree under `$RUNNER_TEMP/mise` (as `mise-run.yml` does).
+- `mise.toml` must pin each needed tool under one of a **fixed set of keys**;
+  there is **no fallback** to the catalog pin.
+
+| Binary | Accepted keys in `[tools]` | Needed by |
+|---|---|---|
+| `shellcheck` | `shellcheck`, `aqua:koalaman/shellcheck`, `github:koalaman/shellcheck` | `lint-shell` |
+| `shfmt` | `shfmt`, `aqua:mvdan/sh`, `github:mvdan/sh` | `lint-shell` with `shfmt: true` |
+| `cargo-llvm-cov` | `aqua:taiki-e/cargo-llvm-cov`, `github:taiki-e/cargo-llvm-cov` | `test-rust` |
+
+The short name `cargo-llvm-cov` is not in the mise registry and is therefore
+not accepted. After the install the installed binary must report exactly the
+pinned version, and only then does its directory go on `$GITHUB_PATH` (first).
+`test-rust` then calls `cargo-llvm-cov llvm-cov …` as its own program rather than
+`cargo llvm-cov`, so that a different version in `~/.cargo/bin` cannot win.
+
+Also with `tools_from_mise`:
+
+- `lint-shell`: `shellcheck_version` must stay empty (`tools_exclusive`),
+  `shfmt: true` takes shfmt from `mise.toml` too.
+- `test-rust`: `cargo_llvm_cov_version` is ignored (the summary says so), and
+  the atom needs the secrets `release_please_app_client_id` and
+  `release_please_app_private_key` (`secrets: inherit`) for the catalog checkout.
+  If `mise` reports `rust` from anywhere but `rust-toolchain.toml` /
+  `rust-toolchain`, the run stops: the toolchain pin must be one file.
+- Both atoms mint their token with `contents: read` and check out with
+  `persist-credentials: false` where Adopter code runs afterwards (see § 6.2).
+
+Failure reasons (output `failure_reason`; empty when the job passed or failed on
+findings, tests or coverage):
+
+| Code | Atom | Cause |
+|---|---|---|
+| `secrets_missing` | `test-rust` | `tools_from_mise` without the two App secrets |
+| `tools_exclusive` | `lint-shell` | `shellcheck_version` and `tools_from_mise` both set |
+| `unsupported_toolchain_file` | `test-rust` | toolchain file in a form the reader rejects, a name outside the patterns, or both files in one directory |
+| `toolchain_mismatch` | `test-rust` | `rustc` reports a version other than the file's numeric channel |
+| `tool_missing` | both | the tool is not pinned under an accepted key (the message names the line to add) |
+| `tool_ambiguous` | both | the tool is pinned under more than one accepted key |
+| `tool_source_outside_repo` | both | the pin comes from a file outside the checkout (e.g. a global mise config) |
+| `tool_version_mismatch` | both | the installed binary reports another version than the pin |
+| `rust_not_from_toolchain_file` | `test-rust` | `rust` is pinned in `mise.toml` instead of the toolchain file |
+
+`lint-rust` writes `unsupported_toolchain_file` and `toolchain_mismatch` to its
+step summary and log only; it declares no `failure_reason` workflow output.
+
+### Release note: Rust atoms now read the toolchain file
+
+Since this change `lint-rust` and `test-rust` **read and validate**
+`rust-toolchain.toml` (or `rust-toolchain`) instead of leaving it to rustup's
+auto-install. A repo whose file the atoms cannot read, or whose installed
+`rustc` does not match the file's numeric channel, turns red where it was green
+before. Newly rejected forms (`unsupported_toolchain_file`):
+
+- single quotes (`channel = 'stable'`; only double quotes are read),
+- a trailing comment after a value (`channel = "1.100.1" # pinned`); this
+  rejection is deliberate (decision 2026-12-12): the simple form stays narrow,
+  the run fails loudly and names the file,
+- the legacy `rust-toolchain` with a comment or blank line before the channel
+  name (its first line must be the channel name, or `[toolchain]`),
+- inline tables, `path = …`, or a missing `channel`,
+- `rust-toolchain.toml` and `rust-toolchain` in the same directory,
+- component or channel names outside the patterns above (`^[A-Za-z0-9_-]+$`
+  for components, `^[A-Za-z0-9._-]+$` for the channel).
+
+**Behaviour change, not only new rejections:** a repo whose runs used to build
+silently with `stable` (rustup 1.28.0, or auto-install switched off)
+now builds with the toolchain pinned in its file. It can turn red without any
+change of its own, for example through different Clippy lints or an older
+language version. Check the pinned channel before upgrading; this note is the
+release note for that risk.
+
+Multi-line `components` arrays in double quotes are accepted. With
+`rust_toolchain` set, the atom neither reads nor checks the file: no
+`unsupported_toolchain_file`, no `toolchain_mismatch`. The input does **not**
+override the file at build time, though (rustup precedence: a file in the
+working directory still wins when `cargo` runs); it only picks the toolchain
+that gets installed. Fix: bring the file into the simple form above, or remove
+the conflicting duplicate.
 
 ## Per-Adopter Overrides via Repository Variables
 
@@ -400,11 +546,11 @@ The rendered `ci.yml` (and `prerelease.yml`) in every onboarded adopter pulls a 
 | `SK_CGO_ENABLED` | `cgo_enabled` | lint-go, test-go | profile auto-detect | boolean |
 | `SK_GO_VERSION` | `go_version` | lint-go, test-go | (read from `go.mod`) | string |
 | `SK_PYTHON_VERSION` | `python_version` | lint-python, test-python | (read from `pyproject.toml`) | string |
-| `SK_RUST_TOOLCHAIN` | `rust_toolchain` | lint-rust, test-rust | (rustup default) | string |
+| `SK_RUST_TOOLCHAIN` | `rust_toolchain` | lint-rust, test-rust | (channel from `rust-toolchain.toml`, else stable); only effective without a toolchain file | string |
 | `SK_GOLANGCI_LINT_VERSION` | `golangci_lint_version` | lint-go | `v2.12.2` | string |
 | `SK_CLIPPY_ARGS` | `clippy_args` | lint-rust | `-D warnings` | string |
-| `SK_CARGO_LLVM_COV_VERSION` | `cargo_llvm_cov_version` | test-rust | `0.9.1`  | string |
-| `SK_SHELLCHECK_VERSION` | `shellcheck_version` | lint-shell | (install-shellcheck default) | string |
+| `SK_CARGO_LLVM_COV_VERSION` | `cargo_llvm_cov_version` | test-rust (no effect with `tools_from_mise`) | `0.9.1`  | string |
+| `SK_SHELLCHECK_VERSION` | `shellcheck_version` | lint-shell (no effect with `tools_from_mise`) | (install-shellcheck default) | string |
 | `SK_SIGN` | `sign` | docker-build, docker-build-multi (release + prerelease) | `true` | boolean |
 | `SK_ATTEST` | `attest` | docker-build, docker-build-multi (release + prerelease) | `true` | boolean |
 | `SK_SBOM` | `sbom` | docker-build, docker-build-multi (release + prerelease) | `true` | boolean |
@@ -421,6 +567,8 @@ The rendered `ci.yml` (and `prerelease.yml`) in every onboarded adopter pulls a 
 **Manifest values win over these variables:** `ci.coverage_threshold` in `.github/onboard.yml` renders as a literal in every rendered `test-*` atom that takes the threshold and overrides `SK_COVERAGE_THRESHOLD` at repo and org level (see § 11.2). Without the key the variable applies as before.
 
 **`SK_CGO_ENABLED` override-wins semantic:** the onboard render uses an auto-detected boolean from the adopter's Go source / `go.mod` as the template default. Setting `SK_CGO_ENABLED = true` forces cgo on (auto-detect missed a transitive dep); setting `= false` forces it off (false-positive). Either value wins over the profile-derived default.
+
+**`tools_from_mise` and the version variables:** once `ci.tools_from_mise` is set, the rendered `ci.yml` no longer carries the `cargo_llvm_cov_version` and `shellcheck_version` lines, so `SK_CARGO_LLVM_COV_VERSION` and `SK_SHELLCHECK_VERSION` have no effect; the pin is the one in `mise.toml` (see § 8, "Tools from `mise.toml`"). **`SK_RUST_TOOLCHAIN`** applies only to repos without `rust-toolchain.toml` / `rust-toolchain`: the file takes precedence, as it does for rustup (risk 10.6 of the spec).
 
 **`SK_FLUTTER_DART_DEFINE_SECRETS`:** a comma-separated list of *secret names* (not values) that the rendered `release.yml` forwards to `release-flutter-android`'s `dart_define_secret_names`, which injects each as `--dart-define=NAME=$VALUE` at build time. The secrets themselves must exist at org or repo level; `secrets: inherit` makes them available. Example value: `SUPABASE_URL,SUPABASE_ANON_KEY`. Empty (default) means no dart-defines.
 
@@ -684,6 +832,10 @@ ci:                              # optional; absent → lint/test atoms as detec
   shell_paths:                   # optional; replaces the detected shell globs
     - "mise-tasks/*"
     - ".claude/hooks/*.sh"
+  tools_from_mise: true          # optional; test-rust, lint-shell: tools from mise.toml (default false)
+  cargo_workspace: true          # optional; lint-rust, test-rust: --workspace (default false)
+  cargo_locked: true             # optional; lint-rust, test-rust: --locked (default false)
+  cargo_all_targets: true        # optional; lint-rust: --all-targets (default false)
 ```
 
 Semantics:
@@ -848,13 +1000,38 @@ Semantics:
   form: `- "*.sh"`. Unquoted `- *.sh` is a YAML alias and is rejected. `[*.sh]` is read
   as a plain scalar by this reader but not by a standard YAML parser, so the quote rule
   has no exception.
-- **Two warnings, neither aborts the run.** `declared_task_missing`: `ci.mise_task`
+- **Four cargo and tool switches, repo-wide.** `tools_from_mise`, `cargo_workspace`,
+  `cargo_locked` and `cargo_all_targets` are booleans; absent and `false` mean the
+  same. They apply to **every** rendered Rust component (a repo with several
+  Rust components cannot set them per component):
+
+  | Key | Atoms | Renders |
+  |---|---|---|
+  | `cargo_workspace` | `lint-rust`, `test-rust` | `workspace: true` |
+  | `cargo_locked` | `lint-rust`, `test-rust` | `locked: true` |
+  | `cargo_all_targets` | `lint-rust` | `all_targets: true` |
+  | `tools_from_mise` | `test-rust`, `lint-shell` | `tools_from_mise: true` **instead of** the `cargo_llvm_cov_version` / `shellcheck_version` line |
+
+  `tools_from_mise` presupposes a `mise.toml` that pins the tools under fixed keys
+  (`aqua:taiki-e/cargo-llvm-cov` for `test-rust`, `aqua:koalaman/shellcheck` for
+  `lint-shell`, `aqua:mvdan/sh` for `shfmt`), see § 8, "Tools from `mise.toml`". There
+  is no fallback to the catalog pin: a missing key fails the atom with `tool_missing`
+  (`tool_ambiguous`, `tool_source_outside_repo` and `tool_version_mismatch` are the
+  other reasons). `onboard` does not read `mise.toml` (no TOML parser) and cannot
+  check the keys; the atom does at run time. Without these four keys the rendered
+  files stay byte-identical.
+- **Warnings; none aborts the run.** `declared_task_missing`: `ci.mise_task`
   names a task that `mise.toml` (a `[tasks.<name>]` table) or `mise-tasks/<name>` does
   not define; the `mise-ci` job is rendered anyway and fails on its first run.
   `ci_declared_unused`: an allowed atom that no component provides (`lint-shell`
   without a shell signal), or a value that reaches no rendered job (`shell_paths`
   without `lint-shell`, `coverage_threshold` without a test atom, `ci.mise_task` in a
-  GitOps repo, where `mise-ci` is never rendered). The same code also covers a `ci`
+  GitOps repo, where `mise-ci` is never rendered; `cargo_workspace` or `cargo_locked`
+  without a rendered `lint-rust` or `test-rust`, `cargo_all_targets` without
+  `lint-rust`, `tools_from_mise` with neither `test-rust` nor `lint-shell`).
+  A third warning, `declared_file_missing` (path `mise.toml`), fires when
+  `tools_from_mise` is set but the repo has no regular `mise.toml` at its root; the
+  job is rendered anyway and fails on its first run with `tool_missing`. The same code also covers a `ci`
   block that leaves no lint, test or `mise-ci` job to render, so the PR CI consists of
   `secscan` only; set `ci.mise_task` or list atoms in `ci.atoms`. The warnings carry
   the path `.github/onboard.yml`.
@@ -888,7 +1065,9 @@ the tag prefix) from it, so `images/svc` and `charts/svc` would collide.
 `ci.atoms` entries must be names from the list under Semantics and unique; `ci.mise_task` must match
 `^[A-Za-z0-9:_][A-Za-z0-9:_-]*$`; `ci.coverage_threshold` is an integer from 0 to 100;
 `ci.shell_paths` is a non-empty list whose entries match `^[A-Za-z0-9._/*-]+$`, do not
-start with `/` and have no `..` segment; `release_type` is one of `simple`, `go`,
+start with `/` and have no `..` segment; `ci.tools_from_mise`, `ci.cargo_workspace`,
+`ci.cargo_locked` and `ci.cargo_all_targets` must be booleans (`true`/`false`, a
+non-boolean is an error with a line number); `release_type` is one of `simple`, `go`,
 `python`, `rust`, `helm`, `node`, `dart`.
 
 **The YAML the reader accepts.** `internal/manifest` implements the small

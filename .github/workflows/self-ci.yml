@@ -182,6 +182,20 @@ jobs:
       runs_on: '["ubuntu-latest"]'
       working_directory: tests/fixtures/lint-test/rust-happy
 
+  # ----- lint-rust: happy mit Cargo-Schaltern und Datei-Toolchain -----
+  # Die Fixture pinnt eine nicht aktuelle Toolchain (rust-toolchain.toml).
+  # Der Pruefschritt scheitert also, wenn stable benutzt wuerde.
+  lint-rust-workspace-happy:
+    uses: ./.github/workflows/lint-rust.yml
+    secrets: inherit
+    with:
+      # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-workspace
+      workspace: true
+      locked: true
+      all_targets: true
+
   # ----- lint-shell: happy path -----
   lint-shell-happy:
     uses: ./.github/workflows/lint-shell.yml
@@ -482,6 +496,65 @@ jobs:
       runs_on: '["ubuntu-latest"]'
       working_directory: tests/fixtures/lint-test/rust-happy
       coverage_threshold: 90
+
+  # ----- test-rust: happy mit Cargo-Schaltern und mise-Werkzeugen -----
+  test-rust-mise-happy:
+    uses: ./.github/workflows/test-rust.yml
+    secrets: inherit
+    with:
+      # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
+      runs_on: '["ubuntu-latest"]'
+      working_directory: tests/fixtures/lint-test/rust-workspace
+      workspace: true
+      locked: true
+      tools_from_mise: true
+      coverage_threshold: 80
+
+  # ----- setup-mise-tools: happy (Ersatz fuer lint-shell-mise-happy, Annahme A2) -----
+  # lint-shell hat keinen Lauf mit working_directory. Dieser Job prueft die
+  # Composite-Action direkt: shellcheck kommt in der Version aus der mise.toml
+  # der Fixture und liegt unter $RUNNER_TEMP/mise.
+  setup-mise-tools-shellcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Install shellcheck via mise
+        uses: ./actions/setup-mise-tools
+        with:
+          tools: shellcheck
+          working_directory: tests/fixtures/shell-mise
+      - name: Assert shellcheck location and version
+        shell: bash
+        env:
+          MISE_TOML: tests/fixtures/shell-mise/mise.toml
+        run: |
+          set -euo pipefail
+          path=$(command -v shellcheck)
+          case "$path" in
+            "$RUNNER_TEMP/mise"/*) ;;
+            *)
+              echo "::error::shellcheck liegt nicht unter $RUNNER_TEMP/mise: $path"
+              exit 1
+              ;;
+          esac
+          expected=$(sed -n 's/^"aqua:koalaman\/shellcheck" = "\(.*\)"$/\1/p' "$MISE_TOML")
+          if [[ -z "$expected" ]]; then
+            echo "::error::Keine shellcheck-Version in $MISE_TOML gefunden."
+            exit 1
+          fi
+          actual=$(shellcheck --version | sed -n 's/^version: //p')
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::shellcheck $actual statt der gepinnten Version $expected."
+            exit 1
+          fi
+          echo "shellcheck $actual unter $path"
+      - name: Remove mise state
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/mise"
 
   # ----- test-bats: happy paths -----
   # Zwei Aufrufe mit verschiedenen `paths`: die concurrency-Gruppe des Atoms
@@ -1092,6 +1165,7 @@ jobs:
       - lint-python-uv-happy
       - lint-python-pip-happy
       - lint-rust-happy
+      - lint-rust-workspace-happy
       - lint-shell-happy
       - assert-lint-shell-findings
       - tofu-validate-happy
@@ -1102,6 +1176,8 @@ jobs:
       - test-python-uv-happy
       - test-python-pip-happy
       - test-rust-happy
+      - test-rust-mise-happy
+      - setup-mise-tools-shellcheck
       - assert-test-bats-happy
       - assert-crowdsec-test-happy
       - test-vars-coercion
