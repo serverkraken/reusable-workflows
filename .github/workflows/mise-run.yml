@@ -216,6 +216,11 @@ jobs:
           TASKS: ${{ inputs.tasks }}
         run: |
           set -uo pipefail
+          # Ohne `shell:` startet der Runner `bash -e {0}`; `set -uo pipefail`
+          # nimmt das -e nicht zurueck. Ein fehlschlagender Task (Pipe mit
+          # tee, pipefail) wuerde das Skript vor `rc=${PIPESTATUS[0]}` beenden:
+          # failure_reason bliebe leer. Den Rc wertet die Schleife selbst aus.
+          set +e
           out="${RUNNER_TEMP}/mise-run"
           rm -rf "$out"
           mkdir -p "$out"
