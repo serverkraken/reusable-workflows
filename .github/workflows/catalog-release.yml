@@ -94,7 +94,8 @@ jobs:
           fi
           test -x "$SETUP_PATH"
           command -v sk-workflows
-          "$SETUP_PATH" --help | grep -q 'sk-workflows detect'
+          help_out="$("$SETUP_PATH" --help)"
+          grep -q 'sk-workflows detect' <<< "$help_out"
           detect_out="$("$SETUP_PATH" detect --repo-path tests/fixtures/onboard/go-repo)"
           printf '%s\n' "$detect_out"
           grep -qx 'language=go' <<< "$detect_out"
