@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.2.1](https://github.com/serverkraken/reusable-workflows/compare/v5.2.0...v5.2.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **docker-build:** Artefakte je Tag benennen; SC2337 in run-Bodies beheben ([#496](https://github.com/serverkraken/reusable-workflows/issues/496)) ([c051bad](https://github.com/serverkraken/reusable-workflows/commit/c051badfc8e8bf65ae59ef8d2ba9ff4b5515524a))
+
 ## [5.2.0](https://github.com/serverkraken/reusable-workflows/compare/v5.1.0...v5.2.0) (2026-12-12)
 
 
