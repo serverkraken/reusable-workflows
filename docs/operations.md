@@ -173,9 +173,7 @@ den Key. Davon minten 30 selbst, und zwei (`release.yml`,
 minten keinen adopter-gescopten Schreibtoken**; nur drei brauchen einen:
 `semantic-release`, `chart-image-bump`, `version-badges`. (Stand 2026-08-27
 waren es 18 und 16; seither sind die Tofu-, Paket- und weitere Atome dazu
-gekommen. Die damalige Aufteilung „13 nur Katalog-Lesetoken“ ist nicht neu
-gemessen, weil `lint-go`, `test-go` und `docker-build` zusaetzlich Tokens fuer
-private Abhaengigkeiten minten.)
+gekommen.)
 
 `test-rust` ist seit der Einfuehrung von `tools_from_mise` ein neuer, optionaler
 Verbraucher des Keys: Secrets `required: false`, Token-Mint und Katalog-Checkout
@@ -511,16 +509,30 @@ auto-install. A repo whose file the atoms cannot read, or whose installed
 before. Newly rejected forms (`unsupported_toolchain_file`):
 
 - single quotes (`channel = 'stable'`; only double quotes are read),
-- a trailing comment after a value (`channel = "1.100.1" # pinned`),
+- a trailing comment after a value (`channel = "1.100.1" # pinned`); this
+  rejection is deliberate (decision 2026-12-12): the simple form stays narrow,
+  the run fails loudly and names the file,
+- the legacy `rust-toolchain` with a comment or blank line before the channel
+  name (its first line must be the channel name, or `[toolchain]`),
 - inline tables, `path = …`, or a missing `channel`,
 - `rust-toolchain.toml` and `rust-toolchain` in the same directory,
 - component or channel names outside the patterns above (`^[A-Za-z0-9_-]+$`
   for components, `^[A-Za-z0-9._-]+$` for the channel).
 
-Multi-line `components` arrays in double quotes are accepted. A set
-`SK_RUST_TOOLCHAIN` / `rust_toolchain` does **not** override the file (rustup
-precedence); it only applies when no file exists. Fix: bring the file into the
-simple form above, or remove the conflicting duplicate.
+**Behaviour change, not only new rejections:** a repo whose runs used to build
+silently with `stable` (rustup before 1.28.1, or auto-install switched off)
+now builds with the toolchain pinned in its file. It can turn red without any
+change of its own, for example through different Clippy lints or an older
+language version. Check the pinned channel before upgrading; this note is the
+release note for that risk.
+
+Multi-line `components` arrays in double quotes are accepted. With
+`rust_toolchain` set, the atom neither reads nor checks the file: no
+`unsupported_toolchain_file`, no `toolchain_mismatch`. The input does **not**
+override the file at build time, though (rustup precedence: a file in the
+working directory still wins when `cargo` runs); it only picks the toolchain
+that gets installed. Fix: bring the file into the simple form above, or remove
+the conflicting duplicate.
 
 ## Per-Adopter Overrides via Repository Variables
 

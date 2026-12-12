@@ -160,8 +160,8 @@ statt sie rustups Auto-Install zu überlassen.
    Abschnitt `[toolchain]` die Zeile `channel = "…"` und eine einzeilige
    `components = [ … ]`. Die Altform `rust-toolchain` wird als TOML gelesen, wenn sie mit
    `[toolchain]` beginnt, sonst ist ihre erste Zeile der Kanalname.
-   Jede andere Form (mehrzeilige `components`, `path = …`, kein `channel`) bricht mit
-   `unsupported_toolchain_file` ab: kein TOML-Parser, und eine halb gelesene Datei wäre eine
+   Jede andere Form (mehrzeilige `components` — seit Abschnitt 13 akzeptiert —, `path = …`,
+   kein `channel`) bricht mit `unsupported_toolchain_file` ab: kein TOML-Parser, und eine halb gelesene Datei wäre eine
    stille Abweichung. Ausgaben: `channel`, `components`, `source` (Pfad).
    Die Ausgabe `components` ist eine kommagetrennte Liste nackter Namen ohne Anführungszeichen
    und Klammern. Jeder Name muss `^[A-Za-z0-9_-]+$` erfüllen, der Kanal `^[A-Za-z0-9._-]+$`;
@@ -453,7 +453,7 @@ Erwartete `ci.yml`: `secscan`; `lint-rust-root` mit `workspace`, `locked`, `all_
 - **bats** für das Lesen der Toolchain-Datei (Skript des Schritts `toolchain-file`):
   `channel` und einzeilige `components` (Ausgabe ohne Anführungszeichen); Altform
   `rust-toolchain` als Kanalname und, wenn sie mit `[toolchain]` beginnt, als TOML; Datei eine
-  Ebene über dem `working_directory`; mehrzeilige `components`, `path = …`, eine Komponente mit
+  Ebene über dem `working_directory`; mehrzeilige `components` (seit Abschnitt 13 akzeptiert, siehe dort), `path = …`, eine Komponente mit
   Leerzeichen oder `;` und ein Kanal mit `$` → `unsupported_toolchain_file`. Versionsprüfung:
   Kanal `1.100` gegen `rustc 1.100.1 …` grün, `1.10` gegen `1.100.1` rot, `stable` nur
   ausgegeben.
@@ -681,3 +681,7 @@ Umsetzung).
   Die Spec nannte nur die einzeilige Form. Mehrzeilig in Doppelanführungszeichen ist verbreitet;
   eine Ablehnung hätte bestehende Adopter rot gemacht. Jedes Element wird einzeln gegen
   `^[A-Za-z0-9_-]+$` geprüft, die Schutzwirkung gegen Shell-Einschleusung bleibt.
+- **Kommentar hinter einem Wert und einfache Anführungszeichen bleiben abgelehnt (Abschnitt 4.4,
+  Entscheidung Soenne 2026-12-12).** `channel = "1.85.0" # pinned` ist gültiges TOML, wird aber
+  mit `unsupported_toolchain_file` abgelehnt, ebenso `channel = 'stable'`. Die einfache Form
+  bleibt eng; die Ablehnung ist laut und in `docs/operations.md` beschrieben.
