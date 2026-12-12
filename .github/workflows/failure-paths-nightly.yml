@@ -960,6 +960,10 @@ jobs:
           echo "tools-from-mise: fehlendes Werkzeug (test-rust, lint-shell) und Exklusivpruefung je aus der beabsichtigten Pruefung abgelehnt"
 
   # ----- npm-publish: fail-paths -----
+  # Jeder Fall hat ein eigenes Fixture-Verzeichnis: die concurrency-Gruppe des
+  # Atoms haengt an working_directory, bei gleichem Verzeichnis verdraengt
+  # GitHub den wartenden Job (`cancelled` statt `failure`);
+  # tests/shell/npm-publish-nightly-fixtures.bats prueft das.
   # Alle mit dry_run: true: Selbst wenn eine Sperre kaputt waere, wuerde nichts
   # veroeffentlicht; der Job wuerde dann gruen und die Zusicherung unten rot.
   # Jeder Fall muss an SEINER Pruefung scheitern (failure_reason), nicht an
@@ -969,7 +973,7 @@ jobs:
     uses: ./.github/workflows/npm-publish.yml
     with:
       runs_on: '["ubuntu-latest"]'
-      working_directory: tests/fixtures/npm-publish
+      working_directory: tests/fixtures/npm-publish-input-registry
       node_version: '22'
       expected_version: v1.2.3
       dry_run: true
@@ -1020,7 +1024,7 @@ jobs:
     uses: ./.github/workflows/npm-publish.yml
     with:
       runs_on: '["ubuntu-latest"]'
-      working_directory: tests/fixtures/npm-publish
+      working_directory: tests/fixtures/npm-publish-wrong-version
       node_version: '22'
       expected_version: v9.9.9
       dry_run: true
@@ -1030,7 +1034,7 @@ jobs:
     uses: ./.github/workflows/npm-publish.yml
     with:
       runs_on: '["ubuntu-latest"]'
-      working_directory: tests/fixtures/npm-publish
+      working_directory: tests/fixtures/npm-publish-no-build
       node_version: '22'
       expected_version: v1.2.3
       dry_run: true
