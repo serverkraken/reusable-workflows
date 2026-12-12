@@ -60,7 +60,7 @@ jobs:
     # Waechter genau die Haelfte dessen, wofuer es diesen Nightly gibt: ein
     # rotes e2e faerbte zwar den Lauf, tauchte aber in der Zusammenfassung
     # nicht auf — und die ist das, was morgens jemand liest.
-    needs: [selfhosted-docker-build, selfhosted-e2e-kind, selfhosted-mise-run]
+    needs: [selfhosted-docker-build, selfhosted-e2e-kind, selfhosted-mise-run, selfhosted-lint-rust-toolchain-file, selfhosted-test-rust-mise]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -73,6 +73,8 @@ jobs:
           E2E: ${{ needs.selfhosted-e2e-kind.result }}
           MISE_RESULT: ${{ needs.selfhosted-mise-run.result }}
           MISE_PASSED: ${{ needs.selfhosted-mise-run.outputs.passed_count }}
+          LINT_RUST_RESULT: ${{ needs.selfhosted-lint-rust-toolchain-file.result }}
+          TEST_RUST_RESULT: ${{ needs.selfhosted-test-rust-mise.result }}
         run: |
           set -euo pipefail
           fail=0
@@ -104,6 +106,17 @@ jobs:
             echo "::error::mise-run on the self-hosted pool ended as '$MISE_RESULT' (passed_count='${MISE_PASSED}', expected 2)"
             fail=1
           fi
+          # lint-rust mit Datei-Toolchain: rustup liegt unter $HOME, das auf dem
+          # Pool nicht beschreibbar ist. Version und Auto-Install sind dort unbekannt.
+          if [[ "$LINT_RUST_RESULT" != "success" ]]; then
+            echo "::error::lint-rust (toolchain file) on the self-hosted pool ended as '$LINT_RUST_RESULT'"
+            fail=1
+          fi
+          # test-rust mit mise-Werkzeugen: cargo-llvm-cov kommt aus mise.toml.
+          if [[ "$TEST_RUST_RESULT" != "success" ]]; then
+            echo "::error::test-rust (mise tools) on the self-hosted pool ended as '$TEST_RUST_RESULT'"
+            fail=1
+          fi
           {
             echo "## nightly-runner-parity"
             echo ""
@@ -116,6 +129,8 @@ jobs:
             echo "| digest | \`${DIGEST:-<none>}\` |"
             echo "| e2e-kind | \`${E2E}\` |"
             echo "| mise-run | \`${MISE_RESULT}\` (passed ${MISE_PASSED:-<none>}) |"
+            echo "| lint-rust (toolchain file) | \`${LINT_RUST_RESULT}\` |"
+            echo "| test-rust (mise tools) | \`${TEST_RUST_RESULT}\` |"
           } >> "$GITHUB_STEP_SUMMARY" || true
           exit "$fail"
 
@@ -139,3 +154,27 @@ jobs:
     with:
       working_directory: tests/fixtures/mise-run
       tasks: '["ok","isoliert"]'
+
+  # Runner-Paritaet fuer Datei-Toolchain. Auf dem Pool ist $HOME nicht
+  # beschreibbar; rustup-Version, RUSTUP_TOOLCHAIN und Auto-Install sind dort
+  # unbekannt (Spec 1.3, 11). Ohne runs_on, also der Atom-Standard-Pool.
+  selfhosted-lint-rust-toolchain-file:
+    uses: ./.github/workflows/lint-rust.yml
+    secrets: inherit
+    with:
+      working_directory: tests/fixtures/lint-test/rust-workspace
+      workspace: true
+      locked: true
+      all_targets: true
+
+  # Runner-Paritaet fuer mise-Werkzeuge (cargo-llvm-cov aus mise.toml). Gleiche
+  # $HOME-Einschraenkung wie oben; Standard-Pool, ohne runs_on.
+  selfhosted-test-rust-mise:
+    uses: ./.github/workflows/test-rust.yml
+    secrets: inherit
+    with:
+      working_directory: tests/fixtures/lint-test/rust-workspace
+      workspace: true
+      locked: true
+      tools_from_mise: true
+      coverage_threshold: 80

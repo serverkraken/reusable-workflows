@@ -135,12 +135,12 @@ jobs:
 | `cleanup-images.yml`         | GHCR-Retention                                                 |
 | `lint-go.yml` / `test-go.yml`           | go vet + golangci-lint / go test + Coverage-Gate    |
 | `lint-python.yml` / `test-python.yml`   | ruff + mypy / pytest + Coverage-Gate (poetry/uv/pip automatisch erkannt) |
-| `lint-rust.yml` / `test-rust.yml`       | cargo fmt + clippy / cargo test + cargo-llvm-cov    |
+| `lint-rust.yml` / `test-rust.yml`       | cargo fmt + clippy / cargo test + cargo-llvm-cov; `test-rust` holt cargo-llvm-cov mit `tools_from_mise: true` aus der `mise.toml` (Details: [`docs/operations.md`](docs/operations.md) § 8) |
 | `lint-flutter.yml` / `test-flutter.yml` | dart format + flutter analyze / flutter test + Coverage-Gate |
 | `build-flutter-android.yml`  | PR-Gate: flutter build apk (debug, unsigniert) — kompiliert die Android-Seite |
 | `lint-helm.yml`              | helm lint + ct lint                                            |
 | `helm-render.yml`            | helm template je Beispiel-Values + kubeconform (CRD-Schemata) + dyff-Vergleich zum Basisstand |
-| `lint-shell.yml`             | shellcheck über getrackte Shell-Skripte, optional shfmt        |
+| `lint-shell.yml`             | shellcheck über getrackte Shell-Skripte, optional shfmt; mit `tools_from_mise: true` in der Version aus der `mise.toml` ([`docs/operations.md`](docs/operations.md) § 8) |
 | `test-bats.yml`              | bats-Suiten mit gepinntem bats, optional gepinnte apt-Pakete, Testzahlen aus JUnit |
 | `crowdsec-test.yml`          | CrowdSec-Parser und -Szenarien gegen Beispiel-Logs prüfen (gepinntes Image, ohne Netz, `.expect` je Probe) |
 | `tofu-validate.yml`          | tofu fmt + init + validate + tflint je Stack, credential-frei  |
@@ -161,7 +161,7 @@ Der Katalog folgt [Semantic Versioning](https://semver.org/), getrieben von [rel
 | `@v5.0`   | immer das neueste 5.0.x   | `v5`                         |
 | `@v5.0.0` | unveränderlich            | `v5`                         |
 
-**Ein Pin friert die Workflow-Datei ein, nicht alles, was sie ausführt.** 25 Atome
+**Ein Pin friert die Workflow-Datei ein, nicht alles, was sie ausführt.** 26 Atome
 checken zur Laufzeit den Katalog aus, um Composite-Actions und Skripte unter
 `actions/` und `scripts/` zu laden — und zwar am **schwebenden Major-Tag**, nicht
 an der Version, mit der sie aufgerufen wurden. Ein Aufruf von `@v5.0.0` führt
@@ -194,6 +194,7 @@ Gemeinsame Bausteine unter `actions/`, intern von den Atomen genutzt und für fo
 | `actions/setup-flutter-toolchain` | Java + Android-SDK + Flutter + pub get + build_runner        |
 | `actions/setup-python-deps`       | Paketmanager erkennen (poetry/uv/pip) + Dependencies installieren |
 | `actions/setup-tofu-toolchain`    | OpenTofu (+ optional tflint) gepinnt installieren            |
+| `actions/setup-mise-tools`        | Werkzeuge (shellcheck, shfmt, cargo-llvm-cov) in der Version aus der `mise.toml` des Aufrufers installieren und prüfen |
 | `actions/setup-sk-workflows`      | die Go-Onboarding-CLI aus Release-Assets oder Source installieren |
 | `actions/ghcr-login`              | GHCR-Login-Wrapper                                           |
 | `actions/compute-prerelease-tag`  | OCI-gültigen Tag aus Branch + Kurz-SHA berechnen             |

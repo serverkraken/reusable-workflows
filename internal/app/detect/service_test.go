@@ -1204,6 +1204,46 @@ func TestCIBlockInProfile(t *testing.T) {
 			wantCI: `{"atoms":[]}`,
 		},
 		{
+			name: "Schalter",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-rust]\n  cargo_locked: true\n",
+			},
+			wantCI: `{"atoms":["lint-rust"],"cargo_locked":true}`,
+		},
+		{
+			name: "Schalter tools_from_mise allein",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-rust]\n  tools_from_mise: true\n",
+			},
+			wantCI: `{"atoms":["lint-rust"],"tools_from_mise":true}`,
+		},
+		{
+			name: "Schalter cargo_workspace allein",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-rust]\n  cargo_workspace: true\n",
+			},
+			wantCI: `{"atoms":["lint-rust"],"cargo_workspace":true}`,
+		},
+		{
+			name: "Schalter cargo_all_targets allein",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-rust]\n  cargo_all_targets: true\n",
+			},
+			wantCI: `{"atoms":["lint-rust"],"cargo_all_targets":true}`,
+		},
+		{
+			name: "Schalter gemischt tools_from_mise und cargo_all_targets",
+			files: map[string]string{
+				"Cargo.toml":          cargo,
+				".github/onboard.yml": "schema: 1\nci:\n  atoms: [lint-rust]\n  tools_from_mise: true\n  cargo_workspace: false\n  cargo_locked: false\n  cargo_all_targets: true\n",
+			},
+			wantCI: `{"atoms":["lint-rust"],"tools_from_mise":true,"cargo_all_targets":true}`,
+		},
+		{
 			name: "alle Werte",
 			files: map[string]string{
 				"Cargo.toml":          cargo,

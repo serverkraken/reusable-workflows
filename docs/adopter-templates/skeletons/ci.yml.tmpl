@@ -14,6 +14,8 @@
   to set them. The `||` fallbacks below mirror each atom's `default:`.
   Manifestwerte (`ci.*` im Profil) werden als Literal gerendert und schlagen
   `vars.SK_*`; ohne Block bleibt der Ausdruck unveraendert.
+  Die Schalter `ci.cargo_*` und `ci.tools_from_mise` erscheinen nur, wenn sie
+  `true` sind (Profil `omitempty`); ohne sie bleibt die Ausgabe byte-identisch.
 */ -}}
 {{- $pin := .pin -}}
 {{- $ci := dict -}}
@@ -119,6 +121,15 @@ jobs:
       working_directory: "{{ $c.path }}"
       rust_toolchain: {{`${{ vars.SK_RUST_TOOLCHAIN || '' }}`}}
       clippy_args: {{`${{ vars.SK_CLIPPY_ARGS || '-D warnings' }}`}}
+{{- if has $ci "cargo_workspace" }}
+      workspace: true
+{{- end }}
+{{- if has $ci "cargo_locked" }}
+      locked: true
+{{- end }}
+{{- if has $ci "cargo_all_targets" }}
+      all_targets: true
+{{- end }}
     secrets: inherit
 {{- end }}
 {{- if or (not $gated) (has $ci.atoms "test-rust") }}{{ $sep = "\n\n" }}
@@ -128,7 +139,18 @@ jobs:
       working_directory: "{{ $c.path }}"
       rust_toolchain: {{`${{ vars.SK_RUST_TOOLCHAIN || '' }}`}}
       coverage_threshold: {{ if has $ci "coverage_threshold" }}{{ $ci.coverage_threshold }}{{ else }}{{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}{{ end }}
+{{- if not (has $ci "tools_from_mise") }}
       cargo_llvm_cov_version: {{`${{ vars.SK_CARGO_LLVM_COV_VERSION || '0.9.1' }}`}}
+{{- end }}
+{{- if has $ci "cargo_workspace" }}
+      workspace: true
+{{- end }}
+{{- if has $ci "cargo_locked" }}
+      locked: true
+{{- end }}
+{{- if has $ci "tools_from_mise" }}
+      tools_from_mise: true
+{{- end }}
     secrets: inherit
 {{- end }}
 {{- else if eq $c.primary_language "helm" }}
@@ -281,7 +303,11 @@ jobs:
         {{- range $.profile.shell.paths }}
         {{ . }}
         {{- end }}
+{{- if has $ci "tools_from_mise" }}
+      tools_from_mise: true
+{{- else }}
       shellcheck_version: {{`${{ vars.SK_SHELLCHECK_VERSION || '' }}`}}
+{{- end }}
     secrets: inherit
 {{- end }}
 {{- if index .profile "mise_ci" }}{{ $sep }}  mise-ci:

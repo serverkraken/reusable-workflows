@@ -379,13 +379,16 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ### `lint-rust.yml`
 
-| Kind  | Name             | Type   | Required | Default                           | Description |
-|-------|------------------|--------|----------|-----------------------------------|-------------|
-| input | `runs_on`        | string | no       | `'["self-hosted","Linux","X64"]'` | JSON-encoded array of runner labels. |
-| input | `timeout_minutes` | number | no | `15` | Job timeout in minutes (since v4.33.0). |
-| input | `working_directory` | string | no    | `'.'`                             | Crate root directory. |
-| input | `rust_toolchain` | string | no       | `''`                              | rustup toolchain. Empty → rustup reads `rust-toolchain.toml` if present, else stable. |
-| input | `clippy_args`    | string | no       | `'-D warnings'`                   | Extra arguments to clippy after `--`. |
+| Kind  | Name                | Type    | Required | Default                           | Description |
+|-------|---------------------|---------|----------|-----------------------------------|-------------|
+| input | `runs_on`           | string  | no       | `'["self-hosted","Linux","X64"]'` | JSON-encoded array of runner labels. |
+| input | `timeout_minutes`   | number  | no       | `15`                              | Job timeout in minutes (since v4.33.0). |
+| input | `working_directory` | string  | no       | `'.'`                             | Crate root directory. |
+| input | `rust_toolchain`    | string  | no       | `''`                              | rustup toolchain. Empty → the channel from rust-toolchain.toml (or rust-toolchain) is installed and checked, else stable. Set, it only takes effect without a toolchain file. |
+| input | `clippy_args`       | string  | no       | `'-D warnings'`                   | Extra arguments to clippy after `--`. |
+| input | `workspace`         | boolean | no       | `false`                           | Pass --workspace to cargo clippy (all workspace members). |
+| input | `locked`            | boolean | no       | `false`                           | Pass --locked to cargo clippy (fail if Cargo.lock is out of date). |
+| input | `all_targets`       | boolean | no       | `false`                           | Pass --all-targets to cargo clippy (tests, benches and examples too). |
 
 ---
 
@@ -399,6 +402,7 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `follow_sources` | boolean | no | `true` | Pass -x so `source lib/common.sh` is checked too. |
 | input | `scan_shebangs` | boolean | no | `true` | Also check tracked files WITHOUT a .sh suffix whose first line is a shell shebang. A linter that silently skips `scripts/deploy` checks half the scripts in many repos. Scoped by the same `paths` globs with the .sh requirement dropped, so it never widens into a whole-repo scan. |
 | input | `shfmt` | boolean | no | `false` | Also run `shfmt -d` (format check). |
+| input | `tools_from_mise` | boolean | no | `false` | Install shellcheck (and shfmt) in the versions mise.toml pins (shellcheck_version must then be empty). |
 | input | `sarif` | boolean | no | `true` | Upload SARIF to GitHub code-scanning. Auto-skipped on forks and private repos (needs paid GitHub Code Security there). |
 | input | `fail_on_findings` | boolean | no | `true` | Exit non-zero when shellcheck reports findings. |
 | input | `report_slug` | string | no | `''` | Suffix that makes this call's SARIF category and artifact name unique. Required when a repo calls this atom more than once in the same workflow. |
@@ -406,6 +410,7 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `timeout_minutes` | number | no | `15` | Job timeout in minutes (since v4.33.0). |
 | output | `findings_count` | — | — | — | Number of shellcheck findings — und der LEERE String, wenn shellcheck gar nicht durchlief. Ein Aufrufer muss auf `== '0'` pruefen, nicht auf `!= '0'`. |
 | output | `file_count` | — | — | — | Number of files the paths globs matched, gesetzt BEVOR das Atom bei null Treffern abbricht. Damit laesst sich "am gewollten Check gescheitert" von "vorher abgestuerzt" unterscheiden: leer heisst, der Collect-Schritt lief nicht. |
+| output | `failure_reason` | — | — | — | Why the job failed: `tools_exclusive`, `tool_missing`, `tool_ambiguous`, `tool_source_outside_repo` or `tool_version_mismatch`. Empty when the job passed, failed on findings (or died before the checks ran). |
 | secret | `release_please_app_client_id` | — | yes | — | GitHub App Client ID with contents:read on the catalog repo. |
 | secret | `release_please_app_private_key` | — | yes | — | PEM private key for the GitHub App. |
 
@@ -743,14 +748,20 @@ Runs `flutter test --coverage` and enforces a line-coverage threshold.
 
 ### `test-rust.yml`
 
-| Kind  | Name                    | Type   | Required | Default                           | Description |
-|-------|-------------------------|--------|----------|-----------------------------------|-------------|
-| input | `runs_on`               | string | no       | `'["self-hosted","Linux","X64"]'` | JSON-encoded array of runner labels. |
-| input | `working_directory`     | string | no       | `'.'`                             | Crate root directory. |
-| input | `rust_toolchain`        | string | no       | `''`                              | rustup toolchain. Empty → rustup defaults. |
-| input | `coverage_threshold`    | number | no       | `80`                              | Minimum line coverage percentage (integer 0-100). |
-| input | `cargo_llvm_cov_version`| string | no       | `'0.9.1'`                         | cargo-llvm-cov release version (bare semver — `taiki-e/install-action` rejects a leading `v`). |
-| input | `timeout_minutes`       | number | no       | `30`                              | Job timeout in minutes. |
+| Kind   | Name                             | Type    | Required | Default                           | Description |
+|--------|----------------------------------|---------|----------|-----------------------------------|-------------|
+| input  | `runs_on`                        | string  | no       | `'["self-hosted","Linux","X64"]'` | JSON-encoded array of runner labels. |
+| input  | `working_directory`              | string  | no       | `'.'`                             | Crate root directory. |
+| input  | `rust_toolchain`                 | string  | no       | `''`                              | rustup toolchain. Empty → the channel from rust-toolchain.toml (or rust-toolchain) is installed and checked, else stable. Set, it only takes effect without a toolchain file. |
+| input  | `coverage_threshold`             | number  | no       | `80`                              | Minimum line coverage percentage (integer 0-100). |
+| input  | `cargo_llvm_cov_version`         | string  | no       | `'0.9.1'`                         | cargo-llvm-cov release version (bare semver — `taiki-e/install-action` rejects a leading `v`). |
+| input  | `timeout_minutes`                | number  | no       | `30`                              | Job timeout in minutes. |
+| input  | `workspace`                      | boolean | no       | `false`                           | Pass --workspace to cargo llvm-cov (all workspace members). |
+| input  | `locked`                         | boolean | no       | `false`                           | Pass --locked to cargo llvm-cov (fail if Cargo.lock is out of date). |
+| input  | `tools_from_mise`                | boolean | no       | `false`                           | Install cargo-llvm-cov in the version mise.toml pins (needs the two secrets; cargo_llvm_cov_version is then ignored). |
+| secret | `release_please_app_client_id`   | —       | no       | —                                 | GitHub App Client ID; only needed with tools_from_mise. |
+| secret | `release_please_app_private_key` | —       | no       | —                                 | PEM private key for the GitHub App; only needed with tools_from_mise. |
+| output | `failure_reason`                 | —       | —        | —                                 | Why the job failed: `secrets_missing`, `unsupported_toolchain_file`, `toolchain_mismatch`, `tool_missing`, `tool_ambiguous`, `tool_source_outside_repo`, `tool_version_mismatch` or `rust_not_from_toolchain_file`. Empty when the job passed, failed on tests or coverage (or died before the checks ran). |
 
 ---
 
@@ -1212,6 +1223,18 @@ caller. A fork driving its own org has to change that constant.
 | input | `version` | string | no | `''` | shellcheck version (no leading v). Empty → pinned default. |
 | input | `shfmt` | string | no | `'false'` | When "true", also install shfmt. |
 | input | `shfmt_version` | string | no | `''` | shfmt version (no leading v). Empty → pinned default. |
+
+### `actions/setup-mise-tools`
+
+Richtet mise mit dem gepinnten Stand ein (wie `mise-run.yml`, Isolation unter `$RUNNER_TEMP`) und installiert die in der `mise.toml` des Aufrufers gepinnten Binaries (`shellcheck`, `shfmt`, `cargo-llvm-cov`) über `scripts/mise-tools.sh`. Die Action prüft die installierte Version und legt die Werkzeuge auf `$GITHUB_PATH`.
+
+| Kind   | Name | Type | Required | Default | Description |
+|--------|------|------|----------|---------|-------------|
+| input | `tools` | string | yes | — | Space-separated binary names: `shellcheck`, `shfmt`, `cargo-llvm-cov`. |
+| input | `working_directory` | string | no | `'.'` | Directory holding the `mise.toml` of the caller. |
+| input | `check_rust_source` | string | no | `'false'` | When `"true"`, also require that a `rust` entry comes from `rust-toolchain.toml` or `rust-toolchain`. |
+| output | `summary` | string | — | — | Summary of the installed tools (from the install step). |
+| output | `failure_reason` | string | — | — | Failure code from the install step; empty on success. |
 
 ### `actions/install-bats`
 

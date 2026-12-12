@@ -1,0 +1,107 @@
+# actions/setup-mise-tools/action.yml
+#
+# Zweck: Werkzeuge (shellcheck, shfmt, cargo-llvm-cov) in der Version bereitstellen,
+# die die mise.toml des Adopter-Repos pinnt. Die eigentliche Arbeit macht
+# scripts/mise-tools.sh; diese Action richtet nur die mise-Umgebung ein und ruft das
+# Skript auf. Spec 4.5 (docs/superpowers/specs/2026-12-11-atome-cargo-argumente-und-mise-werkzeuge-design.md).
+#
+# Composite-Actions haben keinen Post-Schritt. Deshalb entfernt das Atom am Ende
+# $RUNNER_TEMP/mise und $RUNNER_TEMP/mise-tools.reason selbst (Spec 4.5).
+#
+# mise-run.yml nutzt diese Action bewusst NICHT (Entscheidung 6): dort bleiben
+# Vertrauen und Installation in eigenen Schritten des Workflows. Der mise-Pin
+# steht hier und dort gleich; tests/shell/mise-version-pin.bats prueft das.
+#
+# Isolation: Der Schritt `Isolate mise state` schreibt MISE_* und XDG_* nach
+# $GITHUB_ENV. Spaetere Schritte desselben Jobs (in test-rust z. B. die Adopter-Tests)
+# sehen diese Werte also auch. Das ist unschaedlich, weil es nur Verzeichnisse unter
+# $RUNNER_TEMP sind.
+#
+# Fehlergrund: Das Atom liest ihn aus $RUNNER_TEMP/mise-tools.reason. Nicht belegt
+# ist, dass Outputs einer gescheiterten Composite-Action beim Aufrufer ankommen.
+name: setup-mise-tools
+description: |
+  Install the tools named in the caller's mise.toml (shellcheck, shfmt,
+  cargo-llvm-cov) at the versions the caller pins, and verify the installed
+  version. Wraps scripts/mise-tools.sh.
+
+inputs:
+  tools:
+    description: 'Space-separated binary names: shellcheck, shfmt, cargo-llvm-cov.'
+    required: true
+  working_directory:
+    description: 'Directory holding the mise.toml of the caller.'
+    required: false
+    default: '.'
+  check_rust_source:
+    description: 'When "true", also require that a rust entry comes from rust-toolchain.toml or rust-toolchain.'
+    required: false
+    default: 'false'
+
+outputs:
+  summary:
+    description: 'Summary of the installed tools (from the install step).'
+    value: ${{ steps.install.outputs.summary }}
+  failure_reason:
+    description: 'Failure code from the install step; empty on success.'
+    value: ${{ steps.install.outputs.failure_reason }}
+
+runs:
+  using: composite
+  steps:
+    # Isolation: mise schreibt Daten, Cache und Zustand nur unter $RUNNER_TEMP.
+    # Auf self-hosted Runnern ist $HOME nicht beschreibbar; HOME bleibt
+    # unangetastet. Die Werte sind feste Pfade, nichts aus Eingaben.
+    - name: Isolate mise state
+      shell: bash
+      env:
+        # renovate: datasource=github-releases depName=jdx/mise
+        MISE_VERSION: '2026.11.16'
+      run: |
+        set -euo pipefail
+        {
+          echo "MISE_DATA_DIR=${RUNNER_TEMP}/mise/data"
+          echo "MISE_CACHE_DIR=${RUNNER_TEMP}/mise/cache"
+          echo "MISE_STATE_DIR=${RUNNER_TEMP}/mise/state"
+          echo "XDG_DATA_HOME=${RUNNER_TEMP}/mise/xdg/data"
+          echo "XDG_CACHE_HOME=${RUNNER_TEMP}/mise/xdg/cache"
+          echo "XDG_STATE_HOME=${RUNNER_TEMP}/mise/xdg/state"
+          echo "XDG_CONFIG_HOME=${RUNNER_TEMP}/mise/xdg/config"
+        } >> "$GITHUB_ENV"
+        echo "MISE_VERSION=${MISE_VERSION}" >> "$GITHUB_ENV"
+        mkdir -p "${RUNNER_TEMP}/mise/xdg"/{data,cache,state,config}
+
+    # mise per gepinnter Action; `install: false`, damit Vertrauen und
+    # Installation im Schritt darunter sichtbar laufen. Kein Action-Cache: ein
+    # von einem PR beschreibbarer Cache waere ein Einfallstor fuer vergiftete
+    # Werkzeuge in spaeteren Laeufen.
+    - name: Setup mise
+      uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      with:
+        version: ${{ env.MISE_VERSION }}
+        install: false
+        cache: false
+        env: false
+        export_path: false
+
+    - name: Resolve and install tools
+      id: install
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      env:
+        TOOLS: ${{ inputs.tools }}
+        CHECK_RUST_SOURCE: ${{ inputs.check_rust_source }}
+        # Nur lesend (contents: read) und nur fuer diesen Schritt: gegen das
+        # anonyme Rate-Limit der GitHub-API beim Laden der Werkzeuge. Ehrlich
+        # dazu: waehrend `mise install` ist es fuer alles erreichbar, was mise
+        # dort ausfuehrt (Hooks, `_.source`, Plugins aus der mise.toml des
+        # Aufrufers).
+        MISE_GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [[ "$CHECK_RUST_SOURCE" == "true" ]]; then
+          args+=(--check-rust-source)
+        fi
+        read -ra tools <<<"$TOOLS"
+        bash "$GITHUB_ACTION_PATH/../../scripts/mise-tools.sh" "${args[@]}" "${tools[@]}"
