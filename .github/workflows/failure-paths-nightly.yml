@@ -1976,6 +1976,51 @@ jobs:
           fi
           echo "helm-publish correctly failed for broken Chart.yaml"
 
+  # ----- helm-publish: image_pins fail-paths -----
+  # Ohne Pins muss die Fixture am Schema scheitern: sonst bewiese der
+  # Happy Path in integration.yml nichts ueber das Pinnen.
+  test-helm-publish-unpinned:
+    uses: ./.github/workflows/helm-publish.yml
+    secrets: inherit
+    with:
+      chart_path: tests/fixtures/helm-image-pins
+      oci_registry: ghcr.io/serverkraken/test
+      dry_run: true
+
+  # Ein Pin, der nichts trifft, darf den Platzhalter nicht still ausliefern.
+  test-helm-publish-pin-no-match:
+    uses: ./.github/workflows/helm-publish.yml
+    secrets: inherit
+    with:
+      chart_path: tests/fixtures/helm-image-pins
+      oci_registry: ghcr.io/serverkraken/test
+      dry_run: true
+      image_pins: |
+        ghcr.io/serverkraken/selftest-api:v1.0.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        ghcr.io/serverkraken/selftest-missing:v1.0.0@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+
+  assert-helm-publish-image-pins-fail:
+    needs: [test-helm-publish-unpinned, test-helm-publish-pin-no-match]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify both runs failed as expected
+        env:
+          UNPINNED: ${{ needs.test-helm-publish-unpinned.result }}
+          NO_MATCH: ${{ needs.test-helm-publish-pin-no-match.result }}
+        run: |
+          set -euo pipefail
+          fail=0
+          if [[ "$UNPINNED" != "failure" ]]; then
+            echo "::error::expected helm-publish to fail on placeholder digests without image_pins, got result=$UNPINNED"
+            fail=1
+          fi
+          if [[ "$NO_MATCH" != "failure" ]]; then
+            echo "::error::expected helm-publish to fail on a pin that matches nothing, got result=$NO_MATCH"
+            fail=1
+          fi
+          exit "$fail"
+
   # ----- helm-render: fail-path -----
   # Die Beispiel-Values rendern eine HTTPRoute mit `spec.hostnames: 42`.
   # kubeconform -strict (ohne -ignore-missing-schemas) lehnt das gegen das
@@ -2424,6 +2469,7 @@ jobs:
       - assert-package-keyless-no-id-token
       - assert-goreleaser-fail
       - assert-helm-publish-fail
+      - assert-helm-publish-image-pins-fail
       - assert-helm-render-broken
       - assert-kube-validate-fail
       - assert-kube-lint-fail
