@@ -252,6 +252,7 @@ runner pods.
 | input   | `runs_on`      | string  | no       | `'["self-hosted","Linux"]'` | JSON-encoded array of runner labels. |
 | input | `timeout_minutes` | number | no | `10` | Job timeout in minutes (since v4.33.0). |
 | input   | `ref`          | string  | no       | `''`                        | Git ref (tag/branch/SHA) to check out before packaging. Callers whose release job creates the version-bump commit and tag in the same run (release-please) must pass the released tag here; empty keeps the default event-SHA checkout. |
+| input   | `image_pins`   | string  | no       | `''`                        | Newline-separated `repo:tag@sha256:<64 hex>` (typically `<image_ref>@<digest>` of docker-build.yml in the same run). Before lint and package, every `repo:<tag>@sha256:<digest>` of the same repo in `<chart_path>/values.yaml` is replaced — in the checkout only, no commit. For charts that share their version with the images (a pin commit after the release would cut the next release; otherwise use chart-image-bump.yml). Malformed line or a pin that matches nothing = error. Empty = no pinning (since v5.3.0). |
 
 ---
 

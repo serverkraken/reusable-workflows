@@ -75,6 +75,19 @@ on:
         required: false
         type: string
         default: ''
+      image_pins:
+        description: >-
+          Newline-separated image references `repo:tag@sha256:<64 hex>`,
+          typically `<image_ref>@<digest>` from docker-build.yml in the same
+          run. Before lint and package, every `repo:<any tag>@sha256:<any
+          digest>` of the same repo in `<chart_path>/values.yaml` is replaced
+          by the pin — in the checkout only, nothing is committed. For charts
+          whose version equals the image version (one release cuts both), where
+          a pin commit after the release would cut the next release. A malformed
+          line or a pin that matches nothing fails the job. Empty = no pinning.
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -155,6 +168,47 @@ jobs:
         with:
           version: ${{ inputs.helm_version }}
 
+      # Pins the images this release just built into values.yaml of the
+      # checkout before lint and package. Strict format: nothing but
+      # `repo:tag@sha256:<64 hex>` reaches sed, so the replacement can carry
+      # no sed metacharacter. A pin that matches nothing fails instead of
+      # silently shipping the placeholder it was meant to replace.
+      - name: Pin images in values.yaml
+        id: pin
+        if: inputs.image_pins != ''
+        env:
+          CHART_PATH: ${{ inputs.chart_path }}
+          IMAGE_PINS: ${{ inputs.image_pins }}
+        run: |
+          set -euo pipefail
+          values="$CHART_PATH/values.yaml"
+          if [[ ! -f "$values" ]]; then
+            echo "::error::image_pins given, but $values does not exist"
+            exit 1
+          fi
+          pin_re='^([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9_][A-Za-z0-9._-]{0,127})@sha256:[0-9a-f]{64}$'
+          count=0
+          while IFS= read -r line; do
+            pin="${line//[[:space:]]/}"
+            [[ -z "$pin" ]] && continue
+            if [[ ! "$pin" =~ $pin_re ]]; then
+              echo "::error::image_pins line is not repo:tag@sha256:<64 hex>: $pin"
+              exit 1
+            fi
+            repo="${BASH_REMATCH[1]}"
+            repo_re="${repo//./\\.}"
+            match="(^|[^A-Za-z0-9._/-])${repo_re}:[A-Za-z0-9_][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}"
+            hits=$(grep -cE "$match" "$values" || true)
+            if [[ "$hits" -eq 0 ]]; then
+              echo "::error::image pin for $repo matches nothing in $values"
+              exit 1
+            fi
+            sed -E -i "s#${match}#\\1${pin}#g" "$values"
+            echo "Pinned $hits line(s): $pin"
+            count=$((count + 1))
+          done <<< "$IMAGE_PINS"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
       - name: helm dependency build
         id: dep_build
         if: inputs.dependency_build
@@ -228,6 +282,8 @@ jobs:
           HELM_VERSION: ${{ inputs.helm_version }}
           DEP_BUILD_OUTCOME: ${{ steps.dep_build.outcome }}
           DEP_BUILD_REQUESTED: ${{ inputs.dependency_build }}
+          PIN_OUTCOME: ${{ steps.pin.outcome }}
+          PIN_COUNT: ${{ steps.pin.outputs.count }}
         run: |
           glyph() {
             case "$1" in
@@ -259,6 +315,9 @@ jobs:
             echo "|---|---|"
             if [[ "$DEP_BUILD_REQUESTED" == "true" ]]; then
               echo "| helm dependency build | $(glyph "$DEP_BUILD_OUTCOME") |"
+            fi
+            if [[ "$PIN_OUTCOME" != "skipped" && -n "$PIN_OUTCOME" ]]; then
+              echo "| Image pins | $(glyph "$PIN_OUTCOME") ${PIN_COUNT:-0} |"
             fi
             echo "| Chart | \`${CHART_NAME:-<unknown>}\` |"
             echo "| Version | \`${CHART_VERSION:-<unknown>}\` |"

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "$comment": "helm lint validates values against this schema: a placeholder digest left after image_pins fails the atom, and the foreign sidecar image must stay byte-identical.",
+  "type": "object",
+  "definitions": {
+    "pinned": {"type": "string", "not": {"pattern": "@sha256:0{64}$"}}
+  },
+  "properties": {
+    "api": {"type": "object", "properties": {"image": {"$ref": "#/definitions/pinned"}}},
+    "jobs": {"type": "object", "properties": {"migrate": {"type": "object", "properties": {"image": {"$ref": "#/definitions/pinned"}}}}},
+    "worker": {"type": "object", "properties": {"image": {"$ref": "#/definitions/pinned"}}},
+    "sidecar": {"type": "object", "properties": {"image": {"const": "ghcr.io/serverkraken/selftest-api-sidecar:1.2.3@sha256:1111111111111111111111111111111111111111111111111111111111111111"}}}
+  }
+}

@@ -1,0 +1,11 @@
+# Placeholders as an adopter keeps them in git; helm-publish pins them at release.
+api:
+  image: ghcr.io/serverkraken/selftest-api:0.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+jobs:
+  migrate:
+    image: ghcr.io/serverkraken/selftest-api:0.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+worker:
+  image: "ghcr.io/serverkraken/selftest-worker:0.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# Same prefix, different repo: must stay untouched by the api pin.
+sidecar:
+  image: ghcr.io/serverkraken/selftest-api-sidecar:1.2.3@sha256:1111111111111111111111111111111111111111111111111111111111111111
