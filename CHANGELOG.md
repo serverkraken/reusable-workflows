@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.3.0](https://github.com/serverkraken/reusable-workflows/compare/v5.2.1...v5.3.0) (2026-12-15)
+
+
+### Features
+
+* **helm-publish:** Images per image_pins vor dem Paketieren pinnen ([#498](https://github.com/serverkraken/reusable-workflows/issues/498)) ([2f73b11](https://github.com/serverkraken/reusable-workflows/commit/2f73b11814d3b05040ff0557dc3caf25b023a7fa))
+
 ## [5.2.1](https://github.com/serverkraken/reusable-workflows/compare/v5.2.0...v5.2.1) (2026-12-12)
 
 
