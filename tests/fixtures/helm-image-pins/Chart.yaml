@@ -1,0 +1,5 @@
+apiVersion: v2
+name: helm-image-pins
+description: Fixture for helm-publish image_pins (placeholder digests until the release pins them).
+type: application
+version: 0.1.0

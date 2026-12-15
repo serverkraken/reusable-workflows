@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-pins
+data:
+  api: {{ .Values.api.image | quote }}
+  migrate: {{ .Values.jobs.migrate.image | quote }}
+  worker: {{ .Values.worker.image | quote }}
+  sidecar: {{ .Values.sidecar.image | quote }}
