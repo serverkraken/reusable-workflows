@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.4.0](https://github.com/serverkraken/reusable-workflows/compare/v5.3.0...v5.4.0) (2026-12-21)
+
+
+### Features
+
+* **goreleaser:** erwartete CLI-Releases prüfen und fehlende Pakete ergänzen ([#502](https://github.com/serverkraken/reusable-workflows/issues/502)) ([2ab90e4](https://github.com/serverkraken/reusable-workflows/commit/2ab90e410ad2bf6a9c1648c177aaf79d8573c46a))
+
 ## [5.3.0](https://github.com/serverkraken/reusable-workflows/compare/v5.2.1...v5.3.0) (2026-12-15)
 
 
