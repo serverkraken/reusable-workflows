@@ -42,6 +42,13 @@ on:
         required: false
         type: string
         default: ''
+      verify_project:
+        description: >-
+          Opt in to verified root CLI releases for this GoReleaser project name.
+          Pass the Release Please tag (including an empty result) or a manual vX.Y.Z tag as ref.
+        required: false
+        type: string
+        default: ''
       runs_on:
         required: false
         type: string
@@ -121,7 +128,38 @@ jobs:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
 
+      - name: Plan verified CLI release
+        id: verify
+        if: inputs.verify_project != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          PROJECT: ${{ inputs.verify_project }}
+          RELEASE_REF: ${{ inputs.ref }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # Fetch the helper from this exact public catalog revision, outside
+          # the consumer checkout. GoReleaser requires a clean working tree.
+          if [[ ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ||
+                "$WORKFLOW_REF" != serverkraken/reusable-workflows/.github/workflows/goreleaser.yml@* ]]; then
+            echo "::error::Cannot resolve called workflow revision" >&2
+            exit 1
+          fi
+          curl --fail --silent --show-error --retry 3 \
+            "https://raw.githubusercontent.com/serverkraken/reusable-workflows/$WORKFLOW_SHA/scripts/verified-go-release.py" \
+            -o "$RUNNER_TEMP/verified-go-release.py"
+          test -s "$RUNNER_TEMP/verified-go-release.py"
+          python3 "$RUNNER_TEMP/verified-go-release.py" plan
+          if ! grep -Eq '^plan=(skip|complete|build)$' "$GITHUB_OUTPUT"; then
+            echo "::error::Release verification returned no decision" >&2
+            exit 1
+          fi
+
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
+        if: inputs.verify_project == '' || steps.verify.outputs.plan == 'build'
         with:
           go-version-file: ${{ inputs.working_directory }}/go.mod
           # No explicit cache-dependency-path: setup-go derives it from
@@ -131,23 +169,41 @@ jobs:
           cache: true
 
       - uses: goreleaser/goreleaser-action@5daf1e915a5f0af01ddbcd89a43b8061ff4f1a89 # v7
+        if: inputs.verify_project == '' || steps.verify.outputs.plan == 'build'
         with:
           distribution: goreleaser
           version: ${{ inputs.goreleaser_version }}
-          args: release --clean ${{ inputs.snapshot && '--snapshot' || '' }}
+          args: release --clean ${{ inputs.snapshot && '--snapshot' || inputs.verify_project != '' && '--skip=publish,announce' || '' }}
           workdir: ${{ inputs.working_directory }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload missing CLI assets and verify published digests
+        if: steps.verify.outputs.plan == 'build'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROJECT: ${{ inputs.verify_project }}
+          RELEASE_REF: ${{ inputs.ref }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 "$RUNNER_TEMP/verified-go-release.py" publish
 
       - name: Summary
         env:
           MODE: ${{ inputs.snapshot && 'snapshot' || 'release' }}
           WORKDIR: ${{ inputs.working_directory }}
           GR_VERSION: ${{ inputs.goreleaser_version }}
-          TAG: ${{ github.ref_name }}
+          PLAN: ${{ steps.verify.outputs.plan }}
+          TAG: ${{ steps.verify.outputs.tag || github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          if [[ "$MODE" == "snapshot" ]]; then
+          if [[ "$PLAN" == "skip" ]]; then
+            result="✓ no release expected"
+            url_cell="—"
+          elif [[ "$PLAN" == "complete" ]]; then
+            result="✓ verified existing release"
+            url_cell="https://github.com/${REPO}/releases/tag/${TAG}"
+          elif [[ "$MODE" == "snapshot" ]]; then
             result="✓ snapshot built (no publish)"
             url_cell="—"
           else

@@ -234,8 +234,25 @@ runner pods.
 | input   | `goreleaser_version` | string  | no       | `'~> v2'`                   | goreleaser version constraint (e.g. `~> v2`, `v2.5.0`, `latest`). |
 | input   | `snapshot`           | boolean | no       | `false`                     | Run in `--snapshot` mode (no publish). Useful for PR smoke tests. |
 | input   | `ref`                | string  | no       | `''`                        | Git ref (usually the freshly created tag) to check out. Empty keeps the caller's ref. In non-snapshot mode goreleaser needs a tag AT the checked-out commit, so a caller that creates the tag in the same run must pass it here. |
+| input   | `verify_project`     | string  | no       | `''`                        | GoReleaser project name for verified CLI publishing. Empty preserves ordinary GoReleaser behavior. |
 | input   | `runs_on`            | string  | no       | `'["self-hosted","Linux"]'` | JSON-encoded array of runner labels. |
 | input | `timeout_minutes` | number | no | `30` | Job timeout in minutes (since v4.33.0). |
+
+**Verified CLI releases** require a root Release Please manifest, a stable
+`vX.Y.Z` tag, Python 3, curl, gh and a clean checkout. Use `working_directory: .`
+and `snapshot: false`. On every push to the default branch after successful
+Release Please, pass its root `tag_name` as `ref`, including an empty result.
+An unchanged root version and empty ref skip the build. A changed version
+without a matching published tag and assets fails even if Release Please
+returned nothing. For `workflow_dispatch` pass an existing tag as `ref`.
+
+This mode replaces GoReleaser's publish and announce steps. It supports
+exactly four default `<project>_<version>_<os>_<arch>.tar.gz` archives
+(darwin/linux × amd64/arm64) and SHA-256 `checksums.txt`. A complete release
+is verified and skipped. A build uploads missing archives, preserves existing
+archives and reconciles the checksum file before verifying GitHub's published
+assets. A manual run can also create a missing release for an existing tag.
+A mismatched complete release fails for investigation. No tag is created or moved.
 
 ---
 
