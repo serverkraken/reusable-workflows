@@ -1,6 +1,6 @@
 # Onboarding Status
 
-_Last updated by the onboarding workflow: 2026-12-16T08:07:57Z_
+_Last updated by the onboarding workflow: 2026-12-21T07:13:31Z_
 
 This document tracks which `serverkraken/*` repositories have been onboarded to the reusable-workflows catalog. The `onboard.yml` workflow updates rows for repos it touches. Run `scripts/seed-onboarding-status.sh` once to populate `not onboarded` rows for all org repos.
 
@@ -66,3 +66,4 @@ This document tracks which `serverkraken/*` repositories have been onboarded to 
 | serverkraken/werft-api | 2026-12-14 | v5 | [PR](https://github.com/serverkraken/werft-api/pull/47) | — | add-open, no-legacy | serverkraken/homelab-study |
 | serverkraken/jksoentde-old | 2026-12-12 | v5 | [PR](https://github.com/serverkraken/jksoentde-old/pull/4) | — | add-open, no-legacy | — |
 | serverkraken/authentik-theme | 2026-12-16 | v5 | [PR](https://github.com/serverkraken/authentik-theme/pull/10) | — | add-open, no-legacy | — |
+| serverkraken/werft-web | 2026-12-21 | v5 | [PR](https://github.com/serverkraken/werft-web/pull/2) | — | add-open, no-legacy | — |
