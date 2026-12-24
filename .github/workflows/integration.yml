@@ -24,8 +24,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: integration-${{ github.ref }}
-  cancel-in-progress: true
+  # Only supersede work for this PR. Keep push and manual runs independent.
+  group: integration-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ----- docker-build happy path -----
@@ -367,7 +368,7 @@ jobs:
     with:
       game: katalogtest
       signing: keyless
-      tag: v0.0.1
+      tag: v0.0.${{ github.run_id }}
       manifest: tests/fixtures/arena-package/package.keyless.yaml
       image_prefix: serverkraken/reusable-workflows/test-package-keyless
       game_dockerfile: tests/fixtures/arena-package/game/Containerfile
@@ -393,7 +394,7 @@ jobs:
     with:
       game: katalogtest
       signing: key
-      tag: v0.0.1
+      tag: v0.0.${{ github.run_id }}
       manifest: tests/fixtures/arena-package/package.key.yaml
       image_prefix: serverkraken/reusable-workflows/test-package-key
       key_file: tests/fixtures/arena-package/cosign.key.sops
@@ -894,17 +895,7 @@ jobs:
   # zwei gleichzeitige PR-Laeufe koennen sich nicht ins Gehege kommen, und das
   # Aufraeumen loescht das ganze Paket statt einzelner Versionen — GitHub
   # verweigert das Loeschen der letzten getaggten Version (gemessen bei K-8).
-  # NACH dem Dry-Run, nicht daneben. helm-publish gruppiert auf
-  # `helm-publish-<repo>-<chart_path>-<ref>`, und beide Aufrufer benutzen
-  # dieselbe Fixture auf demselben Ref — also dieselbe Gruppe. Der Dry-Run
-  # laeuft mit `cancel-in-progress: true` und bricht den scharfen Lauf ab;
-  # gemessen am Lauf 33072655784 (`conclusion=cancelled`, 0s).
-  #
-  # In der Praxis kollidiert das nicht: ein echter Publish laeuft auf einem
-  # Tag-Ref, ein Dry-Run auf einem Branch-Ref. Erst dieser Test legt beide auf
-  # denselben Ref, deshalb wird hier verkettet und nicht das Atom geaendert.
   test-helm-publish-real:
-    needs: test-helm-publish
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     permissions:

@@ -362,7 +362,7 @@ To re-baseline Tier 2 on an adopter: clear `defaults_applied_at` from the lock (
 
 ### Required status checks gap
 
-The catalog default leaves `required_status_checks=null` on branch protection. This is deliberate — the rendered `ci.yml` has profile-dependent job names whose status-check context names cannot be hardcoded without breaking adopters whose check-context names differ.
+The catalog default `required_status_checks=null` delegates status checks to the repository owner. A new protection rule starts without required checks. Subsequent runs preserve the owner's checks, strict mode and GitHub App bindings, including on a full PUT for unrelated drift. A failed protection read aborts the update. The catalog cannot infer check names for every profile before its first run.
 
 **Owner action recommended after first green CI run:**
 1. Open the adopter's first PR after onboarding.

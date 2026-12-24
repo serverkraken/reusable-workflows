@@ -25,8 +25,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: self-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only supersede work for this PR. Keep push and manual runs independent.
+  group: self-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ----- lint-go: happy -----

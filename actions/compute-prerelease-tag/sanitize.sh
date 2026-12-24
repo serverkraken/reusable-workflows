@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# OCI tag grammar is ASCII. Use byte-wise ranges even under UTF-8 locales.
+export LC_ALL=C
 
 BRANCH="${1:-}"
 SHORT_SHA="${2:-}"

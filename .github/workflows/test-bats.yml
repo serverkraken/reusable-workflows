@@ -139,7 +139,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: test-bats-${{ github.workflow }}-${{ github.ref }}-${{ inputs.paths }}
+  group: test-bats-${{ github.workflow }}-${{ github.ref }}-${{ inputs.paths }}-${{ inputs.report_slug }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

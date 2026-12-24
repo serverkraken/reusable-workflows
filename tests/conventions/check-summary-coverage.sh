@@ -2,8 +2,7 @@
 # CI gate: every job in a required workflow must be reachable from its
 # `summary` job.
 #
-# Branch protection requires exactly two checks — `integration / summary` and
-# `self-ci / summary` — and both are aggregator jobs that fail when any job in
+# Required checks use aggregator jobs that fail when any job in
 # their `needs:` graph failed. A job NOT in that graph therefore cannot turn a
 # pull request red no matter what it does. It looks like a test in the run log
 # and is decorative in fact.
@@ -38,7 +37,7 @@ fi
 # "nothing to do" would be worse than one that has to be edited when the list
 # changes.
 #
-# The first two are the required status checks — a job outside their graph
+# The first three are the required status checks — a job outside their graph
 # cannot fail a pull request. The rest are scheduled runs whose aggregator
 # writes the report a human actually reads; a job outside THAT graph turns the
 # run red but never appears in the report, which is how it gets ignored. The
@@ -48,6 +47,7 @@ fi
 WORKFLOW_ROOTS=(
   ".github/workflows/integration.yml:summary"
   ".github/workflows/self-ci.yml:summary"
+  ".github/workflows/validate.yml:summary"
   ".github/workflows/failure-paths-nightly.yml:report-regressions"
   ".github/workflows/nightly-runner-parity.yml:assert-parity"
   ".github/workflows/drift-check.yml:publish"

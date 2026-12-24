@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 )
@@ -191,6 +192,10 @@ func DiffBranchProtection(currentRaw json.RawMessage, missing bool, target Branc
 	}
 	diff := make([]string, 0)
 	for _, key := range keys {
+		// A null catalog default leaves required checks under owner control.
+		if key == "required_status_checks" && targetValues[key] == nil {
+			continue
+		}
 		if !reflect.DeepEqual(currentValues[key], targetValues[key]) {
 			diff = append(diff, key)
 		}
@@ -229,6 +234,57 @@ func DiffRepoSettings(current RepoMetadata, target RepoSettingsDefaults) []strin
 		{"has_discussions", current.HasDiscussions, target.HasDiscussions},
 	}
 	return diffValues(values)
+}
+
+// PreserveOwnerChecks projects GitHub's GET shape onto the writeable PUT fields.
+// Keep the application binding. Omitting app_id lets GitHub choose a recent app.
+func PreserveOwnerChecks(target BranchProtectionDefaults, currentRaw json.RawMessage, missing bool) (BranchProtectionDefaults, error) {
+	if missing || rawValue(target.RequiredStatusChecks) != nil {
+		return target, nil
+	}
+	type check struct {
+		Context string `json:"context"`
+		AppID   *int64 `json:"app_id"`
+	}
+	var current struct {
+		Status *struct {
+			Strict   *bool    `json:"strict"`
+			Checks   []check  `json:"checks"`
+			Contexts []string `json:"contexts"`
+		} `json:"required_status_checks"`
+	}
+	if err := json.Unmarshal(currentRaw, &current); err != nil {
+		return target, err
+	}
+	c := current.Status
+	if c == nil {
+		return target, nil
+	}
+	if c.Strict == nil || (c.Checks == nil && c.Contexts == nil) {
+		return target, errors.New("incomplete required_status_checks response")
+	}
+	out := map[string]any{"strict": *c.Strict}
+	if c.Checks != nil {
+		seen := make(map[string]bool)
+		for i, v := range c.Checks {
+			seen[v.Context] = true
+			if v.AppID == nil {
+				anyApp := int64(-1)
+				c.Checks[i].AppID = &anyApp
+			}
+		}
+		for _, name := range c.Contexts {
+			if !seen[name] {
+				return target, errors.New("inconsistent status checks and contexts")
+			}
+		}
+		out["checks"] = c.Checks
+	} else {
+		out["contexts"] = c.Contexts
+	}
+	var err error
+	target.RequiredStatusChecks, err = json.Marshal(out)
+	return target, err
 }
 
 func BranchProtectionPayload(target BranchProtectionDefaults) ([]byte, error) {
