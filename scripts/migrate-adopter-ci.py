@@ -104,6 +104,15 @@ def migrate(path, source, release, branch):
         if release:
             require(w["name"] == "ci")
         if release and "push" not in w["on"]:
+            # A formerly PR-only key such as ci-${{ github.ref }} would
+            # coalesce all pushes to main, even with cancellation disabled.
+            if "concurrency" in w:
+                old = """concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+"""
+                require(s.count(old) == 1, "review custom concurrency before adding push")
+                s = s.replace(old, GROUP.rstrip() + "\n", 1)
             s = s.replace(
                 "\non:\n",
                 "\non:\n  push:\n    branches: [" + json.dumps(branch) + "]\n",

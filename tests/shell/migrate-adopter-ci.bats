@@ -71,6 +71,26 @@ YAML
   done
 }
 
+@test "adding main to a PR-only workflow keeps all main revisions independent" {
+  sed '/^jobs:/i\
+concurrency:\
+  group: ci-${{ github.ref }}\
+  cancel-in-progress: true
+' "$ci" > original
+  cp original "$ci"
+  python3 "$tool" . > plan
+  git apply plan
+  [ "$(yq '.concurrency.group' "$ci")" = 'sk-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}' ]
+  [ "$(yq '.concurrency.cancel-in-progress' "$ci")" = "\${{ github.event_name == 'pull_request' }}" ]
+  python3 "$tool" . > repeat
+  [ ! -s repeat ]
+  sed 's/ci-\$/custom-$/' original > "$ci"
+  run python3 "$tool" .
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"review custom concurrency"* ]]
+  [[ "$output" != *"--- a/"* ]]
+}
+
 @test "missing direct release scan is inserted without changing the existing runner" {
   sed '/^  scan-worker:/,/^  chart:/{ /^  chart:/!d; }' "$release" > original
   cp original "$release"
