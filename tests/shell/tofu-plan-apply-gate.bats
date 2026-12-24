@@ -77,3 +77,20 @@ setup() {
   run bash "$SCRIPT" push
   [ "$status" -ne 0 ]
 }
+
+@test "nur der manuelle Dispatch ermoeglicht direktes Apply" {
+  python3 "$BATS_TEST_DIRNAME/lib/extract-run-body.py" \
+    "$BATS_TEST_DIRNAME/../../.github/workflows/tofu-apply.yml" event-guard > "$BATS_TEST_TMPDIR/guard"
+  for event in repository_dispatch push release pull_request pull_request_target unknown schedule; do
+    run env EVENT="$event" bash "$BATS_TEST_TMPDIR/guard"
+    [ "$status" -eq 1 ]
+  done
+  run env EVENT=workflow_dispatch bash "$BATS_TEST_TMPDIR/guard"
+  [ "$status" -eq 0 ]
+  for require in true false; do
+    run bash "$SCRIPT" repository_dispatch tag "$require"
+    [ "$status" -eq 1 ]
+    run bash "$SCRIPT" workflow_dispatch branch "$require"
+    [ "$status" -eq 0 ]
+  done
+}

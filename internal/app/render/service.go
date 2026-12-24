@@ -623,22 +623,11 @@ func imageJobSuffix(imageName string) string {
 // "key ... is duplicated in jobs section" — aber erst beim Adopter, und GitHub
 // selbst nimmt still den zuletzt definierten Job.
 //
-// Nur release-faehige Dockerfiles zaehlen, und nur ab zweien: genau dann haengt
-// das Template ueberhaupt ein $imgSuffix an (siehe $releaseDfs dort). Sonst
-// wuerde hier ein Profil abgewiesen, das tadellos rendert.
+// Prerelease and cleanup also use non-release variants.
 func checkImageSuffixCollisions(profile domain.Profile) error {
 	for _, c := range profile.Components {
-		var eligible []domain.Dockerfile
-		for _, df := range c.Dockerfiles {
-			if df.ReleaseEligible {
-				eligible = append(eligible, df)
-			}
-		}
-		if len(eligible) < 2 {
-			continue
-		}
 		seen := map[string]string{}
-		for _, df := range eligible {
+		for _, df := range c.Dockerfiles {
 			suffix := imageJobSuffix(df.ImageName)
 			if other, dup := seen[suffix]; dup {
 				return fmt.Errorf(

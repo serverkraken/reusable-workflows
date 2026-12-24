@@ -226,3 +226,38 @@ mise_secrets() {
     [[ "$line" == *"steps.${s}.outputs.failure_reason"* ]]
   done
 }
+
+@test "coverage rejects stale, missing, empty and malformed reports and preserves tool failure" {
+  setup_test_rust
+  cat > "$WORK/bin/cargo" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$REPORT" != none ]]; then printf '%s' "$REPORT" > llvm-cov.json; fi
+exit "${RC:-0}"
+STUB
+  for report in none '' '{' '{}' '{"data":[{"totals":{"lines":{"count":0,"percent":100}}}]}' \
+    '{"data":[{"totals":{"lines":{"count":2,"percent":"99"}}}]}'; do
+    echo '{"data":[{"totals":{"lines":{"count":3,"percent":100}}}]}' > "$RUN/llvm-cov.json"
+    : > "$WORK/out"
+    run env -C "$RUN" PATH="$WORK/bin:$PATH" REPORT="$report" THRESHOLD=80 \
+      GITHUB_OUTPUT="$WORK/out" bash "$WORK/coverage.sh"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"valid line coverage"* ]]
+    [[ "$(<"$WORK/out")" == *coverage_pct=N/A* ]]
+  done
+  run env -C "$RUN" PATH="$WORK/bin:$PATH" RC=17 REPORT=none THRESHOLD=80 \
+    GITHUB_OUTPUT="$WORK/out" bash "$WORK/coverage.sh"
+  [ "$status" -eq 17 ]
+}
+
+@test "coverage compares full precision at the threshold" {
+  setup_test_rust
+  cat > "$WORK/bin/cargo" <<'STUB'
+#!/usr/bin/env bash
+printf '{"data":[{"totals":{"lines":{"count":100000,"percent":%s}}}]}' "$PCT" > llvm-cov.json
+STUB
+  for pair in 79.998:1 79.999:0 80.001:0; do
+    run env -C "$RUN" PATH="$WORK/bin:$PATH" PCT="${pair%:*}" THRESHOLD=79.999 \
+      GITHUB_OUTPUT="$WORK/out" bash "$WORK/coverage.sh"
+    [ "$status" -eq "${pair#*:}" ]
+  done
+}

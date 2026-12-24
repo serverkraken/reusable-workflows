@@ -162,3 +162,39 @@ EOF
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ "$output" = "modified" ] || { echo "Verdikt: $output"; false; }
 }
+
+@test "sweep propagates the chosen drift engine's result, fails closed on invalid output" {
+  cat > "$BATS_TEST_TMPDIR/sk-workflows" <<'STUB'
+#!/usr/bin/env bash
+[[ "$1" == drift && "$2" == --target-path && "$3" == "$ONBOARD_SWEEP_TARGET_PATH" &&
+   "$4" == --catalog-path && -f "$5/go.mod" && "$6" == --current-version && "$7" == v5 ]] || exit 7
+printf 'status=%s\n' "$DRIFT"
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/sk-workflows"
+  export PATH="$BATS_TEST_TMPDIR:$PATH" ONBOARD_SWEEP_TARGET_PATH="$FIX/drift-clean"
+  for result in clean behind modified behind+modified stale-lock error; do
+    run env USE_GO_CLI=true DRIFT="$result" "$SCRIPT" serverkraken/dummy v5
+    [ "$status" -eq 0 ]
+    [ "$output" = "$result" ]
+  done
+  run env USE_GO_CLI=true DRIFT=unknown "$SCRIPT" serverkraken/dummy v5
+  [ "$status" -ne 0 ]
+  run env USE_GO_CLI=false DRIFT=error "$SCRIPT" serverkraken/dummy v3
+  [ "$status" -eq 0 ]
+  [ "$output" = clean ]
+}
+
+@test "scheduled and default dispatch use Go, explicit false selects Bash throughout" {
+  for workflow in onboard-sweep drift-check; do
+    file="$REPO_ROOT/.github/workflows/$workflow.yml"
+    [ "$(yq '.on.workflow_dispatch.inputs.use_go_cli.default' "$file")" = true ]
+    engine="$(yq '.jobs.enumerate.steps[] | select(.id == "engine") | .env.ENABLED' "$file")"
+    [[ "$engine" == *"github.event_name == 'schedule' || toJSON(inputs.use_go_cli) != 'false'"* ]]
+    [ "$(yq '.jobs.enumerate.outputs.use_go_cli' "$file")" = '${{ steps.engine.outputs.enabled }}' ]
+  done
+  for job in update-batch fresh-batch; do
+    [ "$(yq ".jobs.$job.with.use_go_cli" "$REPO_ROOT/.github/workflows/onboard-sweep.yml")" \
+      = '${{ fromJSON(needs.enumerate.outputs.use_go_cli) }}' ]
+  done
+  [[ "$(<"$REPO_ROOT/.github/workflows/drift-check.yml")" == *'use_go_cli: ${{ fromJSON(needs.enumerate.outputs.use_go_cli) }}'* ]]
+}

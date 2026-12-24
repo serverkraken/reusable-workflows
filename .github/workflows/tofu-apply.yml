@@ -261,13 +261,14 @@ jobs:
       # darf. Das Atom kann das `on:` des Aufrufers nicht bestimmen, aber es
       # kann sich weigern.
       - name: Refuse to run outside a manual dispatch
+        id: event-guard
         working-directory: ${{ github.workspace }}
         env:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           case "$EVENT" in
-            workflow_dispatch|repository_dispatch)
+            workflow_dispatch)
               ;;
             *)
               echo "::error::tofu-apply darf nur aus einem manuellen Dispatch laufen, nicht unter '${EVENT}'" >&2

@@ -29,11 +29,17 @@
      GitOps-Jobs setzen keinen Trenner: mise-ci wird fuer GitOps nie
      gerendert. */ -}}
 {{- $sep := "\n" -}}
+{{- $required := coll.Slice -}}
 name: ci
 on:
   pull_request:
 
+concurrency:
+  group: sk-ci-pr-{{`${{ github.event.pull_request.number }}`}}
+  cancel-in-progress: true
+
 jobs:
+{{- $required = coll.Append "secscan" $required }}
   secscan:
     uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@{{ $pin }}
     permissions:
@@ -68,6 +74,7 @@ jobs:
 {{- end }}
 {{- if eq $c.primary_language "go" }}
 {{- if or (not $gated) (has $ci.atoms "lint-go") }}{{ $sep = "\n\n" }}
+{{- $required = coll.Append (printf "lint-go-%s" $suffix) $required }}
   lint-go-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-go.yml@{{ $pin }}
     with:
@@ -82,6 +89,7 @@ jobs:
     secrets: inherit
 {{- end }}
 {{- if or (not $gated) (has $ci.atoms "test-go") }}{{ $sep = "\n\n" }}
+{{- $required = coll.Append (printf "test-go-%s" $suffix) $required }}
   test-go-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/test-go.yml@{{ $pin }}
     with:
@@ -97,6 +105,7 @@ jobs:
 {{- end }}
 {{- else if eq $c.primary_language "python" }}
 {{- if or (not $gated) (has $ci.atoms "lint-python") }}{{ $sep = "\n\n" }}
+{{- $required = coll.Append (printf "lint-python-%s" $suffix) $required }}
   lint-python-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-python.yml@{{ $pin }}
     with:
@@ -105,6 +114,7 @@ jobs:
     secrets: inherit
 {{- end }}
 {{- if or (not $gated) (has $ci.atoms "test-python") }}{{ $sep = "\n\n" }}
+{{- $required = coll.Append (printf "test-python-%s" $suffix) $required }}
   test-python-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/test-python.yml@{{ $pin }}
     with:
@@ -115,6 +125,7 @@ jobs:
 {{- end }}
 {{- else if eq $c.primary_language "rust" }}
 {{- if or (not $gated) (has $ci.atoms "lint-rust") }}{{ $sep = "\n\n" }}
+{{- $required = coll.Append (printf "lint-rust-%s" $suffix) $required }}
   lint-rust-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-rust.yml@{{ $pin }}
     with:
@@ -133,6 +144,7 @@ jobs:
     secrets: inherit
 {{- end }}
 {{- if or (not $gated) (has $ci.atoms "test-rust") }}{{ $sep = "\n\n" }}
+{{- $required = coll.Append (printf "test-rust-%s" $suffix) $required }}
   test-rust-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/test-rust.yml@{{ $pin }}
     with:
@@ -162,6 +174,7 @@ jobs:
      manifest_sha256 is omitempty, so read it with `index`. */ -}}
 {{- if or (eq $c.path ".") (not (index $.profile "manifest_sha256")) }}
 {{- if or (not $gated) (has $ci.atoms "lint-helm") }}{{ $sep = "\n\n" }}
+{{- $required = coll.Append (printf "lint-helm-%s" $suffix) $required }}
   lint-helm-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-helm.yml@{{ $pin }}
     with:
@@ -173,6 +186,7 @@ jobs:
 {{- end }}
 {{- else }}
 {{- if or (not $gated) (has $ci.atoms "lint-helm") }}
+{{- $required = coll.Append (printf "lint-helm-%s" $suffix) $required }}
   lint-helm-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-helm.yml@{{ $pin }}
     with:
@@ -184,6 +198,7 @@ jobs:
     secrets: inherit
 {{- end }}
 {{- $sep = "\n\n" }}
+{{- $required = coll.Append (printf "helm-publish-dryrun-%s" $suffix) $required }}
   helm-publish-dryrun-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@{{ $pin }}
     permissions:
@@ -197,6 +212,7 @@ jobs:
 {{- end }}
 {{- else if eq $c.primary_language "flutter" }}
 {{- if or (not $gated) (has $ci.atoms "lint-flutter") }}{{ $sep = "\n\n" }}
+{{- $required = coll.Append (printf "lint-flutter-%s" $suffix) $required }}
   lint-flutter-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-flutter.yml@{{ $pin }}
     with:
@@ -204,6 +220,7 @@ jobs:
     secrets: inherit
 {{- end }}
 {{- if or (not $gated) (has $ci.atoms "test-flutter") }}{{ $sep = "\n\n" }}
+{{- $required = coll.Append (printf "test-flutter-%s" $suffix) $required }}
   test-flutter-{{ $suffix }}:
     uses: serverkraken/reusable-workflows/.github/workflows/test-flutter.yml@{{ $pin }}
     with:
@@ -220,6 +237,7 @@ jobs:
      oder flux-system, und genau die schliesst die Pfadliste aus.
      Der Detektor meldet die Lage als `gitops_without_manifests`. */ -}}
 {{- if gt (len $.profile.gitops.manifests_paths) 0 }}
+{{- $required = coll.Append "kube-validate" $required }}
   kube-validate:
     uses: serverkraken/reusable-workflows/.github/workflows/kube-validate.yml@{{ $pin }}
     permissions:
@@ -232,6 +250,7 @@ jobs:
       sops: {{ $.profile.gitops.sops }}
     secrets: inherit
 {{- end }}
+{{- $required = coll.Append "kube-lint" $required }}
   kube-lint:
     uses: serverkraken/reusable-workflows/.github/workflows/kube-lint.yml@{{ $pin }}
     permissions:
@@ -243,6 +262,7 @@ jobs:
       config_path: .kube-linter.yaml
     {{- end }}
     secrets: inherit
+{{- $required = coll.Append "secret-scan" $required }}
   secret-scan:
     uses: serverkraken/reusable-workflows/.github/workflows/secret-scan.yml@{{ $pin }}
     permissions:
@@ -258,6 +278,7 @@ jobs:
 {{- end }}
 {{- if index .profile "iac" }}{{ $sep = "\n\n" }}
 
+{{- $required = coll.Append "tofu-validate" $required }}
   tofu-validate:
     uses: serverkraken/reusable-workflows/.github/workflows/tofu-validate.yml@{{ $pin }}
     permissions:
@@ -292,6 +313,7 @@ jobs:
 {{- end }}
 {{- if and (index .profile "shell") (or (not $gated) (has $ci.atoms "lint-shell")) }}{{ $sep = "\n\n" }}
 
+{{- $required = coll.Append "shellcheck" $required }}
   shellcheck:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-shell.yml@{{ $pin }}
     permissions:
@@ -310,10 +332,26 @@ jobs:
 {{- end }}
     secrets: inherit
 {{- end }}
-{{- if index .profile "mise_ci" }}{{ $sep }}  mise-ci:
+{{- if index .profile "mise_ci" }}{{ $required = coll.Append "mise-ci" $required }}{{ $sep }}  mise-ci:
     uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@{{ $pin }}
     permissions:
       contents: read
     with:
       tasks: '["{{ index $ci "mise_task" | default "ci" }}"]'
 {{- end }}
+
+  summary:
+    name: "ci / summary"
+    needs: [{{ join $required ", " }}]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require each selected check
+        env:
+          RESULTS: {{`${{ toJSON(needs) }}`}}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key) = \(.value.result)"' <<< "$RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"

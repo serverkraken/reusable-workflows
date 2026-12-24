@@ -187,3 +187,15 @@ teardown() {
   [[ "$output" == *"not a git repository"* ]]
   [[ "$output" == *"bare=0.0.0-rc.42"* ]]
 }
+
+@test "same-version components upload to their own release and reject tag mismatches" {
+  for component in frontend tools; do
+    run env RELEASE_TAG="$component-v2.1.0" bash "$SCRIPT" 2.1.0 false 1
+    [ "$status" -eq 0 ]
+    [ "$output" = "bare=2.1.0"$'\n'"tag=$component-v2.1.0" ]
+  done
+  for tag in app-v2.1.1 '..-v2.1.0' $'app\nbad-v2.1.0'; do
+    run env RELEASE_TAG="$tag" bash "$SCRIPT" 2.1.0 false 1
+    [ "$status" -ne 0 ]
+  done
+}

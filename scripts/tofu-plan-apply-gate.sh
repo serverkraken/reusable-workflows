@@ -44,7 +44,7 @@ case "$REQUIRE_TAG" in
 esac
 
 case "$EVENT" in
-  workflow_dispatch|repository_dispatch)
+  workflow_dispatch)
     # Die Handlung eines Menschen — dieselbe Freigabe wie bei tofu-apply.
     exit 0
     ;;

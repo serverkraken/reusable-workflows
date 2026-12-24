@@ -13,6 +13,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # renovate: datasource=pypi depName=yamllint
+  YAMLLINT_VERSION: '1.38.0'
+  # renovate: datasource=npm depName=renovate
+  RENOVATE_VERSION: '45.50.2'
+
 jobs:
   actionlint:
     runs-on: ubuntu-latest
@@ -47,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - name: Install yamllint
-        run: pipx install yamllint
+        run: pipx install "yamllint==$YAMLLINT_VERSION"
       - name: Run yamllint
         run: yamllint .github/ actions/ tests/
       - name: Check step-summary convention
@@ -93,7 +99,9 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - name: Validate renovate.json5
-        run: npx --yes --package renovate renovate-config-validator .github/renovate.json5
+        run: |
+          echo "renovate $RENOVATE_VERSION"
+          npx --yes --package "renovate@$RENOVATE_VERSION" renovate-config-validator .github/renovate.json5
 
   # trivy-renovate-annotation-check ist entfallen (Backlog-Punkt PERF-6 aus
   # specs/2026-05-22-phase-5-design.md). Der Job prüfte genau EINEN Marker per
@@ -102,6 +110,10 @@ jobs:
   # Problem — dreizehn andere hatten gar keinen Manager.
 
   shell-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0, 1, 2]
     # Run bats unit tests for the catalog's shell scripts (onboard-detect,
     # onboard-render, compute-prerelease-tag). Requires gomplate because the
     # renderer tests shell out to it.
@@ -109,12 +121,32 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - name: Install bats
-        run: sudo apt-get update && sudo apt-get install -y bats jq
+      - uses: ./actions/install-bats
+      - uses: ./actions/install-kube-linter
+      - name: Install and verify shell suite tools
+        run: |
+          set -euo pipefail
+          pipx install "yamllint==$YAMLLINT_VERSION"
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          sudo install -m 0755 actionlint /usr/local/bin/actionlint
+          yamllint --version
+          actionlint -version
+          kube-linter version
+          bats --version
+          go version
+          jq --version
+          yq --version
       - name: Install gomplate
         run: sudo ./scripts/install-gomplate.sh
       - name: Run bats
-        run: bats tests/shell/
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          gomplate --version
+          python3 scripts/shell-test-shards.py "$GROUP" > "$RUNNER_TEMP/suites"
+          mapfile -t suites < "$RUNNER_TEMP/suites"
+          bats --timing "${suites[@]}"
 
   summary:
     name: "validate / summary"
