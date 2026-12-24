@@ -26,7 +26,11 @@ def measure(run, jobs, prerequisites):
         deps = [by_name.get(n, {}).get("completed_at") for n in names or []]
         ready = max(deps) if deps and all(deps) else None
         start = job["started_at"]
-        rows.append(dict(name=job["name"], created=job.get("created_at"), ready=ready,
+        rows.append(dict(wait_until_start_s=seconds(job.get("created_at"), start),
+                         steps=[dict(name=s["name"], result=s["conclusion"],
+                                     elapsed_s=seconds(s.get("started_at"), s.get("completed_at")))
+                                for s in job.get("steps", [])],
+                         name=job["name"], created=job.get("created_at"), ready=ready,
                          start=start, end=job["completed_at"], conclusion=job["conclusion"],
                          after_dependencies_s=seconds(ready, start),
                          elapsed_s=seconds(start, job["completed_at"])))
@@ -34,7 +38,9 @@ def measure(run, jobs, prerequisites):
     key = by_name.get("test-package-key / guard", {}).get("started_at")
     keyless = by_name.get("test-package-keyless / guard", {}).get("started_at")
     gap = seconds(min(key, keyless), max(key, keyless)) if key and keyless else None
-    return dict(url=run["html_url"], sha=run["head_sha"], created=run["created_at"],
+    return dict(repo=run.get("repository", {}).get("full_name"), workflow=run.get("path"),
+                event=run.get("event"), attempts=run.get("run_attempt", 1),
+                url=run["html_url"], sha=run["head_sha"], created=run["created_at"],
                 result=run["conclusion"], elapsed_s=seconds(run["created_at"], run["updated_at"]),
                 package_gap_s=gap,
                 job_minutes=round(sum(durations)/60, 2) if durations and None not in durations else None,
@@ -45,6 +51,7 @@ def report(runs):
     completed = [r for r in runs if r["result"] == "success"]
     elapsed = sorted(r["elapsed_s"] for r in completed if r["elapsed_s"] is not None)
     return dict(count=len(runs), successes=len(completed), timed=len(elapsed),
+                retries=sum(max(0, r.get("attempts", 1)-1) for r in runs),
                 failures=sum(r["result"] == "failure" for r in runs),
                 cancelled=sum(r["result"] == "cancelled" for r in runs),
                 median_s=statistics.median(elapsed) if elapsed else None,
@@ -57,6 +64,7 @@ def collect(repo, run_id, prerequisites):
     def api(path):
         return json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", path]))
     run = api(base)[0]
+    run["run_attempt"] = api(base.rsplit("/attempts/", 1)[0])[0]["run_attempt"]
     pages = api(base + "/jobs?per_page=100")
     jobs = [job for page in pages for job in page["jobs"]]
     if len(jobs) != pages[0]["total_count"] or run["status"] != "completed":
@@ -64,11 +72,32 @@ def collect(repo, run_id, prerequisites):
     return measure(run, jobs, prerequisites)
 
 
+def grouped(samples):
+    buckets = {}
+    for run in samples:
+        key = tuple(run[field] for field in ("repo", "workflow", "event", "phase", "scope", "cohort"))
+        if any(not x for x in key):
+            raise ValueError(f"missing comparison key {key}")
+        buckets.setdefault(key, []).append(run)
+    return [dict(zip(("repo", "workflow", "event", "phase", "scope", "cohort"), key),
+                 small_sample=len(rows) < 20, **report(rows)) for key, rows in sorted(buckets.items())]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_ids", type=int, nargs="+")
+    parser.add_argument("--phase", choices=["draft", "ready", "push", "manual"])
+    parser.add_argument("--scope", help="Versioned check selection, e.g. full-v1")
+    parser.add_argument("--cohort", choices=["before", "after"])
     parser.add_argument("--repo", default="serverkraken/reusable-workflows")
     parser.add_argument("--needs", type=json.loads, default={},
                         help='JSON map of job names to complete prerequisite name lists')
     args = parser.parse_args()
-    print(json.dumps(report([collect(args.repo, i, args.needs) for i in args.run_ids]), indent=2))
+    labels = dict(phase=args.phase, scope=args.scope, cohort=args.cohort)
+    if any(labels.values()) and not all(labels.values()):
+        parser.error("--phase, --scope and --cohort must be supplied together")
+    rows = [collect(args.repo, i, args.needs) for i in dict.fromkeys(args.run_ids)]
+    if not any(labels.values()) and len({(r["workflow"], r["event"]) for r in rows}) != 1:
+        parser.error("mixed workflows or events require explicit phase, scope and cohort")
+    output = grouped([dict(**r, **labels) for r in rows]) if all(labels.values()) else report(rows)
+    print(json.dumps(output, indent=2))

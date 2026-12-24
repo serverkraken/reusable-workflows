@@ -41,10 +41,21 @@ jobs:
     with:
       working_directory: "charts/web"
     secrets: inherit
+  helm-publish-dryrun-charts-web:
+    uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@v5
+    permissions:
+      contents: read
+      packages: write
+    with:
+      chart_path: "charts/web"
+      oci_registry: ghcr.io/serverkraken/svc/charts
+      dependency_build: true
+      dry_run: true
+    secrets: inherit
 
   summary:
     name: "ci / summary"
-    needs: [secscan, lint-go-services-api, test-go-services-api, lint-helm-charts-web]
+    needs: [secscan, lint-go-services-api, test-go-services-api, lint-helm-charts-web, helm-publish-dryrun-charts-web]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

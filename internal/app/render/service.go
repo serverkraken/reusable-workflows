@@ -108,6 +108,23 @@ func (s Service) Render(ctx context.Context, req Request) error {
 	}
 
 	files := plannedFiles(profile)
+	stage := req
+	stage.TargetPath = filepath.Join(scratch, "stage")
+	if err := os.MkdirAll(stage.TargetPath, 0o755); err != nil {
+		return err
+	}
+	for _, file := range files {
+		if err := s.renderOne(ctx, stage, file, contextPath); err != nil {
+			return err
+		}
+	}
+	profile.TargetRepo = repoName(req.TargetPath, profile.TargetRepo)
+	if err := substituteRepo(stage.TargetPath, profile); err != nil {
+		return err
+	}
+	if err := s.Templates.CheckCallers(ctx, req.CatalogPath, stage.TargetPath); err != nil {
+		return err
+	}
 	// Das Zielverzeichnis selbst anlegen, BEVOR es aufgeloest wird: drift
 	// rendert in ein frisches Temp-Verzeichnis, das hier noch nicht existiert.
 	// Ohne diese Zeile scheitert die Aufloesung, und der go-cli-Drift-Pfad
@@ -126,12 +143,18 @@ func (s Service) Render(ctx context.Context, req Request) error {
 		return err
 	}
 	for _, file := range files {
-		if err := s.renderOne(ctx, req, file, contextPath); err != nil {
+		if err := ensureInsideTarget(req.TargetPath, filepath.Join(req.TargetPath, file.Output)); err != nil {
 			return err
 		}
 	}
-	if err := substituteRepo(req.TargetPath, profile); err != nil {
-		return err
+	for _, file := range files {
+		content, err := os.ReadFile(filepath.Join(stage.TargetPath, file.Output))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(req.TargetPath, file.Output), content, 0o644); err != nil {
+			return err
+		}
 	}
 	return writeLock(req.TargetPath, req.PinVersion, renderedAgainst, renderedAt(s.Now), profile.ManifestSHA256, lockPaths(profile))
 }

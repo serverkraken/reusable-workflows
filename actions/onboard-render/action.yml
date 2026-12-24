@@ -17,7 +17,7 @@ inputs:
   pin_version:
     description: 'Catalog @version to pin the rendered templates to'
     required: false
-    default: 'v1'
+    default: 'v5'
   rendered_against:
     description: >-
       Full catalog tag (vX.Y.Z) recorded in the lock as rendered_against.
@@ -39,6 +39,7 @@ runs:
         CATALOG_PATH: ${{ inputs.catalog_path }}
         TARGET_PATH: ${{ inputs.target_path }}
         PROFILE_JSON: ${{ inputs.profile_json }}
+        SK_VERIFY_PINS: "true"
         PIN_VERSION: ${{ inputs.pin_version }}
         RENDERED_AGAINST: ${{ inputs.rendered_against }}
         USE_GO_CLI: ${{ inputs.use_go_cli }}

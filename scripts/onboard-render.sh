@@ -132,7 +132,7 @@ CONFIGS="$CATALOG/docs/adopter-templates/configs"
 # ensureInsideTarget); die beiden Engines duerfen sich hier nicht unterscheiden.
 # Das Zielverzeichnis selbst anlegen, BEVOR es aufgeloest wird: drift rendert
 # in ein frisches Temp-Verzeichnis, das an dieser Stelle noch nicht existiert.
-# Frueher legte erst `mkdir -p "$TARGET/.github/workflows"` es an - und genau
+# Frueher legte erst `` es an - und genau
 # das laeuft jetzt nach der Pruefung.
 mkdir -p "$TARGET"
 TARGET_REAL=$(cd "$TARGET" && pwd -P)
@@ -239,6 +239,8 @@ render() {
     exit 1
   fi
   ensure_inside_target "$dst"
+  dst="$CTX_DIR/stage/${dst#"$TARGET"/}"
+  mkdir -p "$(dirname "$dst")"
   gomplate -c ".=$CTX" -f "$src" -o "$dst"
   normalize_trailing_newline "$dst"
 }
@@ -300,6 +302,13 @@ if [[ "$IS_GITOPS" != "true" ]]; then
   fi
   render "$CONFIGS/release-please-manifest.json.tmpl" "$TARGET/.release-please-manifest.json"
 fi
+
+python3 -I "$CATALOG/internal/adapters/gomplate/contracts.py" "$CATALOG" "$CTX_DIR/stage"
+mkdir -p "$TARGET/.github/workflows"
+for staged in "$CTX_DIR"/stage/.github/workflows/*.yml "$CTX_DIR"/stage/{release-please-config,.release-please-manifest}.json; do
+  [[ -f "$staged" ]] || continue
+  cp "$staged" "$TARGET/${staged#"$CTX_DIR"/stage/}"
+done
 
 # Substitute $REPO placeholder in image names. Detection emits "$REPO-api"
 # style names; the renderer resolves $REPO from the profile's `target_repo`

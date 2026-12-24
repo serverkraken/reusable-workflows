@@ -2,3 +2,4 @@
 # onboard:release=true
 FROM scratch
 COPY Dockerfile.worker /
+USER 65532:65532

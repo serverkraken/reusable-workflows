@@ -651,6 +651,13 @@ jobs:
           retention-days: 1
 
   merge:
+    # Direct releases and deferred promotion share the moving-alias writer.
+    # PR and staging work stays isolated, including the two jobs of one run.
+    concurrency:
+      group: >-
+        docker-publish-${{ github.repository }}${{ (inputs.prerelease || inputs.defer_publication) &&
+        format('-{0}-{1}-{2}', github.run_id, needs.version.outputs.image_name, needs.version.outputs.tag) || '' }}
+      queue: max
     name: merge manifest list
     needs: [version, build, id-token-check]
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
@@ -893,11 +900,27 @@ jobs:
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
           MOVING: ${{ needs.version.outputs.moving_tag }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
           IS_PRE: ${{ inputs.prerelease || inputs.defer_publication }}
           DIGEST: ${{ steps.merge_step.outputs.digest }}
-        run: |
+        run: &publish-moving |
+          set -euo pipefail
           args=()
-          if [[ "$IS_PRE" != "true" ]]; then args+=(-t "$IMG:latest"); fi
+          if [[ "$IS_PRE" != "true" && "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            path=${IMG#ghcr.io/}
+            package=${path#*/}
+            owner=${path%%/*}
+            kind=orgs
+            if [[ "$OWNER_TYPE" == User ]]; then kind=users; fi
+            newest=$(gh api --paginate "/$kind/$owner/packages/container/${package//\//%2F}/versions?per_page=100" |
+              jq -r '.[].metadata.container.tags[] | select(test("^v?[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' |
+              sort -V | tail -1)
+            if [[ "$(printf '%s\n' "$newest" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]; then
+              args+=(-t "$IMG:latest")
+            fi
+          fi
           if [[ -n "$MOVING" ]]; then args+=(-t "$IMG:$MOVING"); fi
           if [[ "${#args[@]}" -gt 0 ]]; then
             docker buildx imagetools create "${args[@]}" "$IMG@$DIGEST"
@@ -964,6 +987,13 @@ jobs:
   # Schritt dieses Jobs. Scheitert cosign, bleibt es beim Versions-Tag aus
   # `merge`, und die beweglichen Tags zeigen weiter auf das vorige Image.
   sign:
+    # Direct releases and deferred promotion share the moving-alias writer.
+    # PR and staging work stays isolated, including the two jobs of one run.
+    concurrency:
+      group: >-
+        docker-publish-${{ github.repository }}${{ (inputs.prerelease || inputs.defer_publication) &&
+        format('-{0}-{1}-{2}', github.run_id, needs.version.outputs.image_name, needs.version.outputs.tag) || '' }}
+      queue: max
     name: sign and publish moving tags
     if: inputs.sign || inputs.attest
     needs: [version, merge]
@@ -1093,15 +1123,12 @@ jobs:
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
           MOVING: ${{ needs.version.outputs.moving_tag }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
           IS_PRE: ${{ inputs.prerelease || inputs.defer_publication }}
           DIGEST: ${{ needs.merge.outputs.digest }}
-        run: |
-          args=()
-          if [[ "$IS_PRE" != "true" ]]; then args+=(-t "$IMG:latest"); fi
-          if [[ -n "$MOVING" ]]; then args+=(-t "$IMG:$MOVING"); fi
-          if [[ "${#args[@]}" -gt 0 ]]; then
-            docker buildx imagetools create "${args[@]}" "$IMG@$DIGEST"
-          fi
+        run: *publish-moving
 
   post-comment:
     if: inputs.prerelease && github.event_name == 'pull_request'

@@ -68,68 +68,39 @@ if [[ -z "$version" ]]; then
   exit 1
 fi
 
-# Float-Tag zu einer konkreten Release-Version aufloesen (Audit H-19).
-#
-# Die Action sichert zu: "Empty uses the action ref when it is a v* tag", und
-# der ganze Katalog ist auf `@v4` als Pin ausgelegt. Genau dieser Fall ging
-# nicht:
-#
-#   version=v4  ->  gh release download v4        ->  "release not found"
-#               ->  sk-workflows_v4_linux_amd64.tar.gz  gibt es nicht
-#
-# Gemessen: `v4` und `v4.21` sind TAGS, keine Releases; Assets tragen immer die
-# volle Version (sk-workflows_v4.21.2_linux_amd64.tar.gz).
-#
-# Warum das niemandem auffiel: die Self-CI nutzt `./actions/setup-sk-workflows`
-# ueber den lokalen Pfad (GITHUB_ACTION_REF leer, build_from_source), und der
-# Release-Smoke-Test uebergibt `version: ${{ needs.release.outputs.tag_name }}`,
-# also die konkrete Version. Der Float-Tag-Zweig wurde nirgends ausgefuehrt.
-#
-# Stabilitaetsregel: ein Tag mit `-` ist ein Prerelease. Dieselbe Regel wendet
-# semantic-release.yml an, wenn es die Float-Tags verschiebt
-# (`!contains(steps.release.outputs.tag_name, '-')`) - der Float-Tag zeigt also
-# per Konstruktion nie auf ein Prerelease, und die Aufloesung hier folgt dem.
+# Resolve a promoted alias and all possible full tags in one ref snapshot.
+# A newer GitHub Release may still be uploading assets or awaiting its smoke test.
 resolve_float_tag() {
-  local float="$1" prefix tags
-  prefix="${float}."
-  if [[ -n "$INPUT_GITHUB_TOKEN" ]] && command -v gh >/dev/null 2>&1; then
-    tags="$(GH_TOKEN="$INPUT_GITHUB_TOKEN" gh release list \
-      --repo "$INPUT_REPOSITORY" --limit 100 \
-      --json tagName,isDraft,isPrerelease \
-      --jq '.[] | select(.isDraft | not) | select(.isPrerelease | not) | .tagName')" || return 1
-  else
-    # Ohne gh: die API direkt. Kein jq - das Skript kommt sonst mit awk aus,
-    # und eine neue Abhaengigkeit nur hierfuer waere unverhaeltnismaessig.
-    local api="https://api.github.com/repos/${INPUT_REPOSITORY}/releases?per_page=100"
-    local args=(-fsSL) cfg=""
-    if [[ -n "$INPUT_GITHUB_TOKEN" ]]; then
-      args+=(--config -)
-      cfg="header = \"Authorization: Bearer $INPUT_GITHUB_TOKEN\""
-    fi
-    tags="$(curl "${args[@]}" "$api" <<< "$cfg" \
-      | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' \
-      | sed 's/.*"\([^"]*\)"$/\1/')" || return 1
+  local float="$1" refs auth="" candidate
+  if [[ -n "$INPUT_GITHUB_TOKEN" ]]; then
+    auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$INPUT_GITHUB_TOKEN" | base64 | tr -d '\n')"
   fi
-
-  # `-` = Prerelease, siehe oben. sort -V ordnet nach Version, nicht
-  # lexikalisch: sonst stuende v4.9.0 hinter v4.10.0.
-  #
-  # `|| true`, weil KEIN TREFFER kein Fehler ist. Ohne das liefert grep bei
-  # einem Float-Tag ohne passendes Release Exit 1, `pipefail` reicht ihn
-  # durch, und der Aufrufer meldete "could not list releases" — also einen
-  # Netzwerk-/Auth-Fehler, obwohl die Auflistung einwandfrei geklappt hat und
-  # schlicht nichts passte. Die beiden Faelle brauchen verschiedene
-  # Meldungen: der eine ist ein Ausfall, der andere eine Fehlkonfiguration.
-  printf '%s\n' "$tags" \
-    | { grep -E "^${prefix//./\\.}[0-9]" || true; } \
-    | { grep -v -- '-' || true; } \
-    | sort -V \
-    | tail -n 1
+  refs=$(GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="$auth" \
+    git ls-remote --tags "https://github.com/$INPUT_REPOSITORY.git" \
+      "refs/tags/$float" "refs/tags/$float^{}" "refs/tags/$float.*") || return 1
+  candidate=$(awk -v prefix="refs/tags/$float" '
+    $1 ~ /^[a-f0-9]+$/ && length($1)==40 {
+      ref=$2
+      if (sub(/\^\{\}$/, "", ref)) peeled[ref]=$1
+      else tags[ref]=$1
+    }
+    END {
+      for (t in peeled) tags[t]=peeled[t]
+      for (t in tags)
+        if (index(t,prefix ".")==1 && t ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ && tags[t]==tags[prefix]) {
+          count++
+          version=substr(t,11)
+        }
+      if (count>1) exit 2
+      if (count==1) print version
+    }' <<<"$refs") || return 1
+  printf '%s\n' "$candidate"
 }
 
 if [[ "$version" =~ ^v[0-9]+$ || "$version" =~ ^v[0-9]+\.[0-9]+$ ]]; then
   resolved="$(resolve_float_tag "$version")" || {
-    echo "::error::could not list releases of $INPUT_REPOSITORY to resolve the float tag $version" >&2
+    echo "::error::could not uniquely resolve the Git tags of $INPUT_REPOSITORY to resolve the float tag $version" >&2
     exit 1
   }
   if [[ -z "$resolved" ]]; then

@@ -1,5 +1,6 @@
 {{- $pin := .pin -}}
 {{- $apps := coll.Slice -}}
+{{- $jobs := coll.Dict -}}
 {{- $checks := coll.Slice "scope" -}}
 {{- range .profile.components -}}
   {{- if and (has .release_signals "flutter_android") .release_signals.flutter_android -}}
@@ -81,6 +82,7 @@ jobs:
 {{- $suffix = $c.path | replaceAll "/" "-" | regexp.Replace "[^A-Za-z0-9_-]" "-" -}}
 {{- end }}
 {{- $build := printf "build-flutter-%s" $suffix }}
+{{- $jobs = coll.Merge $jobs (coll.Dict $build $c.path) }}
 {{- $checks = coll.Append $build $checks }}
   build-flutter-{{ $suffix }}:
     needs: scope
@@ -101,13 +103,19 @@ jobs:
     permissions: {}
     steps:
       - name: Verify the selected builds
+        id: verify
         env:
+          JOBS: >-
+            {{ $jobs | toJSON }}
           RESULTS: {{`${{ toJSON(needs) }}`}}
           PATHS: {{`${{ needs.scope.outputs.paths }}`}}
         run: |
           set -euo pipefail
-          jq -e --argjson paths "$PATHS" '
+          jq -e --argjson paths "$PATHS" --argjson jobs "$JOBS" '
             .scope.result == "success" and
-            (del(.scope) | all(.[]; .result == "success" or .result == "skipped")) and
-            (del(.scope) | [.[] | select(.result == "success")] | length == ($paths | length))
+            ($paths | type == "array") and (($paths | length) == ($paths | unique | length)) and
+            (($paths - [$jobs[]]) == []) and
+            (del(.scope) | keys == ($jobs | keys) and
+              all(to_entries[]; .key as $id |
+                .value.result == (if $paths | index($jobs[$id]) then "success" else "skipped" end)))
           ' <<< "$RESULTS"

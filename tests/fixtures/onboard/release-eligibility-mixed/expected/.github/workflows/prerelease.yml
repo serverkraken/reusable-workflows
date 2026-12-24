@@ -4,7 +4,7 @@ on:
 
 jobs:
   build-repo:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -20,7 +20,7 @@ jobs:
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
   scan-repo:
     needs: build-repo
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -34,7 +34,7 @@ jobs:
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
 
   build-repo-dev:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -50,7 +50,7 @@ jobs:
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
   scan-repo-dev:
     needs: build-repo-dev
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -64,7 +64,7 @@ jobs:
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
 
   build-repo-worker:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -80,7 +80,7 @@ jobs:
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
   scan-repo-worker:
     needs: build-repo-worker
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     permissions:
       contents: read
       security-events: write

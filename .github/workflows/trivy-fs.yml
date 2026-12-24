@@ -4,6 +4,10 @@ name: trivy-fs
 on:
   workflow_call:
     inputs:
+      scan_path:
+        description: 'Repository directory to scan. Paths in the report are relative to this directory.'
+        type: string
+        default: '.'
       scanners:
         description: 'Trivy scanners (vuln,secret,misconfig).'
         required: false
@@ -166,6 +170,7 @@ jobs:
       - name: Run Trivy filesystem scan
         id: scan
         env:
+          SCAN_PATH: ${{ inputs.scan_path }}
           SCANNERS: ${{ inputs.scanners }}
           SEVERITY: ${{ inputs.severity }}
           PATHS: ${{ inputs.paths_ignore }}
@@ -182,7 +187,12 @@ jobs:
           while IFS= read -r line; do
             [[ -z "$line" ]] || args+=(--skip-files "$line")
           done <<< "$FILES"
-          time trivy fs "${args[@]}" --format json --output trivy-fs.json .
+          root=$(realpath -e -- "${SCAN_PATH:-.}")
+          [[ -d "$root" && "$root/" == "$PWD/"* && "$root/" != "$PWD/.catalog/"* ]] || {
+            echo "::error::scan_path must point to a directory inside the checkout"
+            exit 1
+          }
+          time trivy fs "${args[@]}" --format json --output trivy-fs.json "$root"
           time trivy convert --format sarif --output trivy-fs.sarif trivy-fs.json
 
       - name: Count findings

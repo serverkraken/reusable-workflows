@@ -13,12 +13,15 @@ permissions:
   contents: read
   actions: read
 
+env:
+  CANDIDATE: ${{ github.event.workflow_run.head_sha }}
+
 jobs:
   verified:
     if: >-
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_sha == github.sha
+      github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -28,12 +31,14 @@ jobs:
     outputs:
       ready: ${{ steps.gate.outputs.ready }}
       metadata: ${{ steps.gate.outputs.metadata }}
+      tag: ${{ steps.gate.outputs.tag }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Track failed main regressions
+        if: github.event.workflow_run.head_sha == github.sha
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -49,16 +54,26 @@ jobs:
           TRIGGER_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=100" > "$RUNNER_TEMP/runs.json"
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=push&branch=main&head_sha=$CANDIDATE&per_page=100" > "$RUNNER_TEMP/runs.json"
           python3 scripts/verified-main.py "$RUNNER_TEMP/runs.json" >> "$GITHUB_OUTPUT"
-          echo "metadata=$(python3 scripts/catalog-scope.py HEAD^1)" >> "$GITHUB_OUTPUT"
+          mode=$(python3 scripts/catalog-scope.py "$CANDIDATE^1" "$CANDIDATE")
+          echo "metadata=$mode" >> "$GITHUB_OUTPUT"
+          if [[ "$mode" == metadata ]]; then
+            tag="v$(git show "$CANDIDATE:.release-please-manifest.json" | jq -er '.["."]')"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "Verified candidate $tag at $CANDIDATE" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   release:
     needs: verified
     concurrency:
       group: catalog-release-main
+      queue: max
       cancel-in-progress: false
-    if: needs.verified.outputs.ready == 'true'
+    if: >-
+      needs.verified.outputs.ready == 'true' &&
+      (needs.verified.outputs.metadata == 'metadata' || github.event.workflow_run.head_sha == github.sha)
     uses: ./.github/workflows/semantic-release.yml
     permissions:
       contents: write
@@ -69,6 +84,45 @@ jobs:
       release_pr_only: ${{ needs.verified.outputs.metadata != 'metadata' }}
     secrets: inherit
 
+  # Recovery is also reachable by rerunning the successful release workflow.
+  # A release that already exists has no release_created output on retry.
+  candidate:
+    needs: [verified, release]
+    if: needs.verified.outputs.metadata == 'metadata'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      state: ${{ steps.inspect.outputs.state }}
+      tag: ${{ needs.verified.outputs.tag }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reconcile release tag, assets and aliases
+        id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verified.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]
+          major="v${BASH_REMATCH[1]}"
+          minor="$major.${BASH_REMATCH[2]}"
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$CANDIDATE"
+          gh release view "$TAG" --json isDraft,assets,tagName > "$RUNNER_TEMP/release.json"
+          jq -e --arg tag "$TAG" '.tagName == $tag and (.isDraft | not)' "$RUNNER_TEMP/release.json"
+          state=aliases
+          for suffix in linux_amd64.tar.gz linux_arm64.tar.gz checksums.txt; do
+            jq -e --arg file "sk-workflows_${TAG}_$suffix" 'any(.assets[]; .name == $file and .size > 0)'               "$RUNNER_TEMP/release.json" >/dev/null || state=assets
+          done
+          if [[ "$state" == aliases && "$(git rev-parse -q --verify "refs/tags/$major^{commit}" || :)" == "$CANDIDATE" &&
+                "$(git rev-parse -q --verify "refs/tags/$minor^{commit}" || :)" == "$CANDIDATE" ]]; then
+            state=complete
+          fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "$TAG at $CANDIDATE · $state" >> "$GITHUB_STEP_SUMMARY"
+
   # Der Katalog nutzt hier seinen EIGENEN ausgelieferten Workflow — dieselbe
   # Datei, die Adopter ueber `release.badges: true` bekommen. Damit wird sie bei
   # jedem Katalog-Release mitgelaufen, statt nur in einem einzigen Adopter-Repo
@@ -77,8 +131,8 @@ jobs:
   # `secrets: inherit` wie im Adopter-Template: der Badge-Commit laeuft ueber
   # die Release-App, nicht ueber github-actions[bot].
   version-badges:
-    needs: [release, promote]
-    if: needs.release.outputs.release_created == 'true'
+    needs: [candidate, promote]
+    if: needs.promote.outputs.published == 'true'
     uses: ./.github/workflows/version-badges.yml
     permissions:
       contents: write
@@ -88,49 +142,53 @@ jobs:
     permissions:
       contents: write
     name: build sk-workflows release assets
-    needs: release
-    if: needs.release.outputs.release_created == 'true'
+    needs: candidate
+    if: needs.candidate.outputs.state == 'assets'
+    concurrency:
+      group: catalog-assets-${{ needs.candidate.outputs.tag }}
+      queue: max
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          ref: ${{ needs.release.outputs.tag_name }}
+          ref: ${{ needs.candidate.outputs.tag }}
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version-file: go.mod
           cache: true
       - name: Bind assets to the verified release commit
-        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE"
       - name: Build sk-workflows assets
         env:
-          TAG_NAME: ${{ needs.release.outputs.tag_name }}
+          TAG_NAME: ${{ needs.candidate.outputs.tag }}
         run: scripts/build-sk-workflows-assets.sh "$TAG_NAME" dist/sk-workflows
       - name: Upload sk-workflows assets
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ needs.release.outputs.tag_name }}
+          TAG_NAME: ${{ needs.candidate.outputs.tag }}
         run: gh release upload "$TAG_NAME" dist/sk-workflows/* --clobber
 
   sk-workflows-release-smoke:
     name: smoke sk-workflows release install
-    needs:
-      - release
-      - sk-workflows-assets
-    if: needs.release.outputs.release_created == 'true'
+    needs: [candidate, sk-workflows-assets]
+    if: >-
+      !cancelled() && needs.candidate.result == 'success' &&
+      (needs.candidate.outputs.state == 'aliases' ||
+       (needs.candidate.outputs.state == 'assets' && needs.sk-workflows-assets.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          ref: ${{ needs.release.outputs.tag_name }}
+          ref: ${{ needs.candidate.outputs.tag }}
       - id: setup
         uses: ./actions/setup-sk-workflows
         with:
-          version: ${{ needs.release.outputs.tag_name }}
+          version: ${{ needs.candidate.outputs.tag }}
           github_token: ${{ github.token }}
       - name: Smoke installed CLI
         env:
-          EXPECTED_VERSION: ${{ needs.release.outputs.tag_name }}
+          EXPECTED_VERSION: ${{ needs.candidate.outputs.tag }}
           SETUP_PATH: ${{ steps.setup.outputs.path }}
           SETUP_VERSION: ${{ steps.setup.outputs.version }}
           SETUP_SOURCE: ${{ steps.setup.outputs.source }}
@@ -154,8 +212,12 @@ jobs:
           grep -qx 'release_type=go' <<< "$detect_out"
 
   promote:
-    needs: [release, sk-workflows-release-smoke]
-    if: needs.release.outputs.release_created == 'true'
+    needs: [candidate, sk-workflows-release-smoke]
+    concurrency:
+      group: catalog-aliases
+      queue: max
+    outputs:
+      published: ${{ steps.promote.outputs.published }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -163,18 +225,36 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          ref: ${{ needs.release.outputs.tag_name }}
+          ref: ${{ needs.candidate.outputs.tag }}
       - name: Move both aliases to the verified release after the smoke test
+        id: promote
         env:
-          TAG: ${{ needs.release.outputs.tag_name }}
+          TAG: ${{ needs.candidate.outputs.tag }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]
           major="v${BASH_REMATCH[1]}"
           minor="$major.${BASH_REMATCH[2]}"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          git push --atomic origin "+HEAD:refs/tags/$major" "+HEAD:refs/tags/$minor"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git fetch --no-tags origin refs/heads/main
+          current=$(git show FETCH_HEAD:.release-please-manifest.json | jq -er '.["."]')
+          if [[ "v$current" != "$TAG" ]]; then
+            echo "$TAG superseded by v$current. Preserving its immutable artifacts." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          leases=()
+          for alias in "$major" "$minor"; do
+            prev=$(git ls-remote origin "refs/tags/$alias" | cut -f1)
+            if [[ -n "$prev" ]]; then
+              git fetch --no-tags origin "$prev"
+              older=$(git show "$prev:.release-please-manifest.json" | jq -er '.["."]')
+              [[ "$(printf '%s\n' "$older" "$current" | sort -V | tail -1)" == "$current" ]]
+              [[ "$older" != "$current" || "$prev" == "$CANDIDATE" ]]
+            fi
+            leases+=("--force-with-lease=refs/tags/$alias:$prev")
+          done
+          git push --atomic "${leases[@]}" origin "HEAD:refs/tags/$major" "HEAD:refs/tags/$minor"
+          echo "published=true" >> "$GITHUB_OUTPUT"
           for tag in "$major" "$minor"; do
-            test "$(git ls-remote origin "refs/tags/$tag" | cut -f1)" = "$GITHUB_SHA"
+            test "$(git ls-remote origin "refs/tags/$tag" | cut -f1)" = "$CANDIDATE"
           done
