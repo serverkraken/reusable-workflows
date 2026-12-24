@@ -139,3 +139,18 @@ STUB
   [[ "$output" == *"tag changed"* ]]
   [ ! -f calls ]
 }
+
+@test "the rendered caller checks out the released tag even with a newer event commit" {
+  repo="$BATS_TEST_DIRNAME/../.."
+  release="$repo/tests/fixtures/onboard/cli-go-with-goreleaser/expected/.github/workflows/release.yml"
+  [ "$(yq '.jobs.goreleaser.with.ref' "$release")" = '${{ needs.release-please.outputs.tag_name }}' ]
+  file="$repo/.github/workflows/goreleaser.yml"
+  ref=$(yq '.jobs[].steps[] | select(.uses == "actions/checkout@*") | .with.ref' "$file")
+  [ "$ref" = '${{ inputs.ref }}' ]
+  git commit --allow-empty -qm newer-event
+  event=$(git rev-parse HEAD)
+  git checkout -q --detach v1.1.0
+  [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+  [ "$(git rev-parse HEAD)" != "$event" ]
+  [ ! -f calls ]
+}

@@ -1364,7 +1364,8 @@ e2e_profile_with() {
   [ -f "$TARGET/.github/workflows/ci-android.yml" ]
   grep -q "build-flutter-root:" "$TARGET/.github/workflows/ci-android.yml"
   grep -q "build-flutter-android.yml@v2" "$TARGET/.github/workflows/ci-android.yml"
-  grep -q -- "- 'android/\*\*'" "$TARGET/.github/workflows/ci-android.yml"
+  [[ "$(<"$TARGET/.github/workflows/ci-android.yml")" == *'ci-android / summary'* ]]
+  actionlint "$TARGET/.github/workflows/ci-android.yml"
   lock_entry=$(jq -r '.files[".github/workflows/ci-android.yml"]' "$TARGET/.github/onboard.lock.json")
   [[ "$lock_entry" =~ ^sha256: ]]
 }

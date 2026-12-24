@@ -181,6 +181,19 @@ func TestBranchProtectionPayloadDropsTarget(t *testing.T) {
 	}
 }
 
+func TestOwnerChecksDoNotMaskUnrelatedDrift(t *testing.T) {
+	current := json.RawMessage(`{
+	  "required_status_checks": {"strict":true, "checks":[{"context":"ci", "app_id":15368}]},
+	  "restrictions": {"users":["owner"]}
+	}`)
+	diff, err := DiffBranchProtection(current, false, BranchProtectionDefaults{
+		RequiredStatusChecks: json.RawMessage("null"),
+	})
+	if err != nil || diff != "reason=drift fields=restrictions" {
+		t.Fatalf("diff=%q, err=%v", diff, err)
+	}
+}
+
 func TestBranchProtectionNilValues(t *testing.T) {
 	target := BranchProtectionDefaults{
 		RequiredPullRequestReviews: nil,

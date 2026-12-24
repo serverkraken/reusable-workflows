@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'When true, enumerate + bucket but skip the batch jobs.'
+        description: 'When true, render the selected targets without applying defaults, pushing PRs or posting issues.'
         required: false
         type: boolean
         default: false
@@ -289,7 +289,7 @@ jobs:
   # Widerspruch in sich.
   report-enumerate-failure:
     needs: enumerate
-    if: always() && needs.enumerate.result != 'success' && needs.enumerate.result != 'skipped'
+    if: always() && !inputs.dry_run && needs.enumerate.result != 'success' && needs.enumerate.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -298,6 +298,7 @@ jobs:
     steps:
       - name: Mint App token for catalog repo
         id: cat-token
+        if: ${{ !inputs.dry_run }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
         with:
           client-id: ${{ secrets.RELEASE_PLEASE_APP_CLIENT_ID }}
@@ -346,6 +347,7 @@ jobs:
 
       - name: Mint App token for catalog repo
         id: cat-token
+        if: ${{ !inputs.dry_run }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
         with:
           client-id: ${{ secrets.RELEASE_PLEASE_APP_CLIENT_ID }}
@@ -460,6 +462,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Post digest as comment on rolling Onboarding Drift Report Issue
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ steps.cat-token.outputs.token }}
           BODY: ${{ steps.body.outputs.body }}
@@ -485,6 +488,9 @@ jobs:
             echo "No rolling drift Issue found — created standalone Issue"
           fi
 
+      - name: Preview the digest without posting
+        if: inputs.dry_run
+        run: cat digest.md >> "$GITHUB_STEP_SUMMARY"
       - name: Summary
         if: always()
         env:

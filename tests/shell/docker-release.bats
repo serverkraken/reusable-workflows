@@ -98,3 +98,26 @@ STUB
   [ "$(wc -l < "$RUNNER_TEMP/calls")" -eq 1 ]
   [[ "$(<"$RUNNER_TEMP/calls")" != *test/two* ]]
 }
+
+@test "unsigned builds require a PR comment only for pull requests and always check OIDC" {
+  python3 tests/shell/lib/extract-run-body.py .github/workflows/integration.yml assert-unsigned > "$RUNNER_TEMP/assert"
+  cat > "$RUNNER_TEMP/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '{"name":"test / %s","conclusion":"%s"}\n' \
+  post-comment "$POST" "sign and publish moving tags" "$SIGN" "check id-token" "$CHECK"
+STUB
+  chmod +x "$RUNNER_TEMP/gh"
+  export EVENT POST SIGN=skipped CHECK=success REPO=org/project RUN_ID=1 CALLER=test
+  for EVENT in push workflow_dispatch pull_request; do
+    POST=skipped
+    if [[ "$EVENT" == pull_request ]]; then POST=success; fi
+    bash "$RUNNER_TEMP/assert"
+    for wrong in POST=failure POST=cancelled SIGN=success CHECK=failure CHECK=skipped; do
+      run env "$wrong" bash "$RUNNER_TEMP/assert"
+      [ "$status" -ne 0 ]
+    done
+    if [[ "$POST" == success ]]; then POST=skipped; else POST=success; fi
+    run bash "$RUNNER_TEMP/assert"
+    [ "$status" -ne 0 ]
+  done
+}

@@ -98,3 +98,19 @@ STUB
     [ ! -s trace ]
   done
 }
+
+@test "same path with two report names keeps both scan results" {
+  file="$ROOT/.github/workflows/trivy-fs.yml"
+  [[ "$(yq '.concurrency.group' "$file")" == *'inputs.report_slug'* ]]
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$file" slug > slug.sh
+  for slug in source deps; do
+    RAW="$slug" GITHUB_OUTPUT="$slug.out" bash slug.sh
+    [ "$(sed -n 's/^category=//p' "$slug.out")" = ":$slug" ]
+    suffix=$(sed -n 's/^artifact=//p' "$slug.out")
+    bash fs.sh
+    cp trivy-fs.sarif "trivy-fs-sarif$suffix"
+  done
+  for slug in source deps; do
+    jq -e '.runs[0].tool.driver.name=="Trivy"' "trivy-fs-sarif-$slug"
+  done
+}

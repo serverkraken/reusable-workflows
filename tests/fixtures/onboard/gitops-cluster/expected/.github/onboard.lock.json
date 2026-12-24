@@ -3,6 +3,6 @@
   "catalog_version": "v2",
   "rendered_against": "v2",
   "files": {
-    ".github/workflows/ci.yml": "sha256:3f02b43a5eb2e517a4c2e1b423bb01ca740edd19fedf6e2ddaf459bf5c0ea232"
+    ".github/workflows/ci.yml": "sha256:047cabb5f3f3f4aca4ab7242fed1a019e5a90935ce746c7ade0ac0c3264531f8"
   }
 }
