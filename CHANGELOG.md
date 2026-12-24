@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.7.2](https://github.com/serverkraken/reusable-workflows/compare/v5.7.1...v5.7.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* match pending releases to the verified default branch ([#518](https://github.com/serverkraken/reusable-workflows/issues/518)) ([c04f013](https://github.com/serverkraken/reusable-workflows/commit/c04f01332085cb3f69aca1c56e82a6b114d63d2a))
+
 ## [5.7.1](https://github.com/serverkraken/reusable-workflows/compare/v5.7.0...v5.7.1) (2026-12-24)
 
 
