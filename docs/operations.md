@@ -305,7 +305,7 @@ the sweep avoids overwriting hand-edits. Re-onboard those manually after
 reviewing the diff in the drift report.
 
 A summary comment is posted on the rolling "Onboarding Drift Report" Issue
-after each run; if that Issue doesn't exist, the sweep opens its own
+after each live run. If that Issue doesn't exist, the sweep opens its own
 standalone Issue.
 
 ### Opting out
@@ -317,8 +317,9 @@ rows in `docs/onboarding-status.md` are left intact for history.
 ### Dry-run mode
 
 Trigger via `workflow_dispatch` with `dry_run: true` to see what would be
-dispatched without opening PRs. Useful before the first scheduled run after
-a major catalog change.
+rendered without applying repository defaults, opening PRs or posting to
+the drift issue. Check the digest in the job summary and the rendered artifacts
+before the first scheduled run after a major catalog change.
 
 Sweep dispatches `onboard.yml`, which defaults to the Go CLI on `next`. For
 rollback testing, run the sweep manually with `use_go_cli: false`; scheduled
