@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.4.1](https://github.com/serverkraken/reusable-workflows/compare/v5.4.0...v5.4.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **ci:** preserve required checks and isolate concurrent workflow targets ([#504](https://github.com/serverkraken/reusable-workflows/issues/504)) ([8ee3530](https://github.com/serverkraken/reusable-workflows/commit/8ee35302369909f60a2d0a17505cdbd8bb8dafca))
+
 ## [5.4.0](https://github.com/serverkraken/reusable-workflows/compare/v5.3.0...v5.4.0) (2026-12-21)
 
 
