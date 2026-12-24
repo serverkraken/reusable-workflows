@@ -1,0 +1,100 @@
+#!/usr/bin/env bats
+
+setup() {
+  export ROOT="$BATS_TEST_DIRNAME/../.." WORK="$BATS_TEST_TMPDIR"
+  cd "$WORK"
+  export PATH="$WORK:$PATH" SEVERITY=CRITICAL SCANNERS=secret IGNORE_UNFIXED=true
+  export IMAGE=ghcr.io/test/fixture:v1 PLATFORMS=linux/amd64,linux/arm64
+  export PATHS=$'private dir\n\nignored/*' FILES='a *.txt'
+  mkdir -p ignored .catalog
+  touch ignored/expanded
+  ln -s "$ROOT/scripts" .catalog/scripts
+  for kind in fs image; do
+    python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/trivy-$kind.yml" scan > "$kind.sh"
+  done
+  cat > trivy <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >> "$WORK/$1.args"
+mode=$1
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == --output ]]; then out=$2; break; fi
+  shift
+done
+if [[ "$mode" == convert ]]; then
+  [[ -z "$FAIL" ]] || exit 29
+  echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"Trivy","rules":[]}},"results":[]}]}' > "$out"
+else
+  echo '{"Results":[]}' > "$out"
+fi
+STUB
+  chmod +x trivy
+}
+
+@test "filesystem scan preserves literal paths and globs and converts once" {
+  touch .trivyignore.yaml
+  bash fs.sh
+  python3 - <<'PY'
+from pathlib import Path
+args=Path("fs.args").read_text().splitlines()
+assert args.count("fs")==1 and args.count("--skip-dirs")==3
+for flag, value in (("--skip-dirs","private dir"),("--skip-dirs","ignored/*"),
+                    ("--skip-files","a *.txt"),("--ignorefile",".trivyignore.yaml")):
+    assert args[args.index(value)-1] == flag
+assert Path("convert.args").read_text().splitlines().count("convert")==1
+PY
+}
+
+@test "one scan and one conversion per image platform with the same exclusions" {
+  bash image.sh
+  python3 - <<'PY'
+from pathlib import Path
+args=Path("image.args").read_text().splitlines()
+assert args.count("image")==2 and args.count("linux/amd64")==args.count("linux/arm64")==1
+assert args.count("--skip-dirs")==args.count("--skip-files")==4
+assert args.count("private dir")==args.count("ignored/*")==4
+assert Path("convert.args").read_text().splitlines().count("convert")==2
+assert Path("trivy-image.sarif").is_file() and Path("trivy-image.json").is_file()
+PY
+}
+
+@test "conversion errors fail both scan jobs" {
+  for kind in image fs; do
+    run env FAIL=true bash "$kind.sh"
+    [ "$status" -eq 29 ]
+  done
+}
+
+@test "Trivy installer verifies the matching release and architecture before extraction" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/actions/install-trivy/action.yml" install > install.sh
+  export REQUESTED_TRIVY_VERSION=1.2.3
+  export HASH
+  HASH=$(printf 'archive' | sha256sum | cut -d' ' -f1)
+  cat > curl <<'STUB'
+#!/usr/bin/env bash
+if [[ "$2" == *api.github.com* ]]; then
+  printf '{"tag_name":"v%s","assets":[{"name":"trivy_1.2.3_Linux-%s.tar.gz","digest":"sha256:%s"}]}' "$TAG" "$SUFFIX" "$HASH"
+else
+  printf 'archive' > "$4"
+fi
+STUB
+  printf '#!/usr/bin/env bash\necho "$ARCH_STUB"\n' > uname
+  printf '#!/usr/bin/env bash\necho extract >> "$WORK/trace"\n' > tar
+  printf '#!/usr/bin/env bash\necho install >> "$WORK/trace"\n' > sudo
+  printf '#!/usr/bin/env bash\necho execute >> "$WORK/trace"\n' > trivy
+  chmod +x curl uname tar sudo trivy
+  export TAG=1.2.3 ARCH_STUB=x86_64 SUFFIX=64bit
+  for arch in x86_64 aarch64; do
+    if [[ "$arch" == aarch64 ]]; then export SUFFIX=ARM64; fi
+    : > trace
+    run env ARCH_STUB="$arch" bash install.sh
+    [ "$status" -eq 0 ]
+    [ "$(<trace)" = $'extract\ninstall\nexecute' ]
+  done
+  export SUFFIX=64bit
+  for wrong in TAG=1.2.4 SUFFIX=ARM64 HASH= HASH="$(printf '%064d' 1)"; do
+    : > trace
+    run env "$wrong" bash install.sh
+    [ "$status" -ne 0 ]
+    [ ! -s trace ]
+  done
+}

@@ -163,67 +163,27 @@ jobs:
         with:
           version: ${{ inputs.trivy_version }}
 
-      - name: Build ignore args
-        id: ignore
-        env:
-          PATHS: ${{ inputs.paths_ignore }}
-          FILES: ${{ inputs.files_ignore }}
-        run: |
-          ARGS=""
-          if [[ -n "$PATHS" ]]; then
-            while IFS= read -r line; do
-              [[ -z "$line" ]] && continue
-              ARGS="$ARGS --skip-dirs $line"
-            done <<< "$PATHS"
-          fi
-          if [[ -n "$FILES" ]]; then
-            while IFS= read -r line; do
-              [[ -z "$line" ]] && continue
-              ARGS="$ARGS --skip-files $line"
-            done <<< "$FILES"
-          fi
-          # Trivy auto-discovers only the plain .trivyignore, NOT the YAML
-          # variant with path scoping and statements. Adopters that ship a
-          # .trivyignore.yaml expect it to be honored — pass it explicitly
-          # (observed 2026-07-28: homelab-mail-nue's file was silently unused).
-          if [[ -f .trivyignore.yaml ]]; then
-            ARGS="$ARGS --ignorefile .trivyignore.yaml"
-          fi
-          echo "args=$ARGS" >> "$GITHUB_OUTPUT"
-
       - name: Run Trivy filesystem scan
+        id: scan
         env:
           SCANNERS: ${{ inputs.scanners }}
           SEVERITY: ${{ inputs.severity }}
-          IGNORE_ARGS: ${{ steps.ignore.outputs.args }}
+          PATHS: ${{ inputs.paths_ignore }}
+          FILES: ${{ inputs.files_ignore }}
           IGNORE_UNFIXED: ${{ inputs.ignore_unfixed }}
-        # `--skip-dirs .catalog` excludes the catalog-checkout clone (this
-        # workflow's own implementation detail) from the adopter's scan,
-        # otherwise findings in our test fixtures bleed into adopter reports.
         run: |
-          set -e
-          UNFIXED_FLAG=""
-          [[ "$IGNORE_UNFIXED" == "true" ]] && UNFIXED_FLAG="--ignore-unfixed"
-          # shellcheck disable=SC2086
-          trivy fs \
-            --scanners "$SCANNERS" \
-            --severity "$SEVERITY" \
-            --exit-code 0 \
-            $UNFIXED_FLAG \
-            --skip-dirs .catalog \
-            --format sarif \
-            --output trivy-fs.sarif \
-            $IGNORE_ARGS .
-          # shellcheck disable=SC2086
-          trivy fs \
-            --scanners "$SCANNERS" \
-            --severity "$SEVERITY" \
-            --exit-code 0 \
-            $UNFIXED_FLAG \
-            --skip-dirs .catalog \
-            --format json \
-            --output trivy-fs.json \
-            $IGNORE_ARGS .
+          set -euo pipefail
+          args=(--scanners "$SCANNERS" --severity "$SEVERITY" --exit-code 0 --skip-dirs .catalog)
+          [[ "$IGNORE_UNFIXED" == true ]] && args+=(--ignore-unfixed)
+          [[ -f .trivyignore.yaml ]] && args+=(--ignorefile .trivyignore.yaml)
+          while IFS= read -r line; do
+            [[ -z "$line" ]] || args+=(--skip-dirs "$line")
+          done <<< "$PATHS"
+          while IFS= read -r line; do
+            [[ -z "$line" ]] || args+=(--skip-files "$line")
+          done <<< "$FILES"
+          time trivy fs "${args[@]}" --format json --output trivy-fs.json .
+          time trivy convert --format sarif --output trivy-fs.sarif trivy-fs.json
 
       - name: Count findings
         id: count

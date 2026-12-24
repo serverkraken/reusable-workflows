@@ -47,7 +47,7 @@ setup() {
   cat > "$BATS_TEST_TMPDIR/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-  *jobs/11/logs*) echo "$LINT_RESULT" ;;
+  *jobs/11/logs*) [[ "$*" == *--allow-escape-sequences* ]] || exit 1; echo "$LINT_RESULT" ;;
   *jobs/12/logs*) echo "image pin for ghcr.io/serverkraken/selftest-missing matches nothing" ;;
   *) printf 'test-helm-publish-unpinned / publish\t11\ntest-helm-publish-pin-no-match / publish\t12\n' ;;
 esac

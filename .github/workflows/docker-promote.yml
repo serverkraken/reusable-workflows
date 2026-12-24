@@ -1,0 +1,104 @@
+name: docker-promote
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        default: '["self-hosted","Linux","low-performance"]'
+      timeout_minutes:
+        type: number
+        default: 10
+      results:
+        description: 'JSON of direct build, scan and release dependencies from toJSON(needs).'
+        type: string
+        required: true
+      components:
+        description: 'Map of build job IDs to release-please paths. Empty for the single-image orchestrator.'
+        type: string
+        default: '{}'
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-promote-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            exit 1
+          fi
+      - name: Validate every build and scan before moving any tag
+        id: plan
+        env:
+          RESULTS: ${{ inputs.results }}
+          COMPONENTS: ${{ inputs.components }}
+        run: |
+          set -euo pipefail
+          jq -er --argjson components "$COMPONENTS" '
+            . as $jobs |
+            ($components == {}) as $single |
+            (if $single then {"docker-build":"."} else $components end) as $builds |
+            (if $single then ["."]
+             elif $jobs["release-please"].result != "success" then error("release-please failed")
+             else (($jobs["release-please"].outputs.paths_released // "[]") | fromjson)
+             end) as $released |
+            [$builds | to_entries[] |
+              .key as $id | .value as $path |
+              $jobs[$id] as $build |
+              $jobs[if $single then "trivy-image" else ($id | sub("^docker-build"; "scan")) end] as $scan |
+              if $build.result == "skipped" and $scan.result == "skipped" and
+                 ($released | index($path) == null) and
+                 ($path != "." or $jobs["release-please"].outputs.release_created != "true")
+              then empty
+              elif $build.result != "success" or $scan.result != "success" then error("missing successful build or scan for " + $id)
+              else $build.outputs |
+                if (.digest | test("^sha256:[a-f0-9]{64}$")) and
+                   (.image_ref | test("^ghcr[.]io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$")) and
+                   (.image_ref | endswith("@" + $build.outputs.digest)) and
+                   (.tag | test("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"))
+                then [.image_ref, .tag] | @tsv else error("invalid staged digest or tag for " + $id) end
+              end] | join("\n")' <<< "$RESULTS" > "$RUNNER_TEMP/promote.tsv"
+      - name: Log in to GHCR
+        uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
+      - name: Promote the scanned manifest digests
+        id: publish
+        run: |
+          set -euo pipefail
+          while IFS=$'\t' read -r ref tag; do
+            [[ -n "$ref" ]] || continue
+            image=${ref%@*}
+            docker buildx imagetools create -t "$image:$tag" -t "$image:latest" "$ref"
+            echo "Promoted $ref to $tag and latest"
+          done < "$RUNNER_TEMP/promote.tsv"
+      - name: Summary
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          REF: ${{ github.ref }}
+        run: |
+          {
+            echo "## docker-promote"
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Ref | $REF |"
+            echo "| Result | $RESULT |"
+          } >> "$GITHUB_STEP_SUMMARY"

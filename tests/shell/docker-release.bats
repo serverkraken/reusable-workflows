@@ -1,0 +1,100 @@
+#!/usr/bin/env bats
+
+setup() {
+  export RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
+  for step in plan publish; do
+    python3 tests/shell/lib/extract-run-body.py .github/workflows/docker-promote.yml "$step" > "$RUNNER_TEMP/$step"
+  done
+  for step in platforms paths; do
+    python3 tests/shell/lib/extract-run-body.py .github/workflows/docker-build.yml "$step" > "$RUNNER_TEMP/$step"
+  done
+  export COMPONENTS='{"docker-build-one":"one","docker-build-two":"two"}'
+  export RESULTS
+  RESULTS=$(jq -nc '
+    def build($n): ("sha256:" + ("a"*64)) as $d |
+      {result:"success", outputs:{image_ref:("ghcr.io/test/" + $n + "@" + $d), tag:"v1.0.0", digest:$d}};
+    {"release-please":{result:"success",outputs:{paths_released:"[\"one\",\"two\"]"}},
+     "docker-build-one":build("one"),"docker-build-two":build("two"),
+     "scan-one":{result:"success"},"scan-two":{result:"success"}}')
+  cat > "$RUNNER_TEMP/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$RUNNER_TEMP/calls"
+STUB
+  chmod +x "$RUNNER_TEMP/docker"
+  export PATH="$RUNNER_TEMP:$PATH"
+}
+
+@test "matrix validates the whole list and selects only requested runners" {
+  for platforms in linux/amd64 linux/arm64 linux/amd64,linux/arm64 'linux/arm64/v8, linux/amd64'; do
+    : > "$GITHUB_OUTPUT"
+    run env PLATFORMS="$platforms" bash "$RUNNER_TEMP/platforms"
+    [ "$status" -eq 0 ]
+    actual=$(cut -d= -f2- "$GITHUB_OUTPUT" | jq -er '
+      .include | select(all(.[]; .runs_on_input == ("runs_on_" + .arch))) | map(.platform) | join(",")')
+    normalized="${platforms// /}"
+    [ "$actual" = "${normalized/\/v8/}" ]
+  done
+  for bad in '' linux/amd64, linux/amd64,linux/arm linux/amd64,linux/amd64 linux/arm64/v7 linux/arm64x linux/arm64,windows/amd64; do
+    : > "$GITHUB_OUTPUT"
+    run env PLATFORMS="$bad" bash "$RUNNER_TEMP/platforms"
+    [ "$status" -ne 0 ]
+    [ ! -s "$GITHUB_OUTPUT" ]
+  done
+}
+
+@test "root and nested COPY contexts exclude catalog changes and escaping symlinks" {
+  cd "$RUNNER_TEMP"
+  mkdir -p source/app .catalog/tests
+  echo 'COPY . /' > source/app/Dockerfile
+  for context in . app; do
+    : > "$GITHUB_OUTPUT"
+    CONTEXT="$context" DOCKERFILE=app/Dockerfile bash paths
+    root=$(sed -n 's/^context=//p' out)
+    [ "$root" = "$(realpath "source/$context")" ]
+    [ "$(sed -n 's/^dockerfile=//p' out)" = "$(realpath source/app/Dockerfile)" ]
+    before=$(tar -cf - -C "$root" . | shasum)
+    touch .catalog/tests/unrelated
+    [ "$before" = "$(tar -cf - -C "$root" . | shasum)" ]
+  done
+  ln -s ../.catalog source/escape
+  run env CONTEXT=escape DOCKERFILE=app/Dockerfile bash paths
+  [ "$status" -ne 0 ]
+}
+
+@test "failed, missing, cancelled or skipped required scans block all publication" {
+  for state in failure skipped cancelled null; do
+    changed=$(jq -c --arg state "$state" '.["scan-two"].result = $state' <<< "$RESULTS")
+    run env RESULTS="$changed" bash "$RUNNER_TEMP/plan"
+    [ "$status" -ne 0 ]
+    [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+  done
+  changed=$(jq -c 'del(.["scan-two"])' <<< "$RESULTS")
+  run env RESULTS="$changed" bash "$RUNNER_TEMP/plan"
+  [ "$status" -ne 0 ]
+  [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+}
+
+@test "successful scans including advisory reports promote only the captured digest" {
+  RESULTS=$(jq -c '.["scan-two"].outputs.findings_count=5' <<< "$RESULTS")
+  bash "$RUNNER_TEMP/plan"
+  bash "$RUNNER_TEMP/publish"
+  [ "$(wc -l < "$RUNNER_TEMP/calls")" -eq 2 ]
+  for image in one two; do
+    digest=$(jq -r --arg id "docker-build-$image" '.[$id].outputs.digest' <<< "$RESULTS")
+    [[ "$(<"$RUNNER_TEMP/calls")" == *"-t ghcr.io/test/$image:v1.0.0 -t ghcr.io/test/$image:latest ghcr.io/test/$image@$digest"* ]]
+  done
+  RESULTS=$(jq -c '.["docker-build-one"].outputs.digest="sha256:" + ("b"*64)' <<< "$RESULTS")
+  run bash "$RUNNER_TEMP/plan"
+  [ "$status" -ne 0 ]
+}
+
+@test "only a component outside paths_released may skip both build and scan" {
+  RESULTS=$(jq -c '.["docker-build-two"].result="skipped" | .["scan-two"].result="skipped"' <<< "$RESULTS")
+  run bash "$RUNNER_TEMP/plan"
+  [ "$status" -ne 0 ]
+  RESULTS=$(jq -c '.["release-please"].outputs.paths_released="[\"one\"]"' <<< "$RESULTS")
+  bash "$RUNNER_TEMP/plan"
+  bash "$RUNNER_TEMP/publish"
+  [ "$(wc -l < "$RUNNER_TEMP/calls")" -eq 1 ]
+  [[ "$(<"$RUNNER_TEMP/calls")" != *test/two* ]]
+}
