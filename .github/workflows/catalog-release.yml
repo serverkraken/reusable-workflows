@@ -43,6 +43,9 @@ jobs:
 
   release:
     needs: verified
+    concurrency:
+      group: catalog-release-main
+      cancel-in-progress: false
     if: needs.verified.outputs.ready == 'true'
     uses: ./.github/workflows/semantic-release.yml
     permissions:
