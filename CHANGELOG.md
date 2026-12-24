@@ -1,5 +1,20 @@
 # Changelog
 
+## [5.5.0](https://github.com/serverkraken/reusable-workflows/compare/v5.4.0...v5.5.0) (2026-12-24)
+
+
+### Features
+
+* **ci:** gate releases on full main regression and select draft checks ([#508](https://github.com/serverkraken/reusable-workflows/issues/508)) ([e6d6546](https://github.com/serverkraken/reusable-workflows/commit/e6d65461a0b395935d6dad7a5e93cf4c2a5739cd))
+* **ci:** parallelize validation and align onboarding, release and test gates ([#506](https://github.com/serverkraken/reusable-workflows/issues/506)) ([87f60ca](https://github.com/serverkraken/reusable-workflows/commit/87f60cae74d9b62efd068ae1c719f0e45d45e905))
+* **ci:** select Android builds, protect dry runs and report regressions ([#509](https://github.com/serverkraken/reusable-workflows/issues/509)) ([81616b6](https://github.com/serverkraken/reusable-workflows/commit/81616b6f730360515d68b8939d206874b3c2812f))
+* **release:** gate image publication on scans and build only selected platforms ([#507](https://github.com/serverkraken/reusable-workflows/issues/507)) ([c5d36a5](https://github.com/serverkraken/reusable-workflows/commit/c5d36a566a63c45f11ca58b2381edcf5d854067f))
+
+
+### Bug Fixes
+
+* **ci:** preserve required checks and isolate concurrent workflow targets ([#504](https://github.com/serverkraken/reusable-workflows/issues/504)) ([8ee3530](https://github.com/serverkraken/reusable-workflows/commit/8ee35302369909f60a2d0a17505cdbd8bb8dafca))
+
 ## [5.4.0](https://github.com/serverkraken/reusable-workflows/compare/v5.3.0...v5.4.0) (2026-12-21)
 
 
