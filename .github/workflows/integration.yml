@@ -1883,7 +1883,7 @@ jobs:
       target_repos: serverkraken/reusable-workflows
       language: auto
       dry_run: true
-      pin_version: v1
+      pin_version: v5
       use_go_cli: false
     secrets: inherit
 
@@ -1897,7 +1897,7 @@ jobs:
       target_repos: serverkraken/reusable-workflows
       language: auto
       dry_run: true
-      pin_version: v1
+      pin_version: v5
       use_go_cli: true
     secrets: inherit
 
