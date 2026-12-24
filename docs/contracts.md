@@ -1107,7 +1107,7 @@ keines ist.
 
 ---
 
-### `trivy-fs.yml`
+### `intentionally-missing.yml`
 
 | Kind    | Name              | Type    | Required | Default                      | Description |
 |---------|-------------------|---------|----------|------------------------------|-------------|
