@@ -48,6 +48,13 @@ PY
   [ -s "$WORK/body.sh" ]
 
   mkdir -p "$WORK/bin" "$WORK/digests"
+  export SLEEPS="$WORK/sleeps"
+  : > "$SLEEPS"
+  cat > "$WORK/bin/sleep" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$SLEEPS"
+STUB
+  chmod +x "$WORK/bin/sleep"
   : > "$WORK/digests/abc123"
   export GITHUB_OUTPUT="$WORK/out.txt"; : > "$GITHUB_OUTPUT"
   export IMG="ghcr.io/example/app" TAG="v1.2.3"
@@ -78,6 +85,7 @@ _run_body() { cd "$WORK/digests" && PATH="$WORK/bin:$PATH" run bash "$WORK/body.
 @test "inspect gelingt sofort: keine Wiederholung noetig" {
   _docker_stub 1
   _run_body
+  [ "$(paste -sd " " "$SLEEPS")" = "" ]
   [ "$status" -eq 0 ]
   [[ "$(cat "$GITHUB_OUTPUT")" == *"digest=sha256:deadbeef"* ]]
   [ "$(grep -c 'imagetools inspect' "$DOCKER_CALLS")" -eq 1 ]
@@ -86,6 +94,7 @@ _run_body() { cd "$WORK/digests" && PATH="$WORK/bin:$PATH" run bash "$WORK/body.
 @test "Tag erst beim dritten Versuch lesbar: Lauf geht durch" {
   _docker_stub 3
   _run_body
+  [ "$(paste -sd " " "$SLEEPS")" = "2 4" ]
   [ "$status" -eq 0 ]
   [[ "$(cat "$GITHUB_OUTPUT")" == *"digest=sha256:deadbeef"* ]]
   [ "$(grep -c 'imagetools inspect' "$DOCKER_CALLS")" -eq 3 ]
@@ -94,6 +103,7 @@ _run_body() { cd "$WORK/digests" && PATH="$WORK/bin:$PATH" run bash "$WORK/body.
 @test "dauerhaft nicht lesbar: Abbruch mit echter Meldung, nicht endlos" {
   _docker_stub 99
   _run_body
+  [ "$(paste -sd " " "$SLEEPS")" = "2 4 6 8" ]
   [ "$status" -ne 0 ]
   [[ "$output" == *"still not readable after 5 attempts"* ]]
   # Der letzte Aufruf laeuft ohne Unterdrueckung, damit die echte Meldung im Log steht.
@@ -103,5 +113,6 @@ _run_body() { cd "$WORK/digests" && PATH="$WORK/bin:$PATH" run bash "$WORK/body.
 @test "kein digest= in der Ausgabe, wenn es nie lesbar wurde" {
   _docker_stub 99
   _run_body
+  [ "$(paste -sd " " "$SLEEPS")" = "2 4 6 8" ]
   [[ "$(cat "$GITHUB_OUTPUT")" != *"digest="* ]]
 }

@@ -2005,9 +2005,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Verify both runs failed as expected
+        id: assert-image-pins
         env:
           UNPINNED: ${{ needs.test-helm-publish-unpinned.result }}
           NO_MATCH: ${{ needs.test-helm-publish-pin-no-match.result }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           fail=0
@@ -2019,7 +2021,24 @@ jobs:
             echo "::error::expected helm-publish to fail on a pin that matches nothing, got result=$NO_MATCH"
             fail=1
           fi
-          exit "$fail"
+          (( fail == 0 )) || exit "$fail"
+          # A failed checkout or registry error is not proof of a negative case.
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[] | [.name, .id] | @tsv')
+          verify_failure() {
+            local name="$1" pattern="$2" id log
+            id=$(awk -F '\t' -v job="$name / publish" '$1 == job {print $2}' <<< "$jobs")
+            [[ "$id" =~ ^[0-9]+$ ]] || return 1
+            for delay in 0 2 4 8; do
+              sleep "$delay"
+              if log=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs") && [[ "$log" =~ $pattern ]]; then
+                return 0
+              fi
+            done
+            echo "::error::$name did not produce the expected diagnostic"
+            return 1
+          }
+          verify_failure test-helm-publish-unpinned '(api[./]image|worker[./]image).*(not|Must not)'
+          verify_failure test-helm-publish-pin-no-match 'image pin for ghcr.io/serverkraken/selftest-missing matches nothing'
 
   # ----- helm-render: fail-path -----
   # Die Beispiel-Values rendern eine HTTPRoute mit `spec.hostnames: 42`.

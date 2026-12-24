@@ -38,7 +38,6 @@ EOF
 
 teardown() {
   rm -rf "$WORK"
-  rm -f /tmp/pkg-versions.json
 }
 
 # ago TAGE: ISO-Zeitstempel TAGE Tage in der Vergangenheit (UTC)

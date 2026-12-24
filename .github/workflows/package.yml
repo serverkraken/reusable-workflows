@@ -176,11 +176,9 @@ env:
   # renovate: datasource=github-releases depName=sigstore/cosign
   COSIGN_VERSION: v3.1.4
 
-# Zwei Laeufe fuer dasselbe Paket warten aufeinander; ein begonnener Lauf wird nie
-# abgebrochen. In der Self-CI des Katalogs kommt die Lauf-ID dazu: parallele
-# Katalog-PRs mit festem Fixture-Tag teilen sich sonst eine Gruppe.
+# Use the same defaults as the publishing step. Group names are case insensitive.
 concurrency:
-  group: package-${{ github.repository }}-${{ inputs.tag || github.ref }}-${{ github.repository == 'serverkraken/reusable-workflows' && github.run_id || '' }}
+  group: package-${{ inputs.image_prefix || github.repository }}-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -434,7 +432,11 @@ jobs:
           GAME: ${{ inputs.game }}
           PREFIX: ghcr.io/${{ steps.resolve.outputs.prefix }}
           YQ_IMAGE: ${{ inputs.yq_image }}
-        run: bash .catalog/scripts/package-manifest.sh check
+        run: |
+          if [[ "$GITHUB_REPOSITORY" == serverkraken/reusable-workflows && "$MANIFEST" == tests/fixtures/arena-package/* ]]; then
+            bash .catalog/tests/fixtures/arena-package/set-version.sh
+          fi
+          bash .catalog/scripts/package-manifest.sh check
 
   # Die beiden Images entstehen ohne Signatur und ohne Attestation: beides macht
   # package.yml selbst, mit einer Identitaet (ein SAN fuer alle drei Digests).
@@ -456,7 +458,8 @@ jobs:
       dockerhub_token: ${{ secrets.dockerhub_token }}
     with:
       tag: ${{ needs.plan.outputs.tag }}
-      prerelease: false
+      # Explicit fixture tags need no shared latest alias.
+      prerelease: ${{ github.repository == 'serverkraken/reusable-workflows' && startsWith(inputs.manifest, 'tests/fixtures/arena-package/') }}
       catalog_ref: ${{ needs.guard.outputs.catalog_sha }}
       image_name: ${{ needs.plan.outputs.prefix }}/game
       dockerfile: ${{ inputs.game_dockerfile }}
@@ -484,7 +487,8 @@ jobs:
       dockerhub_token: ${{ secrets.dockerhub_token }}
     with:
       tag: ${{ needs.plan.outputs.tag }}
-      prerelease: false
+      # Explicit fixture tags need no shared latest alias.
+      prerelease: ${{ github.repository == 'serverkraken/reusable-workflows' && startsWith(inputs.manifest, 'tests/fixtures/arena-package/') }}
       catalog_ref: ${{ needs.guard.outputs.catalog_sha }}
       image_name: ${{ needs.plan.outputs.prefix }}/adapter
       dockerfile: ${{ inputs.adapter_dockerfile }}
@@ -570,7 +574,11 @@ jobs:
           GAME_DIGEST: ${{ needs.build-game.outputs.digest }}
           ADAPTER_DIGEST: ${{ needs.build-adapter.outputs.digest }}
           OUT: ${{ runner.temp }}/package/package.yaml
-        run: bash .catalog/scripts/package-manifest.sh fill
+        run: |
+          if [[ "$GITHUB_REPOSITORY" == serverkraken/reusable-workflows && "$MANIFEST" == tests/fixtures/arena-package/* ]]; then
+            bash .catalog/tests/fixtures/arena-package/set-version.sh
+          fi
+          bash .catalog/scripts/package-manifest.sh fill
 
       - name: Publish package artifact
         id: publish

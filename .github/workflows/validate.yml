@@ -114,3 +114,19 @@ jobs:
         run: sudo ./scripts/install-gomplate.sh
       - name: Run bats
         run: bats tests/shell/
+
+  summary:
+    name: "validate / summary"
+    needs: [actionlint, yamllint, renovate-config-check, shell-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all validation jobs
+        id: require-all
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key) = \(.value.result)"' <<< "$RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"
