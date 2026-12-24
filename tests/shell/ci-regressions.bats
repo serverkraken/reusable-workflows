@@ -106,7 +106,7 @@ PY
   done
 }
 
-@test "release admission refuses delayed foreign and failed runs and mismatched merged candidates" {
+setup_release_candidate() {
   python3 "$extract" .github/workflows/semantic-release.yml candidate > "$BATS_TEST_TMPDIR/check"
   export BRANCH=main GITHUB_REPOSITORY=org/repo EXPECTED GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
   EXPECTED=$(git rev-parse HEAD)
@@ -114,26 +114,63 @@ PY
   cat > "$RUNNER_TEMP/gh" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$*" == *issues* ]]; then
-  echo '[[{"number":9,"pull_request":{"merged_at":"today"}}]]'
+  echo "$ISSUES"
 else
-  jq -n --arg sha "$MERGE" '{merged:true,merge_commit_sha:$sha,
-    base:{ref:"main",repo:{full_name:"org/repo"}},head:{repo:{full_name:"org/repo"}}}'
+  base=main
+  case "$*" in
+    */pulls/8) base=other ;;
+    */pulls/7) exit 22 ;;
+    */pulls/6) base="" ;;
+  esac
+  jq -n --arg sha "$MERGE" --arg base "$base" --arg head "$HEAD_REPO" '{merged:true,merge_commit_sha:$sha,
+    base:{ref:$base,repo:{full_name:"org/repo"}},head:{repo:{full_name:$head}}}'
 fi
 STUB
   chmod +x "$RUNNER_TEMP/gh"
   export PATH="$RUNNER_TEMP:$PATH" MERGE="$EXPECTED"
   jq -n --arg sha "$EXPECTED" '{workflow_run:{head_sha:$sha,head_branch:"main",event:"push",
     head_repository:{full_name:"org/repo"},status:"completed",conclusion:"success"}}' > "$RUNNER_TEMP/valid"
+  export HEAD_REPO=org/repo ISSUES='[[{"number":9,"pull_request":{"merged_at":"today"}}]]'
+  cp "$RUNNER_TEMP/valid" "$GITHUB_EVENT_PATH"
+}
+
+@test "release admission refuses delayed foreign and failed runs and mismatched merged candidates" {
+  setup_release_candidate
   for expr in '.conclusion="failure"' '.conclusion="cancelled"' '.head_sha="old"' '.event="pull_request"' '.head_repository.full_name="x"' '.status="queued"'; do
     jq ".workflow_run |= ($expr)" "$RUNNER_TEMP/valid" > "$GITHUB_EVENT_PATH"
     run bash "$RUNNER_TEMP/check"
     [ "$status" -ne 0 ]
   done
   cp "$RUNNER_TEMP/valid" "$GITHUB_EVENT_PATH"
+  run env HEAD_REPO=other/repo bash "$RUNNER_TEMP/check"
+  [ "$status" -ne 0 ]
   run env MERGE=other bash "$RUNNER_TEMP/check"
   [ "$status" -ne 0 ]
   bash "$RUNNER_TEMP/check"
   grep -qx 'maintain=false' "$GITHUB_OUTPUT"
+}
+
+@test "only pending PRs merged into the verified branch count across pages" {
+  setup_release_candidate
+  export ISSUES='[[{"number":8,"pull_request":{"merged_at":"then"}},{"number":11},{"number":12,"pull_request":{"merged_at":null}}]]'
+  bash "$RUNNER_TEMP/check"
+  [ "$(cat "$GITHUB_OUTPUT")" = maintain=true ]
+  : > "$GITHUB_OUTPUT"
+  ISSUES=$(jq '. + [[{number:9,pull_request:{merged_at:"today"}}]]' <<<"$ISSUES")
+  bash "$RUNNER_TEMP/check"
+  [ "$(cat "$GITHUB_OUTPUT")" = maintain=false ]
+}
+
+@test "ambiguous candidates, missing branches and failed PR lookups block publication" {
+  setup_release_candidate
+  for number in 10 6 7; do
+    run env ISSUES="$(jq --argjson n "$number" '. + [[{number:$n,pull_request:{merged_at:"today"}}]]' <<<"$ISSUES")" bash "$RUNNER_TEMP/check"
+    [ "$status" -ne 0 ]
+    [ ! -s "$GITHUB_OUTPUT" ]
+  done
+  run env ISSUES='[[]]' bash "$RUNNER_TEMP/check"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$GITHUB_OUTPUT")" = maintain=true ]
 }
 
 @test "strict Helm lint and packaging use the same chart and values before ct and unittest" {

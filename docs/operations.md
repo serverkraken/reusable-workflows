@@ -1729,7 +1729,11 @@ Only then can the major and minor aliases move together, followed by badges.
 After a transient CI failure, rerun failed jobs of the affected push workflow.
 After an asset failure, rerun the failed release jobs. A full rerun can also
 reconcile an existing immutable release with missing assets or aliases.
-The candidate must still match its verified SHA. A later main commit with
+For releases triggered by a successful push workflow, only merged PRs with
+the `autorelease: pending` label targeting the verified default branch count.
+PRs targeting other branches retain their labels. With no candidate the job
+only maintains the release PR. Ambiguous candidates or failed lookups stop
+the job. The candidate must still match its verified SHA. A later main commit with
 the same manifest allows recovery. A superseding manifest preserves the
 older assets and prevents that candidate from moving the aliases. Both
 aliases use leases and cannot move backwards.
