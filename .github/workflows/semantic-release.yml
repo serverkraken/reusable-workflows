@@ -247,18 +247,33 @@ jobs:
           # Never let a late push result release a subsequently merged PR.
           # No candidate means maintenance only, even if a merge races this read.
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues?state=closed&labels=autorelease%3A%20pending&per_page=100" > "$RUNNER_TEMP/pending.json"
-          pending=$(jq -er '[.[][] | select(.pull_request.merged_at != null) | .number] |
-            if length > 1 then error("multiple pending releases require reconciliation")
-            else first // 0 end' "$RUNNER_TEMP/pending.json")
+          # Issue listings omit the base branch. Resolve each merged PR before
+          # deciding whether there is exactly one candidate for this branch.
+          numbers=$(jq -r '[.[][] | select(.pull_request.merged_at != null) | .number] | unique[]' "$RUNNER_TEMP/pending.json")
+          pending=0
+          while IFS= read -r number; do
+            [[ -n "$number" ]] || continue
+            [[ "$number" =~ ^[1-9][0-9]*$ ]]
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number")
+            base=$(jq -er --arg repo "$GITHUB_REPOSITORY" '
+              if .merged == true and .base.repo.full_name == $repo and
+                (.base.ref | type == "string" and length > 0) then .base.ref
+              else error("invalid pending release PR") end' <<<"$pr")
+            [[ "$base" == "$BRANCH" ]] || continue
+            if [[ "$pending" != 0 ]]; then
+              echo "::error::Multiple pending releases for the default branch require reconciliation"
+              exit 1
+            fi
+            pending=$number
+            candidate=$pr
+          done <<<"$numbers"
           if [[ "$pending" == 0 ]]; then
             echo "maintain=true" >> "$GITHUB_OUTPUT"
             echo "No merged candidate. Maintaining the release PR only."
             exit 0
           fi
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$pending" |
-            jq -e --arg sha "$EXPECTED" --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" '
-              .merged and .merge_commit_sha == $sha and .base.repo.full_name == $repo and
-              .base.ref == $branch and .head.repo.full_name == $repo' >/dev/null
+          jq -e --arg sha "$EXPECTED" --arg repo "$GITHUB_REPOSITORY" '
+            .merge_commit_sha == $sha and .head.repo.full_name == $repo' <<<"$candidate" >/dev/null
           echo "Verified release PR #$pending at $EXPECTED"
           echo "maintain=false" >> "$GITHUB_OUTPUT"
 
