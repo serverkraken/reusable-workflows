@@ -1294,3 +1294,20 @@ func TestReleaseTypesReturnsCopy(t *testing.T) {
 		t.Fatal("ReleaseTypes muss eine Kopie liefern")
 	}
 }
+
+func TestPythonOptions(t *testing.T) {
+	prefix := "schema: 1\ncomponents:\n  - path: api\n    language: python\n    "
+	m, err := Parse([]byte(prefix + "coverage_source: app\n    coverage_threshold: 0\n    test_timeout_minutes: 45\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := m.Components[0]
+	if c.CoverageSource != "app" || c.TestTimeoutMinutes != 45 || c.CoverageThreshold == nil || *c.CoverageThreshold != 0 {
+		t.Fatalf("%+v", c)
+	}
+	for _, bad := range []string{"coverage_source: ../lib", "coverage_source: /app", "coverage_threshold: 101", "test_timeout_minutes: 0", "test_timeout_minutes: 361"} {
+		if _, err := Parse([]byte(prefix + bad + "\n")); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

@@ -12,6 +12,10 @@ on:
         description: 'JSON of direct build, scan and release dependencies from toJSON(needs).'
         type: string
         required: true
+      scan_jobs:
+        type: string
+        description: 'Optional map from build IDs to custom scan job IDs.'
+        default: '{}'
       components:
         description: 'Map of build job IDs to release-please paths. Empty for the single-image orchestrator.'
         type: string
@@ -22,8 +26,9 @@ permissions:
   packages: write
 
 concurrency:
-  group: docker-promote-${{ github.repository }}
+  group: docker-publish-${{ github.repository }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   promote:
@@ -45,10 +50,11 @@ jobs:
         id: plan
         env:
           RESULTS: ${{ inputs.results }}
+          SCAN_JOBS: ${{ inputs.scan_jobs }}
           COMPONENTS: ${{ inputs.components }}
         run: |
           set -euo pipefail
-          jq -er --argjson components "$COMPONENTS" '
+          jq -er --argjson components "$COMPONENTS" --argjson scans "$SCAN_JOBS" '
             . as $jobs |
             ($components == {}) as $single |
             (if $single then {"docker-build":"."} else $components end) as $builds |
@@ -59,7 +65,9 @@ jobs:
             [$builds | to_entries[] |
               .key as $id | .value as $path |
               $jobs[$id] as $build |
-              $jobs[if $single then "trivy-image" else ($id | sub("^docker-build"; "scan")) end] as $scan |
+              (if $single then "trivy-image" else ($scans[$id] // ($id | sub("^docker-build"; "scan"))) end) as $scan_id |
+              if $id == $scan_id then error("scan job must be distinct from build") else . end |
+              $jobs[$scan_id] as $scan |
               if $build.result == "skipped" and $scan.result == "skipped" and
                  ($released | index($path) == null) and
                  ($path != "." or $jobs["release-please"].outputs.release_created != "true")
@@ -81,14 +89,61 @@ jobs:
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
       - name: Promote the scanned manifest digests
         id: publish
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Complete the conflict check for the whole batch before the first write.
+          declare -A seen
+          : > "$RUNNER_TEMP/approved.tsv"
           while IFS=$'\t' read -r ref tag; do
             [[ -n "$ref" ]] || continue
             image=${ref%@*}
-            docker buildx imagetools create -t "$image:$tag" -t "$image:latest" "$ref"
-            echo "Promoted $ref to $tag and latest"
+            digest=${ref#*@}
+            [[ -z "${seen[$image]:-}" && "$tag" != latest ]] || exit 1
+            seen[$image]=1
+            path=${image#ghcr.io/}
+            owner=${path%%/*}
+            package=${path#*/}
+            kind=orgs
+            if [[ "${OWNER_TYPE:-}" == User ]]; then kind=users; fi
+            gh api --paginate --slurp "/$kind/$owner/packages/container/${package//\//%2F}/versions?per_page=100" > "$RUNNER_TEMP/versions.json"
+            jq -e --arg tag "$tag" --arg digest "$digest" '
+              [ .[][] ] | length > 0 and
+              all(.[]; (.metadata.container.tags | type) == "array") and
+              all(.[] | select(.metadata.container.tags | index($tag)); .name == $digest)
+            ' "$RUNNER_TEMP/versions.json" >/dev/null || {
+              echo "::error::Cannot verify immutable $image:$tag or digest already differs"
+              exit 1
+            }
+            moving=no
+            if [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              newest=$(jq -r '.[][].metadata.container.tags[] | select(test("^v?[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' \
+                "$RUNNER_TEMP/versions.json" | sort -V | tail -1)
+              if [[ -z "$newest" || "$(printf '%s\n' "$newest" "${tag#v}" | sort -V | tail -1)" == "${tag#v}" ]]; then
+                moving=yes
+              fi
+            fi
+            printf '%s\t%s\t%s\n' "$ref" "$tag" "$moving" >> "$RUNNER_TEMP/approved.tsv"
           done < "$RUNNER_TEMP/promote.tsv"
+          while IFS=$'\t' read -r ref tag moving; do
+            image=${ref%@*}
+            tags=("$tag")
+            [[ "$moving" != yes ]] || tags+=(latest)
+            args=()
+            for name in "${tags[@]}"; do args+=(-t "$image:$name"); done
+            docker buildx imagetools create "${args[@]}" "$ref"
+            for name in "${tags[@]}"; do
+              for wait in 0 1 2 4 8; do
+                sleep "$wait"
+                actual=$(docker buildx imagetools inspect "$image:$name" --format '{{.Manifest.Digest}}' || :)
+                [[ "$actual" != "${ref#*@}" ]] || break
+              done
+              [[ "$actual" == "${ref#*@}" ]] || { echo "::error::Digest mismatch for $image:$name"; exit 1; }
+              echo "Verified $image:$name at $actual"
+            done
+          done < "$RUNNER_TEMP/approved.tsv"
       - name: Summary
         if: always()
         env:

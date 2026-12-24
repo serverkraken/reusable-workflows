@@ -159,7 +159,11 @@ func (s Service) renderCompare(ctx context.Context, req Request, lock domain.Onb
 		return
 	}
 	renderedPath := filepath.Join(scratch, "rendered")
-	if err := s.Renderer.Render(ctx, req.CatalogPath, renderedPath, profilePath, req.CurrentVersion, lock.RenderedAgainst); err != nil {
+	pin := req.CurrentVersion
+	if pin == "" {
+		pin = lock.CatalogVersion
+	}
+	if err := s.Renderer.Render(ctx, req.CatalogPath, renderedPath, profilePath, pin, lock.RenderedAgainst); err != nil {
 		res.RenderError = renderError("render-failed", err)
 		return
 	}

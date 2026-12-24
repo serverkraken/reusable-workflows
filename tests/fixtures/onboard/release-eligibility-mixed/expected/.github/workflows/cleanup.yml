@@ -4,16 +4,20 @@ on:
     - cron: '0 3 * * 0'
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
   cleanup-repo:
-    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v5
     with:
       package_name: "${{ github.event.repository.name }}"
   cleanup-repo-dev:
-    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v5
     with:
       package_name: "${{ github.event.repository.name }}-dev"
   cleanup-repo-worker:
-    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/cleanup-images.yml@v5
     with:
       package_name: "${{ github.event.repository.name }}-worker"

@@ -401,31 +401,22 @@ make_release_asset_without_binary() {
 # nutzt ebenfalls ein konkretes v4.3.0. Der Float-Zweig wurde nirgends
 # ausgefuehrt.
 
-# Antwort der Releases-API fuer den curl-Pfad hinterlegen. Der Dateiname ist
-# der basename der API-URL, weil das fake-curl genau danach nachschlaegt.
-stub_releases_api() {
-  cat > "$RELEASE_DIR/releases?per_page=100" <<'JSON'
-[
-  {"tag_name": "v5.0.0",       "draft": false, "prerelease": false},
-  {"tag_name": "v4.11.0-rc.1", "draft": false, "prerelease": true},
-  {"tag_name": "v4.10.0",      "draft": false, "prerelease": false},
-  {"tag_name": "v4.9.0",       "draft": false, "prerelease": false},
-  {"tag_name": "v4.3.0",       "draft": false, "prerelease": false}
-]
-JSON
+stub_refs() {
+  cat > "$FAKE_BIN/git" <<'STUB'
+#!/usr/bin/env bash
+[[ "$1" == ls-remote ]] || exit 1
+for pair in "a v4" "a v4.10.0" "b v4.9" "b v4.9.0" "c v4.11.0" "a v4.11.0-rc.1" "a v5.0.0"; do
+  read -r digit tag <<< "$pair"
+  printf '%040d refs/tags/%s\n' "$(printf %d "0x$digit")" "$tag"
+done
+STUB
+  chmod +x "$FAKE_BIN/git"
 }
 
-# Ein Test, vier Zusicherungen auf einmal:
-#   v4.10.0 statt v4.9.0   -> sort -V, nicht lexikalisch
-#   v4.11.0-rc.1 uebergangen -> `-` ist ein Prerelease (dieselbe Regel, die
-#                               semantic-release.yml beim Verschieben der
-#                               Float-Tags anwendet)
-#   v5.0.0 uebergangen      -> anderer Major
-#   version=v4.10.0         -> der Output nennt die AUFGELOESTE Version
-@test "GITHUB_ACTION_REF=v4 loest auf die hoechste stabile v4-Version auf" {
+@test "major alias ignores a later release awaiting promotion" {
   make_release_assets "v4.10.0" "amd64"
   install_fake_curl
-  stub_releases_api
+  stub_refs
   export SK_TEST_RELEASE_DIR="$RELEASE_DIR"
   export GITHUB_ACTION_REF="v4"
 
@@ -439,7 +430,7 @@ JSON
 @test "ein Minor-Float-Tag v4.9 loest innerhalb seines Minors auf" {
   make_release_assets "v4.9.0" "amd64"
   install_fake_curl
-  stub_releases_api
+  stub_refs
   export SK_TEST_RELEASE_DIR="$RELEASE_DIR"
   export GITHUB_ACTION_REF="v4.9"
 
@@ -454,7 +445,7 @@ JSON
 @test "eine konkrete Version wird nicht aufgeloest" {
   make_release_assets "v4.3.0" "amd64"
   install_fake_curl
-  stub_releases_api
+  stub_refs
   export SK_TEST_RELEASE_DIR="$RELEASE_DIR"
   export GITHUB_ACTION_REF="v4.3.0"
 
@@ -469,7 +460,7 @@ JSON
 # Asset-Namen zu bauen, den es nicht gibt.
 @test "ein Float-Tag ohne passendes Release scheitert mit klarer Meldung" {
   install_fake_curl
-  stub_releases_api
+  stub_refs
   export SK_TEST_RELEASE_DIR="$RELEASE_DIR"
   export GITHUB_ACTION_REF="v9"
 
@@ -477,4 +468,24 @@ JSON
 
   [ "$status" -ne 0 ]
   [[ "$output" == *"floating tag with no matching release"* ]] || { echo "$output"; false; }
+}
+
+@test "refusing an ambiguous alias leaves the previous binary intact" {
+  stub_refs
+  echo 'printf "%040d refs/tags/v4.8.0\\n" 10' >> "$FAKE_BIN/git"
+  export INPUT_VERSION=v4
+  run bash "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"uniquely resolve"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "missing assets never fall forward to a different tag" {
+  stub_refs
+  install_fake_curl
+  make_release_assets "v4.11.0" amd64
+  export SK_TEST_RELEASE_DIR="$RELEASE_DIR" INPUT_VERSION=v4
+  run bash "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [ ! -s "$GITHUB_OUTPUT" ]
 }

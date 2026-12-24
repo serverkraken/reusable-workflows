@@ -91,6 +91,7 @@ concurrency:
   # across multiple callers (e.g. catalog-release + a hypothetical doc-release).
   group: semantic-release-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   release:
@@ -228,14 +229,47 @@ jobs:
             echo "ok: ${p}/go.mod present, no replace, module path fits (HEAD ${target})"
           done
 
+      - name: Bind publication to the verified release PR
+        id: candidate
+        if: github.event_name == 'workflow_run' && !inputs.dry_run && !inputs.release_pr_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]]
+          jq -e --arg sha "$EXPECTED" --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" '
+            .workflow_run | .event == "push" and .head_repository.full_name == $repo and
+            .head_branch == $branch and .head_sha == $sha and .status == "completed" and
+            .conclusion == "success"' "$GITHUB_EVENT_PATH" >/dev/null
+          git merge-base --is-ancestor "$EXPECTED" HEAD
+          # Never let a late push result release a subsequently merged PR.
+          # No candidate means maintenance only, even if a merge races this read.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues?state=closed&labels=autorelease%3A%20pending&per_page=100" > "$RUNNER_TEMP/pending.json"
+          pending=$(jq -er '[.[][] | select(.pull_request.merged_at != null) | .number] |
+            if length > 1 then error("multiple pending releases require reconciliation")
+            else first // 0 end' "$RUNNER_TEMP/pending.json")
+          if [[ "$pending" == 0 ]]; then
+            echo "maintain=true" >> "$GITHUB_OUTPUT"
+            echo "No merged candidate. Maintaining the release PR only."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$pending" |
+            jq -e --arg sha "$EXPECTED" --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" '
+              .merged and .merge_commit_sha == $sha and .base.repo.full_name == $repo and
+              .base.ref == $branch and .head.repo.full_name == $repo' >/dev/null
+          echo "Verified release PR #$pending at $EXPECTED"
+          echo "maintain=false" >> "$GITHUB_OUTPUT"
+
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         id: release
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: ${{ inputs.release_please_config }}
           manifest-file: ${{ inputs.release_please_manifest }}
-          skip-github-release: ${{ inputs.dry_run || inputs.release_pr_only }}
-          skip-github-pull-request: ${{ inputs.dry_run }}
+          skip-github-release: ${{ inputs.dry_run || inputs.release_pr_only || steps.candidate.outputs.maintain == 'true' }}
+          skip-github-pull-request: ${{ inputs.dry_run || steps.candidate.outputs.maintain == 'false' }}
 
       # release-please-action emits one output per released path with a
       # `<path>--` prefix (and, for the root package ".", the bare names).

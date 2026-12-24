@@ -8,6 +8,7 @@ setup() {
   for step in platforms paths; do
     python3 tests/shell/lib/extract-run-body.py .github/workflows/docker-build.yml "$step" > "$RUNNER_TEMP/$step"
   done
+  export SCAN_JOBS='{}'
   export COMPONENTS='{"docker-build-one":"one","docker-build-two":"two"}'
   export RESULTS
   RESULTS=$(jq -nc '
@@ -18,9 +19,17 @@ setup() {
      "scan-one":{result:"success"},"scan-two":{result:"success"}}')
   cat > "$RUNNER_TEMP/docker" <<'STUB'
 #!/usr/bin/env bash
-echo "$*" >> "$RUNNER_TEMP/calls"
+if [[ "$3" == inspect ]]; then
+  printf 'sha256:%064d\n' 0 | tr 0 a
+else
+  echo "$*" >> "$RUNNER_TEMP/calls"
+fi
 STUB
-  chmod +x "$RUNNER_TEMP/docker"
+  cat > "$RUNNER_TEMP/gh" <<'STUB'
+#!/usr/bin/env bash
+jq -nc --arg tag "${EXISTING:-sk-scan}" --arg sha "${EXISTING_DIGEST:-a}" '[[{name:("sha256:"+($sha*64)),metadata:{container:{tags:[$tag]}}}]]'
+STUB
+  chmod +x "$RUNNER_TEMP/docker" "$RUNNER_TEMP/gh"
   export PATH="$RUNNER_TEMP:$PATH"
 }
 
@@ -120,4 +129,22 @@ STUB
     run bash "$RUNNER_TEMP/assert"
     [ "$status" -ne 0 ]
   done
+}
+
+@test "late releases retain their immutable tag and never roll latest back" {
+  bash "$RUNNER_TEMP/plan"
+  for tag in v2.0.0 v1.2.0 v1.0.0; do
+    : > "$RUNNER_TEMP/calls"
+    EXISTING="$tag" bash "$RUNNER_TEMP/publish"
+    [ "$(wc -l < "$RUNNER_TEMP/calls")" -eq 2 ]
+    if [[ "$tag" == v1.0.0 ]]; then
+      grep -q ':latest' "$RUNNER_TEMP/calls"
+    else
+      ! grep -q ':latest' "$RUNNER_TEMP/calls"
+    fi
+  done
+  : > "$RUNNER_TEMP/calls"
+  run env EXISTING=v1.0.0 EXISTING_DIGEST=b bash "$RUNNER_TEMP/publish"
+  [ "$status" -ne 0 ]
+  [ ! -s "$RUNNER_TEMP/calls" ]
 }

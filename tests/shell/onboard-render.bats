@@ -33,7 +33,7 @@ seed_profile() {
 
 @test "render: single-service produces 6 expected files + lock" {
   seed_profile "go-repo"
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 0 ]
   [ -f "$TARGET/.github/workflows/ci.yml" ]
   [ -f "$TARGET/.github/workflows/release.yml" ]
@@ -46,7 +46,7 @@ seed_profile() {
 
 @test "render: lock file enumerates all rendered paths" {
   seed_profile "go-repo"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   files=$(jq -r '.files | keys[]' "$TARGET/.github/onboard.lock.json" | sort)
   expected=".github/workflows/ci.yml
 .github/workflows/cleanup.yml
@@ -59,21 +59,21 @@ release-please-config.json"
 
 @test "render: lock file catalog_version matches pin argument" {
   seed_profile "go-repo"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v3.1.4"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   v=$(jq -r '.catalog_version' "$TARGET/.github/onboard.lock.json")
-  [ "$v" = "v3.1.4" ]
+  [ "$v" = "v5" ]
 }
 
 @test "render: lock file schema_version is 1" {
   seed_profile "go-repo"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   v=$(jq -r '.schema_version' "$TARGET/.github/onboard.lock.json")
   [ "$v" = "1" ]
 }
 
 @test "render: lock file files map contains sha256 hashes" {
   seed_profile "go-repo"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   ci_hash=$(jq -r '.files[".github/workflows/ci.yml"]' "$TARGET/.github/onboard.lock.json")
   [[ "$ci_hash" =~ ^sha256:[a-f0-9]{64}$ ]]
 }
@@ -91,8 +91,8 @@ release-please-config.json"
 
 @test "render: pin is substituted into release.yml" {
   seed_profile "go-repo"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v3.2.1"
-  grep -q "semantic-release.yml@v3.2.1" "$TARGET/.github/workflows/release.yml"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
+  grep -q "semantic-release.yml@v5" "$TARGET/.github/workflows/release.yml"
 }
 
 # ---- Variant-aware rendering (3.4) ----
@@ -104,15 +104,15 @@ release-please-config.json"
 # callers; the renderer must not reach for it.
 @test "render: multi-image service produces one build+scan pair per image" {
   seed_profile "multi-dockerfile"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   local wf="$TARGET/.github/workflows/release.yml"
   refute_grep -q "docker-build-multi" "$wf"
-  grep -q "docker-build.yml@v2" "$wf"
+  grep -q "docker-build.yml@v5" "$wf"
   # multi-dockerfile ships Dockerfile ($REPO) and Dockerfile.worker
   # (custom-worker); both must build AND scan, under valid job ids.
   [ "$(grep -cE '^  docker-build-[A-Za-z0-9_-]+:$' "$wf")" -eq 2 ]
   [ "$(grep -cE '^  scan-[A-Za-z0-9_-]+:$' "$wf")" -eq 2 ]
-  [ "$(grep -c "trivy-image.yml@v2" "$wf")" -eq 2 ]
+  [ "$(grep -c "trivy-image.yml@v5" "$wf")" -eq 2 ]
   # A `$` in an image name would produce an invalid job id and would also be
   # rewritten by the $REPO substitution into a slash-bearing string.
   refute_grep -qE '^  (docker-build|scan)[^:]*\$' "$wf"
@@ -120,21 +120,21 @@ release-please-config.json"
 
 @test "render: library-go has no docker job" {
   seed_profile "library-go"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   refute_grep -q "docker-build" "$TARGET/.github/workflows/release.yml"
   refute_grep -q "trivy-image" "$TARGET/.github/workflows/release.yml"
 }
 
 @test "render: cli-go-with-goreleaser includes goreleaser job" {
   seed_profile "cli-go-with-goreleaser"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
-  grep -q "goreleaser.yml@v2" "$TARGET/.github/workflows/release.yml"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
+  grep -q "goreleaser.yml@v5" "$TARGET/.github/workflows/release.yml"
 }
 
 @test "render: service-with-helm includes helm-publish job" {
   seed_profile "service-with-helm"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
-  grep -q "helm-publish.yml@v2" "$TARGET/.github/workflows/release.yml"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
+  grep -q "helm-publish.yml@v5" "$TARGET/.github/workflows/release.yml"
   grep -q 'chart_path: "charts/svc"' "$TARGET/.github/workflows/release.yml"
 }
 
@@ -142,14 +142,14 @@ release-please-config.json"
 
 @test "render: monorepo-go produces release-please-config.json with packages map" {
   seed_profile "monorepo-go"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   pkgs=$(jq -r '.packages | keys | sort | join(",")' "$TARGET/release-please-config.json")
   [ "$pkgs" = "services/api,services/worker" ]
 }
 
 @test "render: monorepo-go release.yml has per-component docker-build jobs" {
   seed_profile "monorepo-go"
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   grep -q "docker-build-services-api:" "$TARGET/.github/workflows/release.yml"
   grep -q "docker-build-services-worker:" "$TARGET/.github/workflows/release.yml"
 }
@@ -175,7 +175,7 @@ golden_check() {
     jq --argjson t "$GOLDEN_TOPICS" '.topics = $t' "$target/_profile.json" > "$target/_profile.tmp" \
       && mv "$target/_profile.tmp" "$target/_profile.json"
   fi
-  "$RENDER" "$REPO_ROOT" "$target" "$target/_profile.json" "v2"
+  "$RENDER" "$REPO_ROOT" "$target" "$target/_profile.json" "v5"
   rm "$target/_profile.json"
 
   local lock="$target/.github/onboard.lock.json"
@@ -497,7 +497,7 @@ render_ci_for_profile() {
   printf '%s' "$profile_json" > "$profile"
   mkdir -p "$target"
   bash "$BATS_TEST_DIRNAME/../../scripts/onboard-render.sh" \
-    "$BATS_TEST_DIRNAME/../.." "$target" "$profile" "v5" >&2
+    "$BATS_TEST_DIRNAME/../.." "$target" "$profile" "v5" >&2 || return 1
   echo "$target/.github/workflows/ci.yml"
 }
 
@@ -507,7 +507,7 @@ render_release_for_profile() {
   mkdir -p "$target"
   printf '%s' "$profile" > "$target/_profile.json"
   "$BATS_TEST_DIRNAME/../../scripts/onboard-render.sh" \
-    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2
+    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2 || return 1
   echo "$target/.github/workflows/release.yml"
 }
 
@@ -517,7 +517,7 @@ render_cleanup_for_profile() {
   mkdir -p "$target"
   printf '%s' "$profile" > "$target/_profile.json"
   "$BATS_TEST_DIRNAME/../../scripts/onboard-render.sh" \
-    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2
+    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2 || return 1
   echo "$target/.github/workflows/cleanup.yml"
 }
 
@@ -527,7 +527,7 @@ render_prerelease_for_profile() {
   mkdir -p "$target"
   printf '%s' "$profile" > "$target/_profile.json"
   "$BATS_TEST_DIRNAME/../../scripts/onboard-render.sh" \
-    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2
+    "$BATS_TEST_DIRNAME/../.." "$target" "$target/_profile.json" "v5" >&2 || return 1
   echo "$target/.github/workflows/prerelease.yml"
 }
 
@@ -537,7 +537,7 @@ render_prerelease_for_profile() {
     "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
     "components": [{"path": ".", "languages": ["go"], "primary_language": "go",
       "release_please_type": "go", "role": "service",
-      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived"}],
+      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived","release_eligible":true}],
       "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
     "legacy_ci": [], "warnings": []
   }')
@@ -550,7 +550,7 @@ render_prerelease_for_profile() {
     "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
     "components": [{"path": ".", "languages": ["go"], "primary_language": "go",
       "release_please_type": "go", "role": "service", "cgo": false,
-      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived"}],
+      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived","release_eligible":true}],
       "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
     "legacy_ci": [], "warnings": []
   }')
@@ -566,7 +566,7 @@ render_prerelease_for_profile() {
     "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
     "components": [{"path": ".", "languages": ["go"], "primary_language": "go",
       "release_please_type": "go", "role": "service", "cgo": true,
-      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived"}],
+      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived","release_eligible":true}],
       "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
     "legacy_ci": [], "warnings": []
   }')
@@ -580,7 +580,7 @@ render_prerelease_for_profile() {
     "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
     "components": [{"path": ".", "languages": ["python"], "primary_language": "python",
       "release_please_type": "python", "role": "service",
-      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived"}],
+      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived","release_eligible":true}],
       "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
     "legacy_ci": [], "warnings": []
   }')
@@ -597,7 +597,7 @@ render_prerelease_for_profile() {
     "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
     "components": [{"path": ".", "languages": ["python"], "primary_language": "python",
       "release_please_type": "python", "role": "service",
-      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived"}],
+      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived","release_eligible":true}],
       "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
     "legacy_ci": [], "warnings": []
   }')
@@ -610,7 +610,7 @@ render_prerelease_for_profile() {
     "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
     "components": [{"path": ".", "languages": ["rust"], "primary_language": "rust",
       "release_please_type": "rust", "role": "service",
-      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived"}],
+      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived","release_eligible":true}],
       "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
     "legacy_ci": [], "warnings": []
   }')
@@ -623,7 +623,7 @@ render_prerelease_for_profile() {
     "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
     "components": [{"path": ".", "languages": ["rust"], "primary_language": "rust",
       "release_please_type": "rust", "role": "service",
-      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived"}],
+      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived","release_eligible":true}],
       "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
     "legacy_ci": [], "warnings": []
   }')
@@ -728,7 +728,7 @@ render_prerelease_for_profile() {
     "components": [
       {"path": "services/api", "languages": ["go"], "primary_language": "go",
        "release_please_type": "go", "role": "service",
-       "dockerfiles": [{"path":"services/api/Dockerfile","image_name":"$REPO-api","image_name_source":"derived"}],
+       "dockerfiles": [{"path":"services/api/Dockerfile","image_name":"$REPO-api","image_name_source":"derived","release_eligible":true}],
        "release_signals": {"goreleaser_config": null, "chart_yaml": null}},
       {"path": "charts/web", "languages": ["helm"], "primary_language": "helm",
        "release_please_type": "helm", "role": "chart",
@@ -746,7 +746,7 @@ render_prerelease_for_profile() {
     "default_branch": "main", "current_version": "0.1.0", "monorepo": false,
     "components": [{"path": ".", "languages": ["node"], "primary_language": "node",
       "release_please_type": "node", "role": "service",
-      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived"}],
+      "dockerfiles": [{"path":"Dockerfile","image_name":"$REPO","image_name_source":"derived","release_eligible":true}],
       "release_signals": {"goreleaser_config": null, "chart_yaml": null}}],
     "legacy_ci": [],
     "warnings": [{"code":"no_lint_test_atom","primary_language":"node","message":"no lint/test atom for primary_language=node; rendered ci.yml will fall back to secscan only"}]
@@ -1318,9 +1318,9 @@ e2e_profile_with() {
 @test "render: lock rendered_against defaults to pin when env unset" {
   seed_profile "go-repo"
   unset RENDERED_AGAINST
-  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v3.1.4"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   v=$(jq -r '.rendered_against' "$TARGET/.github/onboard.lock.json")
-  [ "$v" = "v3.1.4" ]
+  [ "$v" = "v5" ]
 }
 
 @test "render: lock rendered_against uses RENDERED_AGAINST env when set" {
@@ -1359,11 +1359,11 @@ e2e_profile_with() {
 
 @test "render: ci-android.yml emitted for flutter app with android dir" {
   seed_profile "flutter-app"
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 0 ]
   [ -f "$TARGET/.github/workflows/ci-android.yml" ]
   grep -q "build-flutter-root:" "$TARGET/.github/workflows/ci-android.yml"
-  grep -q "build-flutter-android.yml@v2" "$TARGET/.github/workflows/ci-android.yml"
+  grep -q "build-flutter-android.yml@v5" "$TARGET/.github/workflows/ci-android.yml"
   [[ "$(<"$TARGET/.github/workflows/ci-android.yml")" == *'ci-android / summary'* ]]
   actionlint "$TARGET/.github/workflows/ci-android.yml"
   lock_entry=$(jq -r '.files[".github/workflows/ci-android.yml"]' "$TARGET/.github/onboard.lock.json")
@@ -1372,7 +1372,7 @@ e2e_profile_with() {
 
 @test "render: ci-android.yml omitted for flutter package without android dir" {
   seed_profile "flutter-package"
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 0 ]
   [ ! -f "$TARGET/.github/workflows/ci-android.yml" ]
   lock_entry=$(jq -r '.files[".github/workflows/ci-android.yml"] // "absent"' "$TARGET/.github/onboard.lock.json")
@@ -1381,7 +1381,7 @@ e2e_profile_with() {
 
 @test "render: ci-android.yml omitted for non-flutter profile" {
   seed_profile "go-repo"
-  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v2"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" "v5"
   [ "$status" -eq 0 ]
   [ ! -f "$TARGET/.github/workflows/ci-android.yml" ]
 }

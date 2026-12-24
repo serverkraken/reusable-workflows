@@ -81,6 +81,10 @@ on:
     - cron: '0 3 * * 0'
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
 {{- if $bare }}
   cleanup:

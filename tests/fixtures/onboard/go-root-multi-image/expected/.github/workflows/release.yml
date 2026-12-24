@@ -1,6 +1,8 @@
 name: release
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
     branches: ["main"]
   workflow_dispatch: {}
 
@@ -17,7 +19,16 @@ permissions:
 
 jobs:
   release-please:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_sha == github.sha &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)
     uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5
+    with:
+      release_pr_only: ${{ github.event_name != 'workflow_run' }}
     secrets: inherit
 
   docker-build-tools:
@@ -153,6 +164,7 @@ jobs:
       contents: read
       packages: write
     with:
+      dependency_build: true
       chart_path: "charts/demo"
       oci_registry: ghcr.io/go-root-multi-image/charts
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['charts/demo'].tag_name }}"

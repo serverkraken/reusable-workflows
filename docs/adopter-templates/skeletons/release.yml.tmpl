@@ -17,7 +17,9 @@
 {{- $mono := .profile.monorepo -}}
 name: release
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
     {{- /* Gequotet, und zwar per strings.Quote statt per Literal-
          Anfuehrungszeichen wie an den uebrigen Interpolationen.
 
@@ -57,7 +59,16 @@ permissions:
 {{- range .profile.components }}{{ range .dockerfiles }}{{ if .release_eligible }}{{ $hasImages = true }}{{ end }}{{ end }}{{ end }}
 jobs:
   release-please:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_sha == github.sha &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)
     uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@{{ $pin }}
+    with:
+      release_pr_only: {{`${{ github.event_name != 'workflow_run' }}`}}
     secrets: inherit
 {{ range $i, $c := .profile.components }}
 {{- /* Job-ID-sicher: GitHub erlaubt nur [A-Za-z0-9_-]. Ein Pfad wie
@@ -241,6 +252,7 @@ jobs:
     if: {{ $gate }}
     uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@{{ $pin }}
     with:
+      dependency_build: true
       chart_path: "{{ path.Dir $c.release_signals.chart_yaml }}"
       oci_registry: ghcr.io/{{ $.profile.target_repo }}/charts
       # Checkout the released tag, not the triggering event's SHA: with
@@ -265,6 +277,7 @@ jobs:
       contents: read
       packages: write
     with:
+      dependency_build: true
       chart_path: "{{ $c.path }}"
       oci_registry: ghcr.io/{{ index (strings.Split "/" $.profile.target_repo) 0 }}/charts
       ref: "{{ $ref }}"

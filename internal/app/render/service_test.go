@@ -29,6 +29,8 @@ type fakeTemplates struct {
 	noWrite  bool
 }
 
+func (*fakeTemplates) CheckCallers(context.Context, string, string) error { return nil }
+
 func (f *fakeTemplates) Execute(_ context.Context, templatePath, outputPath, contextPath string) error {
 	if filepath.Base(templatePath) == f.errFor {
 		return errors.New("template execution failed")

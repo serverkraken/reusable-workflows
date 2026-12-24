@@ -10,7 +10,7 @@ concurrency:
 
 jobs:
   secscan:
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -29,7 +29,7 @@ jobs:
     secrets: inherit
 
   kube-validate:
-    uses: serverkraken/reusable-workflows/.github/workflows/kube-validate.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/kube-validate.yml@v5
     permissions:
       contents: read
     with:
@@ -39,7 +39,7 @@ jobs:
       sops: true
     secrets: inherit
   kube-lint:
-    uses: serverkraken/reusable-workflows/.github/workflows/kube-lint.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/kube-lint.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -48,7 +48,7 @@ jobs:
       config_path: .kube-linter.yaml
     secrets: inherit
   secret-scan:
-    uses: serverkraken/reusable-workflows/.github/workflows/secret-scan.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/secret-scan.yml@v5
     permissions:
       contents: read
       security-events: write

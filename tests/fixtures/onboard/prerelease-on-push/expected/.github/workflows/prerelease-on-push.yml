@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-build.yml@v5
     permissions:
       contents: read
       packages: write
@@ -21,7 +21,7 @@ jobs:
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
   scan:
     needs: build
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-image.yml@v5
     permissions:
       contents: read
       security-events: write

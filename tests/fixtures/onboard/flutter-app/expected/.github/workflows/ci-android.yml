@@ -62,7 +62,7 @@ jobs:
   build-flutter-root:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.paths), '.')
-    uses: serverkraken/reusable-workflows/.github/workflows/build-flutter-android.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/build-flutter-android.yml@v5
     with:
       working_directory: "."
     secrets: inherit
@@ -76,13 +76,19 @@ jobs:
     permissions: {}
     steps:
       - name: Verify the selected builds
+        id: verify
         env:
+          JOBS: >-
+            {"build-flutter-root":"."}
           RESULTS: ${{ toJSON(needs) }}
           PATHS: ${{ needs.scope.outputs.paths }}
         run: |
           set -euo pipefail
-          jq -e --argjson paths "$PATHS" '
+          jq -e --argjson paths "$PATHS" --argjson jobs "$JOBS" '
             .scope.result == "success" and
-            (del(.scope) | all(.[]; .result == "success" or .result == "skipped")) and
-            (del(.scope) | [.[] | select(.result == "success")] | length == ($paths | length))
+            ($paths | type == "array") and (($paths | length) == ($paths | unique | length)) and
+            (($paths - [$jobs[]]) == []) and
+            (del(.scope) | keys == ($jobs | keys) and
+              all(to_entries[]; .key as $id |
+                .value.result == (if $paths | index($jobs[$id]) then "success" else "skipped" end)))
           ' <<< "$RESULTS"
