@@ -54,9 +54,9 @@ jobs:
     secrets: inherit
 
   summary:
-    name: "ci / summary"
+    name: "${{ contains(needs.*.result, 'cancelled') && 'ci / cancelled' || 'ci / summary' }}"
     needs: [secscan, lint-go-services-api, test-go-services-api, lint-helm-charts-web, helm-publish-dryrun-charts-web]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

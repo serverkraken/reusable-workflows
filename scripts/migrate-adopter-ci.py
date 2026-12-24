@@ -100,6 +100,21 @@ def migrate(path, source, release, branch):
     jobs = w["jobs"]
     if path.stem == "ci":
         if "pull_request" in w["on"] and "concurrency" not in w:
+            # A queued always() job can hold the PR group after cancellation.
+            # Only change the known same-repository comment job. Never disable
+            # cleanup or silently skip a required check in an unknown caller.
+            report_if = "${{ always() && github.event.pull_request.head.repo.full_name == github.repository }}"
+            for name, job in jobs.items():
+                condition = job.get("if", "")
+                if not re.search(r"\balways\s*\(", condition, re.I):
+                    continue
+                require(
+                    name == "bericht" and condition == report_if,
+                    f"review cancellation of {name} before adding PR concurrency",
+                )
+                updated = report_if.replace("always()", "always() && !cancelled()")
+                s = jobedit(s, name, lambda body: body.replace(report_if, updated, 1))
+                require(load(s)["jobs"][name]["if"] == updated, "unexpected report layout")
             s = s.replace("\njobs:\n", "\n" + GROUP + "jobs:\n", 1)
         if release:
             require(w["name"] == "ci")

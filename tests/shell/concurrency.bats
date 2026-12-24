@@ -28,7 +28,7 @@ setup() {
 
 @test "Reports for one path with distinct slugs have independent groups" {
   for atom in lint-shell secret-scan kube-lint trivy-fs test-bats; do
-    grep '^  group:.*inputs.report_slug' ".github/workflows/$atom.yml" || return 1
+    [[ "$(yq -r '.concurrency.group' ".github/workflows/$atom.yml")" == *'inputs.report_slug'* ]] || return 1
   done
 }
 
@@ -75,6 +75,28 @@ STUB
   done
 }
 
+@test "read-only atoms isolate two PRs and never drop any of three independent main runs" {
+  python3 - <<'PY'
+import json, subprocess
+from pathlib import Path
+atoms = ("build-flutter-android crowdsec-test e2e-kind helm-render kube-lint kube-validate "
+         "lint-flutter lint-go lint-helm lint-python lint-rust lint-shell mise-run secret-scan "
+         "test-bats test-flutter test-go test-python test-rust tofu-validate trivy-fs trivy-image")
+for atom in atoms.split():
+    file = Path(".github/workflows") / (atom + ".yml")
+    policy = json.loads(subprocess.check_output(["yq", "-o=json", ".concurrency", file]))
+    assert policy["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}", file
+    group = policy["group"]
+    assert "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}" in group, file
+    def key(pr, run, workflow="ci"):
+        return (group.replace("${{ github.workflow }}", workflow)
+                     .replace("${{ github.event_name }}", "pull_request" if pr else "push")
+                     .replace("${{ github.event.pull_request.number || github.run_id }}", str(pr or run)))
+    assert key(1, 21) == key(1, 22) == key(1, 23)
+    assert len({key(1, 21), key(2, 22), key(1, 23, "e2e"), *(key(None, n) for n in (1, 2, 3))}) == 6
+PY
+}
+
 @test "generated CI cancels only the same PR and requires every rendered job" {
   python3 - <<'PY'
 from pathlib import Path
@@ -92,7 +114,8 @@ for f in files:
     jobs = data["jobs"]
     summary = jobs.pop("summary")
     assert set(summary["needs"]) == set(jobs) and len(summary["needs"]) == len(jobs), f
-    assert summary["name"] == "ci / summary" and summary["if"] == "always()"
+    assert summary["name"] == "${{ contains(needs.*.result, 'cancelled') && 'ci / cancelled' || 'ci / summary' }}", f
+    assert summary["if"] == "always() && !cancelled()", f
 for result in ("success", "failure", "cancelled", "skipped"):
     needs = {key: {"result": "success"} for key in jobs}
     needs["secscan"]["result"] = result
@@ -100,6 +123,17 @@ for result in ("success", "failure", "cancelled", "skipped"):
                           env=dict(os.environ,RESULTS=json.dumps(needs)))
     assert (proc.returncode == 0) == (result == "success")
 PY
+}
+
+@test "cancelled revisions cannot leave a required summary waiting behind superseded jobs" {
+  for f in .github/workflows/{validate,self-ci,integration}.yml \
+      tests/fixtures/onboard/flutter-app/expected/.github/workflows/ci-android.yml; do
+    [ "$(yq -r '.jobs.summary.if' "$f")" = 'always() && !cancelled()' ]
+    name=$(yq -r '.jobs.summary.name' "$f")
+    [[ "$name" == *"contains(needs.*.result, 'cancelled')"*" / cancelled"*" / summary"* ]]
+  done
+  # The release fixture must still be removed on cancellation.
+  [ "$(yq -r '.jobs.cleanup-flutter-release.if' .github/workflows/integration.yml)" = "always() && needs.scope.outputs.mode == 'full'" ]
 }
 
 @test "independent cleanup targets and implicit package defaults have stable lock keys" {

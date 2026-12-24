@@ -62,7 +62,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: mise-run-${{ github.workflow }}-${{ github.ref }}-${{ inputs.working_directory }}-${{ inputs.tasks }}
+  group: mise-run-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}-${{ inputs.working_directory }}-${{ inputs.tasks }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

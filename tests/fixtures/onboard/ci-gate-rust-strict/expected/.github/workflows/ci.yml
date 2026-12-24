@@ -61,9 +61,9 @@ jobs:
       tasks: '["ci-repo"]'
 
   summary:
-    name: "ci / summary"
+    name: "${{ contains(needs.*.result, 'cancelled') && 'ci / cancelled' || 'ci / summary' }}"
     needs: [secscan, lint-rust-root, test-rust-root, shellcheck, mise-ci]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

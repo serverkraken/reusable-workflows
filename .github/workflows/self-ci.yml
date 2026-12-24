@@ -1266,7 +1266,7 @@ jobs:
   #       Branch-protection will require ONLY this check. Failure-path tests
   #       moved to failure-paths-nightly.yml (Phase 9.5) — not exercised here.
   summary:
-    name: "${{ github.event.pull_request.draft && 'self-ci / draft' || 'self-ci / summary' }}"
+    name: "${{ contains(needs.*.result, 'cancelled') && 'self-ci / cancelled' || github.event.pull_request.draft && 'self-ci / draft' || 'self-ci / summary' }}"
     needs:
       - scope
       - lint-go-happy
@@ -1311,7 +1311,7 @@ jobs:
       - lint-flutter-codegen
       - test-flutter-happy
       - build-flutter-android-happy
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -95,9 +95,9 @@ jobs:
 {{- end }}
 
   summary:
-    name: {{`"${{ github.event.pull_request.draft && 'ci-android / draft' || 'ci-android / summary' }}"`}}
+    name: {{`"${{ contains(needs.*.result, 'cancelled') && 'ci-android / cancelled' || github.event.pull_request.draft && 'ci-android / draft' || 'ci-android / summary' }}"`}}
     needs: [{{ join $checks ", " }}]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
