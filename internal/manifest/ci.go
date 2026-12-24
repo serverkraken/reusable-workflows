@@ -16,6 +16,8 @@ type CI struct {
 	// MiseTask nennt die mise-Task, die das Atom aufruft. Leer heisst: nicht
 	// gesetzt.
 	MiseTask string
+	// IntegrationTask is separate from the mandatory checks of every revision.
+	IntegrationTask string
 	// CoverageThreshold ist nil, solange der Schluessel fehlt. Null ist eine
 	// gueltige Schwelle und darf nicht mit "fehlt" verwechselt werden.
 	CoverageThreshold *int
@@ -60,7 +62,7 @@ var (
 // decodeCI liest und prueft den Block `ci`. Jede Verletzung nennt die Zeile
 // im Manifest und das Feld, damit der Adopter sie dort findet.
 func decodeCI(n *Node) (*CI, error) {
-	if err := allowKeys(n, "atoms", "mise_task", "coverage_threshold", "shell_paths", "tools_from_mise", "cargo_workspace", "cargo_locked", "cargo_all_targets", "cargo_include_dependencies"); err != nil {
+	if err := allowKeys(n, "atoms", "mise_task", "integration_task", "coverage_threshold", "shell_paths", "tools_from_mise", "cargo_workspace", "cargo_locked", "cargo_all_targets", "cargo_include_dependencies"); err != nil {
 		return nil, err
 	}
 	an, ok := n.Map["atoms"]
@@ -93,6 +95,13 @@ func decodeCI(n *Node) (*CI, error) {
 	}
 	if ci.MiseTask != "" && !miseTaskRe.MatchString(ci.MiseTask) {
 		return nil, fmt.Errorf("line %d: ci.mise_task must match %s, got %q", n.Map["mise_task"].Line, miseTaskPattern, ci.MiseTask)
+	}
+
+	if ci.IntegrationTask, err = optionalString(n, "integration_task"); err != nil {
+		return nil, err
+	}
+	if task := ci.IntegrationTask; task != "" && (!miseTaskRe.MatchString(task) || task == ci.MiseTask || (task == "ci" && ci.MiseTask == "")) {
+		return nil, fmt.Errorf("line %d: ci.integration_task must be a valid task distinct from the mandatory mise task", n.Map["integration_task"].Line)
 	}
 
 	if cv, ok := n.Map["coverage_threshold"]; ok {

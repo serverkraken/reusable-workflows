@@ -30,10 +30,14 @@
      gerendert. */ -}}
 {{- $sep := "\n" -}}
 {{- $charts := coll.Slice -}}
+{{- $integration := index $ci "integration_task" | default "" -}}
 {{- $required := coll.Slice -}}
 name: ci
 on:
   pull_request:
+{{- if $integration }}
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+{{- end }}
   push:
     branches: [{{ index .profile "default_branch" | default "main" | strings.Quote }}]
 
@@ -365,6 +369,131 @@ jobs:
     with:
       tasks: '["{{ index $ci "mise_task" | default "ci" }}"]'
 {{- end }}
+{{- if $integration }}
+{{- $required = coll.Append "secret-scan" $required }}
+{{- $required = coll.Append "scope" $required }}
+{{- $required = coll.Append "begin" $required }}
+{{- $required = coll.Append "mise-integration" $required }}
+
+  secret-scan:
+    uses: serverkraken/reusable-workflows/.github/workflows/secret-scan.yml@{{ $pin }}
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    secrets: inherit
+
+  begin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Mark integration pending on every PR revision
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: {{`${{ github.token }}`}}
+          SHA: {{`${{ github.event.pull_request.head.sha }}`}}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f context=ci-integration \
+            -f state=pending -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - name: Full regression on push
+        if: github.event_name == 'push'
+        run: echo "Full regression"
+
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      scope: {{`${{ steps.select.outputs.scope }}`}}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select integration scope
+        id: select
+        env:
+          BASE: {{`${{ github.event.pull_request.base.sha }}`}}
+          BRANCH: {{`${{ github.event.repository.default_branch }}`}}
+          DRAFT: {{`${{ github.event.pull_request.draft }}`}}
+          GH_TOKEN: {{`${{ github.token }}`}}
+        shell: python
+        run: |
+          import json, os, re, subprocess
+          from urllib.parse import urlencode
+
+          def read(*args):
+              return subprocess.check_output(args)
+
+          def version(raw):
+              pattern = rb'\s*\{\s*"\."\s*:\s*"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"\s*\}\s*'
+              return tuple(map(int, re.fullmatch(pattern, raw).groups()))
+
+          def verified_metadata():
+              base, repo, branch = (os.environ[k] for k in ("BASE", "GITHUB_REPOSITORY", "BRANCH"))
+              if not re.fullmatch("[0-9a-f]{40}", base) or read("git", "rev-parse", "HEAD^1").decode().strip() != base:
+                  return False
+              manifest, changelog = ".release-please-manifest.json", "CHANGELOG.md"
+              if read("git", "diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--") != b"M\0.release-please-manifest.json\0M\0CHANGELOG.md\0":
+                  return False
+              for ref in (base, "HEAD"):
+                  modes = read("git", "ls-tree", ref, "--", manifest, changelog).splitlines()
+                  if len(modes) != 2 or not all(row.startswith(b"100644 blob ") for row in modes):
+                      return False
+              old, new = (version(read("git", "show", f"{ref}:{manifest}")) for ref in (base, "HEAD"))
+              x, y, z = old
+              if new not in ((x, y, z+1), (x, y+1, 0), (x+1, 0, 0)):
+                  return False
+              before, after = (".".join(map(str, v)) for v in (old, new))
+              previous, current = (read("git", "show", f"{ref}:{changelog}").decode() for ref in (base, "HEAD"))
+              header = "# Changelog\n\n"
+              expected = f"## [{after}](https://github.com/{repo}/compare/v{before}...v{after}) ("
+              if not (previous.startswith(header + "## ") and current.startswith(header + expected)
+                      and current.endswith(previous[len(header):])):
+                  return False
+              query = urlencode(dict(event="push", branch=branch, head_sha=base))
+              runs = json.loads(read("gh", "api", f"repos/{repo}/actions/workflows/ci.yml/runs?{query}"))
+              if runs["total_count"] != 1:
+                  return False
+              run, = runs["workflow_runs"]
+              if not (run["head_sha"] == base and run["head_branch"] == branch and run["event"] == "push"
+                      and run["path"] == ".github/workflows/ci.yml" and run["head_repository"]["full_name"] == repo
+                      and run["status"] == "completed" and run["conclusion"] == "success"):
+                  return False
+              jobs = json.loads(read("gh", "api", f"repos/{repo}/actions/runs/{int(run['id'])}/jobs?per_page=100"))
+              return jobs["total_count"] == len(jobs["jobs"]) and all(
+                  [j["conclusion"] for j in jobs["jobs"] if j["name"] == name] == ["success"]
+                  for name in ("mise-integration / run", "ci / summary"))
+
+          scope = "full-v1"
+          if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+              if os.environ["DRAFT"] == "true":
+                  scope = "draft-v1"
+              else:
+                  try:
+                      if verified_metadata():
+                          scope = "metadata-v1"
+                  except (AttributeError, ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError):
+                      print("Verification incomplete. Running full integration.")
+          for path in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"):
+              with open(os.environ[path], "a") as out:
+                  print("scope=" + scope, file=out)
+
+  mise-integration:
+    needs: [scope]
+    if: needs.scope.outputs.scope == 'full-v1'
+    uses: serverkraken/reusable-workflows/.github/workflows/mise-run.yml@{{ $pin }}
+    permissions:
+      contents: read
+    with:
+      tasks: '["{{ $integration }}"]'
+{{- end }}
 
   summary:
     name: "ci / summary"
@@ -372,6 +501,35 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+{{- if $integration }}
+    permissions:
+      statuses: write
+    steps:
+      - name: Confirm the exact selected scope
+        env:
+          GH_TOKEN: {{`${{ github.token }}`}}
+          SHA: {{`${{ github.event.pull_request.head.sha }}`}}
+          DRAFT: {{`${{ github.event.pull_request.draft }}`}}
+          RESULTS: {{`${{ toJSON(needs) }}`}}
+          SCOPE: {{`${{ needs.scope.outputs.scope }}`}}
+          EXPECTED: '{{ join $required "," }}'
+        run: |
+          set -euo pipefail
+          state=failure
+          if jq -e --arg scope "$SCOPE" --arg draft "$DRAFT" --arg event "$GITHUB_EVENT_NAME" --arg expected "$EXPECTED" '
+            keys == ($expected | split(",") | sort) and
+            (if $event != "pull_request" then $scope == "full-v1"
+             elif $draft == "true" then $scope == "draft-v1"
+             else ($scope == "full-v1" or $scope == "metadata-v1") end) and
+            (to_entries | all(.[]; if .key == "mise-integration" and $scope != "full-v1"
+              then .value.result == "skipped" else .value.result == "success" end))
+          ' <<< "$RESULTS"; then state=success; fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$DRAFT" == false ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f context=ci-integration \
+              -f state="$state" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+          [[ "$state" == success ]]
+{{- else }}
     permissions: {}
     steps:
       - name: Require each selected check
@@ -381,3 +539,4 @@ jobs:
           set -euo pipefail
           jq -r 'to_entries[] | "\(.key) = \(.value.result)"' <<< "$RESULTS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"
+{{- end }}
