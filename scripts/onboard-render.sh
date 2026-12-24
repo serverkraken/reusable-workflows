@@ -195,6 +195,18 @@ if [[ -n "$COLLISION" ]]; then
   exit 1
 fi
 
+# Prerelease builds include every Dockerfile, including development images.
+collision=$(jq -r '
+  .components[] | [.dockerfiles[]? | .image_name |
+    {name: ., key: (split("/") | last | gsub("[$]"; "") | gsub("[^A-Za-z0-9_-]"; "-") | ascii_downcase)}]
+  | group_by(.key)[] | select(length > 1)
+  | "\(.[0].name) and \(.[1].name) -> \(.[0].key)"
+' "$PROFILE")
+if [[ -n "$collision" ]]; then
+  echo "::error::Duplicate prerelease job IDs: $collision" >&2
+  exit 1
+fi
+
 CTX_DIR=$(mktemp -d)
 CTX="$CTX_DIR/ctx.json"
 trap 'rm -rf "$CTX_DIR"' EXIT

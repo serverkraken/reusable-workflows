@@ -30,6 +30,10 @@ on:
 {{- end }}
       - '.github/workflows/ci-android.yml'
 
+concurrency:
+  group: sk-ci-android-pr-{{`${{ github.event.pull_request.number }}`}}
+  cancel-in-progress: true
+
 jobs:
 {{- range $i, $c := .profile.components }}
 {{- if and (has $c.release_signals "flutter_android") $c.release_signals.flutter_android }}

@@ -45,6 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
+      use_go_cli: ${{ steps.engine.outputs.enabled }}
+      cli_artifact_id: ${{ steps.share.outputs.artifact-id }}
       update_targets: ${{ steps.bucket.outputs.update_targets }}
       onboard_targets: ${{ steps.bucket.outputs.onboard_targets }}
       skipped: ${{ steps.bucket.outputs.skipped }}
@@ -56,6 +58,33 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           fetch-depth: 0  # need full tag history for git describe
+
+      - name: Choose drift engine
+        id: engine
+        env:
+          ENABLED: ${{ github.event_name == 'schedule' || toJSON(inputs.use_go_cli) != 'false' }}
+        run: echo "enabled=$ENABLED" >> "$GITHUB_OUTPUT"
+      - name: Setup Go once for this run
+        if: steps.engine.outputs.enabled == 'true'
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - name: Build catalog CLI once
+        if: steps.engine.outputs.enabled == 'true'
+        id: cli
+        uses: ./actions/setup-sk-workflows
+        with:
+          build_from_source: 'true'
+      - name: Share this run's CLI with the target jobs
+        if: steps.engine.outputs.enabled == 'true'
+        id: share
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: sk-workflows-${{ github.run_attempt }}
+          path: ${{ steps.cli.outputs.path }}
+          if-no-files-found: error
+          retention-days: 7
 
       - id: ver
         name: Derive current catalog major + minor
@@ -97,6 +126,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           CURRENT: ${{ steps.ver.outputs.current_version }}
           CURRENT_MINOR: ${{ steps.ver.outputs.current_minor }}
+          USE_GO_CLI: ${{ steps.engine.outputs.enabled }}
         run: |
           set -euo pipefail
 
@@ -232,7 +262,8 @@ jobs:
       dry_run: ${{ fromJSON(inputs.dry_run || 'false') }}
       # Forward optional engine toggle. On schedule events `inputs.*` is
       # unset; fallback keeps Go as the default path on next.
-      use_go_cli: ${{ fromJSON(inputs.use_go_cli || 'true') }}
+      use_go_cli: ${{ fromJSON(needs.enumerate.outputs.use_go_cli) }}
+      cli_artifact_id: ${{ needs.enumerate.outputs.cli_artifact_id }}
 
   fresh-batch:
     needs: enumerate
@@ -245,7 +276,8 @@ jobs:
       pin_version: ${{ needs.enumerate.outputs.current_version }}
       rendered_against: ${{ needs.enumerate.outputs.current_minor }}
       dry_run: ${{ fromJSON(inputs.dry_run || 'false') }}
-      use_go_cli: ${{ fromJSON(inputs.use_go_cli || 'true') }}
+      use_go_cli: ${{ fromJSON(needs.enumerate.outputs.use_go_cli) }}
+      cli_artifact_id: ${{ needs.enumerate.outputs.cli_artifact_id }}
 
   # Audit K-20, gleiche Luecke wie in drift-check.yml: `summary` laeuft nur bei
   # ERFOLGREICHEM `enumerate`. Scheitert das Aufzaehlen, kommentiert niemand das
@@ -472,6 +504,7 @@ jobs:
           fresh_count=$(count_csv "${ONBOARD_TARGETS:-}")
           skipped_count=$(count_csv "${SKIPPED:-}")
           processed=$((update_count + fresh_count))
+          errors=$(tr ',' '\n' <<< "$SKIPPED" | awk '/:error$/ {n++} END {print n+0}')
 
           # A batch counts as "failed" only when actually executed and failed —
           # 'skipped' (empty targets) and '' (not run) are not failures.
@@ -479,7 +512,9 @@ jobs:
           [[ "${UPDATE_RESULT:-}" == "failure" ]] && failed=$((failed + 1))
           [[ "${FRESH_RESULT:-}" == "failure" ]] && failed=$((failed + 1))
 
-          if [[ "$failed" == "0" ]]; then
+          if (( errors > 0 )); then
+            result="✗ $errors drift checks failed, $processed targets swept"
+          elif [[ "$failed" == "0" ]]; then
             result="✓ ${processed} targets swept"
           else
             result="▲ ${processed} swept, ${failed} batch(es) failed"
@@ -496,5 +531,7 @@ jobs:
             echo "| Update batch | ${update_count} (${UPDATE_RESULT:-skipped}) |"
             echo "| Fresh batch | ${fresh_count} (${FRESH_RESULT:-skipped}) |"
             echo "| Skipped | ${skipped_count} |"
+            echo "| Drift errors | $errors |"
             echo "| Batches failed | ${failed} |"
           } >> "$GITHUB_STEP_SUMMARY" || true
+          (( errors == 0 && failed == 0 ))

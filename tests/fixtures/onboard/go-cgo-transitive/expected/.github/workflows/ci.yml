@@ -2,6 +2,10 @@ name: ci
 on:
   pull_request:
 
+concurrency:
+  group: sk-ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   secscan:
     uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v2
@@ -30,3 +34,19 @@ jobs:
       coverage_threshold: ${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}
       cgo_enabled: ${{ fromJSON(vars.SK_CGO_ENABLED || 'true') }}
     secrets: inherit
+
+  summary:
+    name: "ci / summary"
+    needs: [secscan, lint-go-root, test-go-root]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require each selected check
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key) = \(.value.result)"' <<< "$RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"

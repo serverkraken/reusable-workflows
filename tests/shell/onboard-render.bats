@@ -1958,3 +1958,37 @@ ci_job_block() {
   ! grep -qE '^      (workspace|locked|all_targets|tools_from_mise):' "$rendered"
   grep -q 'cargo_llvm_cov_version' "$rendered"
 }
+
+@test "release jobs use the component tag while Flutter keeps a bare semantic version" {
+  seed_profile cli-go-with-goreleaser
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/profile.json" v5
+  release="$TARGET/.github/workflows/release.yml"
+  [[ "$(<"$release")" == *'ref: "${{ needs.release-please.outputs.tag_name }}"'* ]]
+  jq '.monorepo=true | .topics=["sk-prerelease-on-push"] |
+    .components=[(.components[0] | .path="cmd/cli"),
+      (.components[0] | .path="apps/mobile" | .primary_language="flutter" |
+       .languages=["flutter"] | .release_please_type="dart" | .role="mobile-app" |
+       .release_signals={flutter_android:true,chart_yaml:null,goreleaser_config:null})]' \
+       "$TARGET/profile.json" > "$TARGET/multi.json"
+  "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/multi.json" v5
+  [[ "$(<"$release")" == *"['cmd/cli'].tag_name"* ]]
+  [[ "$(<"$release")" == *"['apps/mobile'].tag_name"* ]]
+  [[ "$(<"$release")" == *"['apps/mobile'].version"* ]]
+  for flow in release prerelease prerelease-on-push; do
+    file="$TARGET/.github/workflows/$flow.yml"
+    [[ "$(<"$file")" == *'working_directory: "apps/mobile"'* ]]
+    actionlint "$file"
+  done
+}
+
+@test "development and release variants cannot generate the same job ID" {
+  seed_profile go-repo
+  jq '.components[0].dockerfiles=[
+    {path:"Dockerfile",image_name:"acme/my.image",release_eligible:true},
+    {path:"Dockerfile.dev",image_name:"acme/my-image",release_eligible:false}
+  ]' "$TARGET/profile.json" > "$TARGET/mixed.json"
+  run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/mixed.json" v5
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"acme/my.image"* && "$output" == *"acme/my-image"* ]]
+  [ ! -e "$TARGET/.github/workflows/prerelease.yml" ]
+}

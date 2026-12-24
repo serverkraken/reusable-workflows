@@ -20,6 +20,9 @@ inputs:
   working-directory:
     description: 'Path to the Flutter project root, relative to the runner workspace'
     default: '.'
+  gradle-cache:
+    description: 'Cache Gradle dependencies and wrapper distributions for Android builds'
+    default: 'false'
   sdk-cache:
     description: >-
       When "true", cache the Flutter SDK via actions/cache. Off by default:
@@ -54,6 +57,24 @@ runs:
         channel: ${{ inputs.flutter-channel }}
         flutter-version: ${{ inputs.flutter-version }}
         cache: ${{ inputs.sdk-cache }}
+
+    - name: Identify Android toolchain
+      id: android
+      if: inputs.gradle-cache == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        flutter --version --machine | jq -er '"flutter=" + (.frameworkRevision | select(length > 0))' >> "$GITHUB_OUTPUT"
+    - name: Cache Gradle dependencies and wrapper distributions
+      if: inputs.gradle-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/wrapper/dists
+          ~/.gradle/caches/modules-2/files-2.1
+        key: >-
+          android-${{ runner.os }}-${{ runner.arch }}-${{ inputs.java-distribution }}-${{ inputs.java-version }}-${{ steps.android.outputs.flutter }}-${{
+          hashFiles('**/android/**/*.gradle*', '**/android/**/gradle*.properties', '**/android/**/*.toml', '**/android/**/*.lockfile', '**/pubspec.lock') }}
 
     - name: flutter pub get
       shell: bash

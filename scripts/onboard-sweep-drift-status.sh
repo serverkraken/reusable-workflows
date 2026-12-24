@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # onboard-sweep-drift-status.sh <owner/repo> <current_major>
-# Clones the adopter to a tmpdir, runs scripts/onboard-drift.sh against the
+# Clones the adopter to a tmpdir, runs the selected drift engine against the
 # clone, emits the status value (e.g. "clean", "behind", "stale-lock") to
 # stdout. Used by .github/workflows/onboard-sweep.yml's enumerate job to
 # bucket onboarded repos into update vs skipped.
@@ -57,6 +57,17 @@ else
   target_path="$tmpdir/target"
 fi
 
-output=$(CATALOG_CURRENT_VERSION="$CURRENT" \
-  "$SCRIPT_DIR/onboard-drift.sh" "$target_path" "$CATALOG_ROOT")
-echo "$output" | grep '^status=' | cut -d= -f2-
+case "${USE_GO_CLI:-false}" in
+  true)
+    output=$(sk-workflows drift --target-path "$target_path" --catalog-path "$CATALOG_ROOT" --current-version "$CURRENT")
+    ;;
+  false)
+    output=$(CATALOG_CURRENT_VERSION="$CURRENT" "$SCRIPT_DIR/onboard-drift.sh" "$target_path" "$CATALOG_ROOT")
+    ;;
+  *) echo "::error::invalid drift engine" >&2; exit 1 ;;
+esac
+status=$(sed -n 's/^status=//p' <<< "$output")
+case "$status" in
+  clean|modified|behind|behind+modified|no-lock|stale-lock|error) echo "$status" ;;
+  *) echo "::error::drift returned no unique known status" >&2; exit 1 ;;
+esac

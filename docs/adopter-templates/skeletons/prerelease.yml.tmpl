@@ -70,6 +70,9 @@ jobs:
     uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@{{ $pin }}
     secrets: inherit
     with:
+    {{- if not $isRoot }}
+      working_directory: "{{ $c.path }}"
+    {{- end }}
       version: {{`${{ inputs.version }}`}}
       create_release: true
       prerelease: {{`${{ inputs.prerelease }}`}}

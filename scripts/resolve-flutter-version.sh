@@ -89,5 +89,13 @@ if [[ ! "$V" =~ $SEMVER_FULL ]]; then
   exit 1
 fi
 
+TAG="${RELEASE_TAG:-v$V}"
+if [[ -n "${RELEASE_TAG:-}" ]]; then
+  [[ "$CREATE_RELEASE" == false ]] && git check-ref-format "refs/tags/$TAG" &&
+    [[ "$TAG" == "v$V" || "$TAG" == *"-v$V" ]] || {
+      echo "::error::release_tag must identify the existing release for v$V" >&2
+      exit 1
+    }
+fi
 echo "bare=$V"
-echo "tag=v$V"
+echo "tag=$TAG"

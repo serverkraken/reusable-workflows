@@ -74,3 +74,26 @@ STUB
     [[ "$(cat ".github/workflows/$workflow.yml")" == *'cancel-in-progress: false'* ]]
   done
 }
+
+@test "generated CI cancels only the same PR and requires every rendered job" {
+  python3 - <<'PY'
+from pathlib import Path
+import json, os, subprocess
+files = list(Path("tests/shell/golden/ci").glob("*.yml"))
+files.extend(Path("tests/fixtures/onboard").glob("*/expected/.github/workflows/ci.yml"))
+assert len(files) > 10
+for f in files:
+    data = json.loads(subprocess.check_output(["yq", "-o=json", ".", f]))
+    assert data["concurrency"] == {"group":"sk-ci-pr-${{ github.event.pull_request.number }}", "cancel-in-progress": True}, f
+    jobs = data["jobs"]
+    summary = jobs.pop("summary")
+    assert set(summary["needs"]) == set(jobs) and len(summary["needs"]) == len(jobs), f
+    assert summary["name"] == "ci / summary" and summary["if"] == "always()"
+for result in ("success", "failure", "cancelled", "skipped"):
+    needs = {key: {"result": "success"} for key in jobs}
+    needs["secscan"]["result"] = result
+    proc = subprocess.run(["bash","-c",summary["steps"][-1]["run"]],
+                          env=dict(os.environ,RESULTS=json.dumps(needs)))
+    assert (proc.returncode == 0) == (result == "success")
+PY
+}

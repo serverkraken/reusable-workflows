@@ -53,6 +53,11 @@ on:
         default: chore/remove-legacy-workflows
   workflow_call:
     inputs:
+      cli_artifact_id:
+        description: 'Optional sk-workflows artifact ID from the same sweep run. Empty builds locally.'
+        type: string
+        required: false
+        default: ''
       target_repos:
         description: 'Comma-separated owner/repo list (e.g. serverkraken/blupod-ui,serverkraken/flow)'
         required: true
@@ -280,8 +285,22 @@ jobs:
           ref: ${{ github.workflow_sha }}
           path: .catalog
 
+      - name: Download this run's CLI
+        if: inputs.use_go_cli && inputs.cli_artifact_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ inputs.cli_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/sk-bin
+      - name: Enable the shared CLI
+        if: inputs.use_go_cli && inputs.cli_artifact_id != ''
+        run: |
+          set -euo pipefail
+          chmod 755 "$RUNNER_TEMP/sk-bin/sk-workflows"
+          echo "$RUNNER_TEMP/sk-bin" >> "$GITHUB_PATH"
+
       - name: Setup Go for sk-workflows
-        if: ${{ inputs.use_go_cli }}
+        if: ${{ inputs.use_go_cli && !inputs.cli_artifact_id }}
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version-file: .catalog/go.mod
@@ -289,7 +308,7 @@ jobs:
           cache-dependency-path: .catalog/go.mod
 
       - name: Setup sk-workflows
-        if: ${{ inputs.use_go_cli }}
+        if: ${{ inputs.use_go_cli && !inputs.cli_artifact_id }}
         uses: ./.catalog/actions/setup-sk-workflows
         with:
           build_from_source: 'true'

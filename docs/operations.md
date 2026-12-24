@@ -1253,21 +1253,24 @@ ignoring the file or mis-detecting the repo:
 ::error::<repo>/.github/onboard.yml: adopter manifest present — the Bash detector does not support manifests; dispatch with use_go_cli=true (sk-workflows detect)
 ```
 
-Practical consequences:
+| Operation | Go (default) | Bash (explicit rollback) |
+|---|---|---|
+| Detect, render, compare locks without manifest | Yes | Yes, parity fixtures cover shared profiles |
+| Parse and validate `.github/onboard.yml` | Yes | Detection fails, drift returns `error` |
+| Sweep preselection and target jobs | Same CLI artifact per run | Both use the Bash scripts |
+| Scheduled audit or sweep | Go | Manual dispatch with `use_go_cli: false` only |
 
-- **Onboarding** a manifest repo requires dispatching `onboard.yml` with
-  `use_go_cli: true` (the default on `next` already — only relevant if
-  someone forces Bash rollback per § 5.7).
-- **Drift and sweep** hit the same wall: `onboard-drift.sh` checks for
-  `.github/onboard.yml` before touching the lock, and reports `status=error`
-  immediately for that target with `render_error` pointing at
-  `use_go_cli=true` — not a `clean` result with the real failure buried in
-  `render_error`, and not a lock-comparison result that never had a chance
-  to run. A weekly `drift-check` or `onboard-sweep` run against a manifest
-  adopter using the Bash engine therefore surfaces the problem directly in
-  the drift report. Re-dispatch with `use_go_cli: true` to get a real
-  reading.
-- Without a manifest, nothing changes — Bash-engine adopters are unaffected.
+A manual dispatch without the toggle uses Go. The enumerator builds the CLI once
+from the catalog checkout. The target jobs download it by artifact ID from the
+same run. Standalone onboarding builds locally when no ID is supplied. Inspect
+the sweep summary for drift errors before retrying. A failed comparison is
+counted separately and fails the sweep. Local edits still prevent automatic updates.
+
+Generated PR workflows use separate concurrency groups for regular CI and
+Android builds. A new revision cancels the previous run of that workflow on
+the same PR. The stable `ci / summary` requires all selected jobs. Existing
+repositories receive it when their caller changes are merged. Owners choose
+when to require it in branch protection.
 
 Related: a repo with a root language marker *and* sub-directory Dockerfiles
 but **no manifest** no longer silently mis-detects as an all-`generic`

@@ -219,8 +219,9 @@ jobs:
     needs: [release-please]
     if: {{ $gate }}
     uses: serverkraken/reusable-workflows/.github/workflows/goreleaser.yml@{{ $pin }}
-{{- if not $isRoot }}
     with:
+      ref: "{{ $ref }}"
+{{- if not $isRoot }}
       working_directory: "{{ $ctxPath }}"
 {{- end }}
     secrets: inherit
@@ -272,6 +273,7 @@ jobs:
       working_directory: "{{ $ctxPath }}"
     {{- end }}
       version: "{{ $tag }}"
+      release_tag: "{{ $ref }}"
       dart_define_secret_names: {{`${{ vars.SK_FLUTTER_DART_DEFINE_SECRETS || '' }}`}}
     secrets: inherit
 {{- end }}
@@ -304,6 +306,7 @@ jobs:
         {{- $imgSuffix = printf "-%s" (strings.ToLower $base) -}}
       {{- end -}}
       {{- $buildJobs = coll.Append (printf "docker-build%s%s" $sfx $imgSuffix) $buildJobs -}}
+      {{- $buildJobs = coll.Append (printf "scan%s%s" $sfx $imgSuffix) $buildJobs -}}
     {{- end -}}
     {{- $imageMap = coll.Merge $imageMap (coll.Dict $c.path $names) -}}
   {{- end -}}

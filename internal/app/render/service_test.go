@@ -596,9 +596,7 @@ func TestImageSuffixCollisionIsRejected(t *testing.T) {
 	}
 }
 
-// Nicht release-faehige Varianten (Dockerfile.dev, .debug) haengen im Template
-// gar kein $imgSuffix an — ein Profil deswegen abzuweisen waere ein Fehlalarm.
-func TestImageSuffixCollisionIgnoresNonReleaseVariants(t *testing.T) {
+func TestPrereleaseImageSuffixCollisionIsRejected(t *testing.T) {
 	profile := domain.Profile{Components: []domain.Component{{
 		Path: ".",
 		Dockerfiles: []domain.Dockerfile{
@@ -606,8 +604,8 @@ func TestImageSuffixCollisionIgnoresNonReleaseVariants(t *testing.T) {
 			{Path: "Dockerfile.dev", ImageName: "acme/my-image", ReleaseEligible: false},
 		},
 	}}}
-	if err := checkSlugCollisions(profile); err != nil {
-		t.Fatalf("nur EIN release-faehiges Image, es gibt gar kein Suffix: %v", err)
+	if err := checkSlugCollisions(profile); err == nil || !strings.Contains(err.Error(), "acme/my.image") {
+		t.Fatalf("expected prerelease collision, got %v", err)
 	}
 }
 
