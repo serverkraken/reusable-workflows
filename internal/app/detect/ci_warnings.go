@@ -24,6 +24,9 @@ func ciWarnings(repo string, ci *domain.CISpec, components []domain.Component, s
 		return nil
 	}
 	var out []domain.Warning
+	if ci.IntegrationTask != "" && !hasMiseTask(repo, ci.IntegrationTask) {
+		out = append(out, missingTaskWarning(repo, ci.IntegrationTask))
+	}
 	if ci.MiseTask != "" && !hasMiseTask(repo, ci.MiseTask) {
 		out = append(out, missingTaskWarning(repo, ci.MiseTask))
 	}
