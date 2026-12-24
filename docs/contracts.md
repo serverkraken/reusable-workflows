@@ -579,6 +579,7 @@ Builds a signed Android APK and/or AAB and attaches it to a GitHub Release.
 | input   | `runs_on`                  | string  | no       | `'["self-hosted","Linux","X64","performance"]'` | JSON-encoded runner labels |
 | input   | `working_directory`        | string  | no       | `'.'`                                           | Flutter project root, relative to repo root |
 | input   | `version`                  | string  | no       | `''`                                            | Semver (leading v optional). Empty only with `create_release=true` → derives `<latest>-rc.<run_number>` from the newest exact `vX.Y.Z` tag (none → `0.0.0`) |
+| input   | `release_tag`              | string  | no       | `''` | Existing release tag for checkout and upload, e.g. `mobile-v1.2.3`. Requires matching `version` and `create_release=false`. Empty keeps the event checkout and derived tag. |
 | input   | `create_release`           | boolean | no       | `false`                                         | Create the Release at the resolved tag before upload (manual/ad-hoc builds) |
 | input   | `java_version`             | string  | no       | `'17'`                                          | Java major version |
 | input   | `flutter_channel`          | string  | no       | `'stable'`                                      | Flutter release channel |
@@ -1206,6 +1207,7 @@ caller. A fork driving its own org has to change that constant.
 | input | `target_repos` | string | yes | — | Comma-separated owner/repo list (e.g. serverkraken/blupod-ui,serverkraken/flow) |
 | input | `language` | string | no | `auto` | auto = detect, otherwise force release-type (go, python, rust, helm, node, flutter, gitops, simple) |
 | input | `dry_run` | boolean | no | `true` | Render + log diff; do NOT push or open PRs. Defaults to true here (unlike the dispatch form) so a programmatic caller has to opt IN to mutating adopter repos. |
+| input | `cli_artifact_id` | string | no | `''` | ID of the CLI artifact built by the current sweep in this run. Empty builds from source in the target job. |
 | input | `use_go_cli` | boolean | no | `true` | Use sk-workflows for detect, render, and repo-default application. Set false to use the Bash fallback. |
 | input | `pin_version` | string | no | `v5` | Catalog @version that rendered templates pin to |
 | input | `rendered_against` | string | no | `''` | Full catalog tag for the lock file. Empty → fall back to pin_version. |
@@ -1337,6 +1339,7 @@ setup-java → setup-android (`platform-tools` only) → subosito/flutter-action
 | input | `flutter-version`   | string | no       | `''`        | Specific Flutter version (empty = latest on channel) |
 | input | `use-build-runner`  | string | no       | `'true'`    | Run build_runner after pub get |
 | input | `working-directory` | string | no       | `'.'`       | Flutter project root |
+| input | `gradle-cache`       | string | no       | `'false'`   | Android builds cache Gradle dependencies and wrapper distributions per toolchain and dependency files. |
 | input | `sdk-cache`         | string | no       | `'false'`   | Cache the Flutter SDK via actions/cache (off: key rotates per Flutter stable) |
 
 ### `actions/setup-kind-toolchain`

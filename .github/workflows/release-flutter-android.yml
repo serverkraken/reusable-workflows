@@ -30,6 +30,11 @@ on:
         required: false
         type: string
         default: ''
+      release_tag:
+        description: 'Existing GitHub release tag to check out and attach to. Defaults to v<version>.'
+        required: false
+        type: string
+        default: ''
       create_release:
         description: 'Atom creates the Release at the resolved tag (honoring prerelease) before upload, instead of needing release-please. Enables manual/ad-hoc builds.'
         required: false
@@ -119,7 +124,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-flutter-android-${{ github.workflow }}-${{ inputs.version }}
+  group: release-flutter-android-${{ github.workflow }}-${{ inputs.release_tag || inputs.version }}-${{ inputs.working_directory }}
   cancel-in-progress: false
 
 jobs:
@@ -151,12 +156,26 @@ jobs:
           fi
 
 
+      - name: Validate explicit release tag before checkout
+        if: inputs.release_tag != ''
+        env:
+          TAG: ${{ inputs.release_tag }}
+          EVENT: ${{ github.event_name }}
+          CREATE: ${{ inputs.create_release }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$EVENT" != pull_request_target && "$CREATE" == false && -n "$VERSION" ]]
+          git check-ref-format "refs/tags/$TAG"
+          [[ "$TAG" == "v${VERSION#v}" || "$TAG" == *"-v${VERSION#v}" ]]
+
       - name: Checkout adopter repo
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           # Full history + tags so the create_release auto-version path can
           # `git describe` the latest tag.
           fetch-depth: 0
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || '' }}
       - name: Mint catalog-scoped App token
         id: catalog-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
@@ -196,6 +215,7 @@ jobs:
           flutter-version: ${{ inputs.flutter_version }}
           use-build-runner: ${{ inputs.use_build_runner }}
           working-directory: ${{ inputs.working_directory }}
+          gradle-cache: 'true'
           sdk-cache: ${{ inputs.sdk_cache }}
 
       - name: Resolve version + sync pubspec.yaml
@@ -203,6 +223,7 @@ jobs:
         working-directory: ${{ inputs.working_directory }}
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
           CREATE_RELEASE: ${{ inputs.create_release }}
         run: |
           set -euo pipefail

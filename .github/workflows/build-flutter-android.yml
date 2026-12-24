@@ -166,6 +166,7 @@ jobs:
           flutter-version: ${{ inputs.flutter_version }}
           use-build-runner: ${{ inputs.use_build_runner }}
           working-directory: ${{ inputs.working_directory }}
+          gradle-cache: 'true'
           sdk-cache: ${{ inputs.sdk_cache }}
 
       - name: flutter build apk

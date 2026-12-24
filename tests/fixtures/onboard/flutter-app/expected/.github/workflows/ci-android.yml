@@ -7,6 +7,10 @@ on:
       - 'pubspec.lock'
       - '.github/workflows/ci-android.yml'
 
+concurrency:
+  group: sk-ci-android-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   build-flutter-root:
     uses: serverkraken/reusable-workflows/.github/workflows/build-flutter-android.yml@v2

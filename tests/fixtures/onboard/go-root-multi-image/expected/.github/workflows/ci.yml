@@ -2,6 +2,10 @@ name: ci
 on:
   pull_request:
 
+concurrency:
+  group: sk-ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   secscan:
     uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
@@ -47,7 +51,6 @@ jobs:
       oci_registry: ghcr.io/go-root-multi-image/charts
       dry_run: true
     secrets: inherit
-
   shellcheck:
     uses: serverkraken/reusable-workflows/.github/workflows/lint-shell.yml@v5
     permissions:
@@ -60,3 +63,19 @@ jobs:
         test/**/*.sh
       shellcheck_version: ${{ vars.SK_SHELLCHECK_VERSION || '' }}
     secrets: inherit
+
+  summary:
+    name: "ci / summary"
+    needs: [secscan, lint-go-root, test-go-root, lint-helm-charts-demo, helm-publish-dryrun-charts-demo, shellcheck]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require each selected check
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key) = \(.value.result)"' <<< "$RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"

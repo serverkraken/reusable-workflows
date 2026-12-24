@@ -155,7 +155,7 @@ jobs:
     secrets: inherit
 
   chart-image-pins:
-    needs: [release-please, docker-build-tools, docker-build-tools-debug, docker-build-images-api, docker-build-images-worker]
+    needs: [release-please, docker-build-tools, scan-tools, docker-build-tools-debug, scan-tools-debug, docker-build-images-api, scan-images-api, docker-build-images-worker, scan-images-worker]
     if: ${{ !failure() && !cancelled() && needs.release-please.outputs.paths_released != '[]' }}
     uses: serverkraken/reusable-workflows/.github/workflows/chart-image-bump.yml@v5
     permissions:

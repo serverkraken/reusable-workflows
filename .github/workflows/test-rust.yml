@@ -530,16 +530,23 @@ jobs:
           else
             cmd=(cargo llvm-cov)
           fi
+          rm -f llvm-cov.json
           "${cmd[@]}" ${flags[@]+"${flags[@]}"} --json --summary-only --output-path llvm-cov.json || rc=$?
           pct=""
-          if [[ -f llvm-cov.json ]]; then
-            raw=$(jq -r '.data[0].totals.lines.percent' llvm-cov.json 2>/dev/null)
+          if [[ -s llvm-cov.json ]] && raw=$(jq -er '
+            .data[0].totals.lines |
+            select((.count | type) == "number" and .count > 0) |
+            .percent | select(type == "number" and . >= 0 and . <= 100)
+          ' llvm-cov.json); then
             pct=$(printf '%s' "$raw" | cut -c1-5)
             jq -r '.data[0].totals | "lines \(.lines.covered)/\(.lines.count) (\(.lines.percent | tostring | .[0:5])%) · functions \(.functions.covered)/\(.functions.count) · regions \(.regions.covered)/\(.regions.count)"' llvm-cov.json || true
             if [[ "$rc" -eq 0 ]] && ! awk -v p="$raw" -v t="$THRESHOLD" 'BEGIN { exit !(p + 0 >= t + 0) }'; then
               echo "::error::line coverage ${pct}% is below the threshold ${THRESHOLD}%"
               rc=1
             fi
+          elif [[ "$rc" -eq 0 ]]; then
+            echo "::error::cargo llvm-cov did not produce valid line coverage" >&2
+            rc=1
           fi
           echo "coverage_pct=${pct:-N/A}" >> "$GITHUB_OUTPUT"
           echo "threshold=${THRESHOLD}" >> "$GITHUB_OUTPUT"
