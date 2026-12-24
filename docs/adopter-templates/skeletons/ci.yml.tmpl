@@ -29,6 +29,7 @@
      GitOps-Jobs setzen keinen Trenner: mise-ci wird fuer GitOps nie
      gerendert. */ -}}
 {{- $sep := "\n" -}}
+{{- $charts := coll.Slice -}}
 {{- $required := coll.Slice -}}
 name: ci
 on:
@@ -122,7 +123,13 @@ jobs:
     with:
       working_directory: "{{ $c.path }}"
       python_version: {{`${{ vars.SK_PYTHON_VERSION || '' }}`}}
-      coverage_threshold: {{ if has $ci "coverage_threshold" }}{{ $ci.coverage_threshold }}{{ else }}{{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}{{ end }}
+      coverage_threshold: {{ if has $c "coverage_threshold" }}{{ $c.coverage_threshold }}{{ else }}{{ if has $ci "coverage_threshold" }}{{ $ci.coverage_threshold }}{{ else }}{{`${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}`}}{{ end }}{{ end }}
+    {{- if index $c "coverage_source" }}
+      coverage_source: "{{ $c.coverage_source }}"
+    {{- end }}
+    {{- if index $c "test_timeout_minutes" }}
+      timeout_minutes: {{ $c.test_timeout_minutes }}
+    {{- end }}
     secrets: inherit
 {{- end }}
 {{- else if eq $c.primary_language "rust" }}
@@ -200,17 +207,6 @@ jobs:
     secrets: inherit
 {{- end }}
 {{- $sep = "\n\n" }}
-{{- $required = coll.Append (printf "helm-publish-dryrun-%s" $suffix) $required }}
-  helm-publish-dryrun-{{ $suffix }}:
-    uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@{{ $pin }}
-    permissions:
-      contents: read
-      packages: write
-    with:
-      chart_path: "{{ $c.path }}"
-      oci_registry: ghcr.io/{{ index (strings.Split "/" $.profile.target_repo) 0 }}/charts
-      dry_run: true
-    secrets: inherit
 {{- end }}
 {{- else if eq $c.primary_language "flutter" }}
 {{- if or (not $gated) (has $ci.atoms "lint-flutter") }}{{ $sep = "\n\n" }}
@@ -275,6 +271,31 @@ jobs:
     with:
       config_path: .gitleaks.toml
     {{- end }}
+    secrets: inherit
+{{- end }}
+{{- $chart := "" }}
+{{- if index $c.release_signals "chart_yaml" }}
+{{- $chart = path.Dir $c.release_signals.chart_yaml }}
+{{- else if and (eq $c.primary_language "helm") (ne $c.path ".") (index $.profile "manifest_sha256") }}
+{{- $chart = $c.path }}
+{{- end }}
+{{- if and $chart (not (has $charts $chart)) (not (index $.profile "gitops")) }}
+{{- $charts = coll.Append $chart $charts }}
+{{- $required = coll.Append (printf "helm-publish-dryrun-%s" $suffix) $required }}
+  helm-publish-dryrun-{{ $suffix }}:
+    uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@{{ $pin }}
+    permissions:
+      contents: read
+      packages: write
+    with:
+      chart_path: "{{ $chart }}"
+{{- if index $c.release_signals "chart_yaml" }}
+      oci_registry: ghcr.io/{{ $.profile.target_repo }}/charts
+{{- else }}
+      oci_registry: ghcr.io/{{ index (strings.Split "/" $.profile.target_repo) 0 }}/charts
+{{- end }}
+      dependency_build: true
+      dry_run: true
     secrets: inherit
 {{- end }}
 {{- end }}

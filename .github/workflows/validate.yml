@@ -43,6 +43,7 @@ jobs:
       - name: Run actionlint
         run: |
           ./actionlint \
+            -ignore '^unexpected key "queue" for "concurrency" section[.] expected one of "cancel-in-progress", "group"$' \
             -ignore 'input "client-id" is not defined in action "actions/create-github-app-token@v3"' \
             -ignore 'missing input "app-id" which is required by action "actions/create-github-app-token@v3"' \
             -ignore 'property "workflow_(sha|ref)" is not defined in object type \{check_run_id: '
@@ -121,6 +122,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          # Includes exact tags used by package and caller contract fixtures.
+          fetch-depth: 0
       - uses: ./actions/install-bats
       - uses: ./actions/install-kube-linter
       - name: Install and verify shell suite tools

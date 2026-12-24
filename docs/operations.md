@@ -397,6 +397,8 @@ Per-language lint and test atoms callable via `workflow_call`. Each atom accepts
 | `helm-render.yml`     | `helm template` je Beispiel-Values-Datei + kubeconform `-strict` gegen CRD-Schemata (kein `-ignore-missing-schemas`); dyff-Vergleich zum Basisstand nur in der Job-Zusammenfassung |
 | `version-badges.yml`  | Static SVG version badges + Component/Version/Tag table from the release-please manifest, committed to the repo (no external services) |
 
+Python components optionally accept `coverage_source` (package or repository-relative path within the component), `coverage_threshold` (0–100, overrides the global threshold) and `test_timeout_minutes` (1–360). Setting the coverage.py source alone does not enable pytest-cov. Set `coverage_source` unless pytest already enables coverage with `--cov=<package>` via addopts. For a test timing report set `timing_report` on the test-python call. A long setup or teardown points to fixture costs. Reported worker counts include only workers that returned test reports.
+
 The test atoms expose a `coverage_threshold` input (default `80`) so consumers can tighten or loosen the gate per repo. The Python atoms reuse the `actions/setup-python-deps` composite to auto-detect Poetry / uv / pip-bare project layouts.
 
 ### Cargo switches (`lint-rust`, `test-rust`)
@@ -1761,7 +1763,11 @@ Warteursachen stecken. Fehlende Daten und widersprüchliche Zeiten bleiben
 Für einen fehlgeschlagenen Lauf der Katalogprüfungen am aktuellen Stand von
 main führt `catalog-release` je Workflow ein Issue mit `ci-nightly`. Ein
 erfolgreicher Folgelauf schließt es. Alte Commits und fremde Repositories
-dürfen den aktuellen Status weder ändern noch einen Release starten.
+ändern den aktuellen Status nicht. Beim Nachholen eines Releases zählt ausschließlich
+der Commit des geprüften Release-PRs aus dem eigenen Hauptbranch. Der Katalog
+prüft dessen drei Push-Ergebnisse und die Herkunft erneut. Ein Wiederanlauf
+unterscheidet fehlende Assets, offene Aliase und eine abgeschlossene Freigabe.
+Eine inzwischen höhere Manifestversion behält ihre Aliase.
 
 `weekly-mutation` führt sonntags um 01:37 UTC oder manuell auf main
 Gremlins über die Go-Pakete aus. Der vollständige JSON-Bericht und die
@@ -1770,3 +1776,33 @@ Checkliste liegen im Artefakt `mutation-report`. Das Wochen-Issue trägt
 Gleichwertigkeit am konkreten Beispiel begründen. Der Bericht ist
 beratend. Bei einem Gremlins-Update auch den SHA256-Wert des
 `linux_amd64`-Archivs aus den offiziellen Release-Assets aktualisieren.
+
+### Abgleich bei der Migration
+
+Mit `python3 scripts/adopter-checks.py serverkraken/flow-api` die aktiven
+Branch-Regeln, Workflows und die tatsächlich gemeldeten Checks für den jüngsten
+eigenen PR-Head zusammen lesen. Jeder Datensatz nennt die untersuchte SHA.
+Ein auf diesem Stand fehlender Name kann auch von einem bedingten Job stammen.
+Commit-Status ohne belegte App-ID erscheinen unter `app_unknown`. Bei einem
+API-Fehler endet die Abfrage mit Fehlerstatus. Das Werkzeug schreibt keine Regeln.
+
+Die neue Prüfung zuerst als optionalen Check auf demselben PR im Entwurf und
+nach Bereit-Markierung erproben. Bei Rückkehr zum Entwurf muss der Status für
+die vollständige Freigabe wieder offen sein. Vorhandene App-Bindungen und
+bestehende Checks beim Ergänzen erhalten. Ein übersprungener Actions-Job kann
+keinen offenen Freigabestatus ersetzen.
+
+Für einen Laufzeitvergleich `scripts/ci-timing.py` mit `--phase draft`,
+`--scope full-v1` und `--cohort before` oder `--cohort after` aufrufen. Die
+Phase bezieht sich auf den Auslösezeitpunkt. Für jede Gruppe die einzelnen
+Läufe einschließlich Fehlversuchen, Wartezeiten und Wiederholungen aufheben.
+Unter 20 Beobachtungen ist die Gruppe als kleine Stichprobe markiert.
+Ein anderer Prüfumfang erfordert eine eigene Gruppe.
+
+Der öffentliche Render-Schritt erwartet Git, Python 3, yq v4 und Zugriff
+auf das Katalog-Remote. Er liest die angeforderte Version vor dem ersten
+Schreibzugriff auf Caller-Dateien und prüft Aufrufe, Eingaben und Rechte.
+Beim lokalen Entwickeln steht `v5` für den aktuellen Katalog-Arbeitsbaum.
+Für die Kontrolle des veröffentlichten Tags `SK_VERIFY_PINS=true` setzen.
+Andere Tags und vollständige Commit-IDs müssen lokal vorhanden sein oder
+ebenfalls mit dieser Einstellung aufgelöst werden.

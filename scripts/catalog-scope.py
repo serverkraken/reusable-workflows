@@ -49,7 +49,7 @@ def metadata_only(base, head):
 
 if __name__ == "__main__":
     try:
-        short = metadata_only(sys.argv[1], "HEAD")
+        short = metadata_only(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "HEAD")
     except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.CalledProcessError):
         short = False
     print("metadata" if short else "full")

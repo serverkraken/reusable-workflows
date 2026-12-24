@@ -25,6 +25,9 @@ type Manifest struct {
 }
 
 type Component struct {
+	CoverageSource                                            string
+	CoverageThreshold                                         *int
+	TestTimeoutMinutes                                        int
 	Path, Language, Type, Image, Context, Platforms, Scanners string
 	// ReleaseType overrides the release-please strategy inferred from Language,
 	// e.g. `simple` for a Rust crate that release-please cannot version itself.
@@ -460,7 +463,7 @@ func decode(root *Node) (*Manifest, error) {
 }
 
 func decodeComponent(n *Node) (Component, error) {
-	if err := allowKeys(n, "path", "language", "release_type", "type", "image", "context", "platforms", "scanners", "severity", "upload_sarif", "fail_on_findings", "release", "unittest", "app_version", "dockerfiles"); err != nil {
+	if err := allowKeys(n, "path", "language", "release_type", "type", "image", "context", "platforms", "scanners", "severity", "upload_sarif", "fail_on_findings", "release", "unittest", "app_version", "dockerfiles", "coverage_source", "coverage_threshold", "test_timeout_minutes"); err != nil {
 		return Component{}, err
 	}
 	c := Component{Line: n.Line}
@@ -476,6 +479,9 @@ func decodeComponent(n *Node) (Component, error) {
 	}
 	if c.Language != "" && !contains(languages, c.Language) {
 		return c, fmt.Errorf("line %d: language must be one of %v, got %q", n.Map["language"].Line, languages, c.Language)
+	}
+	if err := pythonOptions(n, &c); err != nil {
+		return c, err
 	}
 	if c.ReleaseType, err = optionalString(n, "release_type"); err != nil {
 		return c, err

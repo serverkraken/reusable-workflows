@@ -9,3 +9,4 @@
 # stable over time.
 FROM node:10-alpine
 CMD ["true"]
+USER 65532:65532

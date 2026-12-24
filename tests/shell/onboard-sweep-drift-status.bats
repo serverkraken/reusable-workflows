@@ -14,7 +14,7 @@ setup() {
 
 @test "drift-status: drift-clean fixture reports clean in test mode" {
   ONBOARD_SWEEP_TARGET_PATH="$FIX/drift-clean" \
-    run "$SCRIPT" serverkraken/dummy v3
+    run "$SCRIPT" serverkraken/dummy v5
   [ "$status" -eq 0 ]
   [ "$output" = "clean" ]
 }
@@ -25,7 +25,7 @@ setup() {
   cp -R "$FIX/drift-clean/." "$tmp/"
   echo "# tampered" >> "$tmp/.github/workflows/ci.yml"
   ONBOARD_SWEEP_TARGET_PATH="$tmp" \
-    run "$SCRIPT" serverkraken/dummy v3
+    run "$SCRIPT" serverkraken/dummy v5
   rm -rf "$tmp"
   [ "$status" -eq 0 ]
   [ "$output" = "modified" ]
@@ -38,7 +38,7 @@ setup() {
     > "$tmp/.github/onboard.lock.json.new"
   mv "$tmp/.github/onboard.lock.json.new" "$tmp/.github/onboard.lock.json"
   ONBOARD_SWEEP_TARGET_PATH="$tmp" \
-    run "$SCRIPT" serverkraken/dummy v3
+    run "$SCRIPT" serverkraken/dummy v5
   rm -rf "$tmp"
   [ "$status" -eq 0 ]
   [ "$output" = "behind" ]
@@ -54,7 +54,7 @@ setup() {
   # No ONBOARD_SWEEP_TARGET_PATH set → script tries clone mode.
   # No GH_TOKEN → script errors out before attempting any network call.
   unset GH_TOKEN
-  run "$SCRIPT" serverkraken/dummy v3
+  run "$SCRIPT" serverkraken/dummy v5
   [ "$status" -eq 1 ]
   [[ "$output" == *"GH_TOKEN"* ]]
 }
@@ -144,7 +144,7 @@ EOF
 
 @test "drift-status: nach echtem Klon-Pfad wird das Verdikt berechnet (Audit L-15)" {
   _git_stub_with_fixture "$FIX/drift-clean"
-  PATH="$STUBDIR:$PATH" GH_TOKEN="dummy" run "$SCRIPT" serverkraken/dummy v3
+  PATH="$STUBDIR:$PATH" GH_TOKEN="dummy" run "$SCRIPT" serverkraken/dummy v5
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ "$output" = "clean" ] || { echo "Verdikt: $output"; false; }
 }
@@ -158,7 +158,7 @@ EOF
   echo "# von Hand geaendert" >> "$tampered/.github/workflows/ci.yml"
 
   _git_stub_with_fixture "$tampered"
-  PATH="$STUBDIR:$PATH" GH_TOKEN="dummy" run "$SCRIPT" serverkraken/dummy v3
+  PATH="$STUBDIR:$PATH" GH_TOKEN="dummy" run "$SCRIPT" serverkraken/dummy v5
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ "$output" = "modified" ] || { echo "Verdikt: $output"; false; }
 }
@@ -179,7 +179,7 @@ STUB
   done
   run env USE_GO_CLI=true DRIFT=unknown "$SCRIPT" serverkraken/dummy v5
   [ "$status" -ne 0 ]
-  run env USE_GO_CLI=false DRIFT=error "$SCRIPT" serverkraken/dummy v3
+  run env USE_GO_CLI=false DRIFT=error "$SCRIPT" serverkraken/dummy v5
   [ "$status" -eq 0 ]
   [ "$output" = clean ]
 }

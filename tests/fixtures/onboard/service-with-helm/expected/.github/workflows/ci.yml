@@ -10,7 +10,7 @@ concurrency:
 
 jobs:
   secscan:
-    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     permissions:
       contents: read
       security-events: write
@@ -21,7 +21,7 @@ jobs:
     secrets: inherit
 
   lint-go-root:
-    uses: serverkraken/reusable-workflows/.github/workflows/lint-go.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/lint-go.yml@v5
     with:
       working_directory: "."
       go_version: ${{ vars.SK_GO_VERSION || '' }}
@@ -29,17 +29,28 @@ jobs:
       cgo_enabled: ${{ fromJSON(vars.SK_CGO_ENABLED || 'false') }}
     secrets: inherit
   test-go-root:
-    uses: serverkraken/reusable-workflows/.github/workflows/test-go.yml@v2
+    uses: serverkraken/reusable-workflows/.github/workflows/test-go.yml@v5
     with:
       working_directory: "."
       go_version: ${{ vars.SK_GO_VERSION || '' }}
       coverage_threshold: ${{ fromJSON(vars.SK_COVERAGE_THRESHOLD || '80') }}
       cgo_enabled: ${{ fromJSON(vars.SK_CGO_ENABLED || 'false') }}
     secrets: inherit
+  helm-publish-dryrun-root:
+    uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@v5
+    permissions:
+      contents: read
+      packages: write
+    with:
+      chart_path: "charts/svc"
+      oci_registry: ghcr.io/repo/charts
+      dependency_build: true
+      dry_run: true
+    secrets: inherit
 
   summary:
     name: "ci / summary"
-    needs: [secscan, lint-go-root, test-go-root]
+    needs: [secscan, lint-go-root, test-go-root, helm-publish-dryrun-root]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

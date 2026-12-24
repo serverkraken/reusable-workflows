@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "catalog_version": "v2",
-  "rendered_against": "v2",
+  "catalog_version": "v5",
+  "rendered_against": "v5",
   "files": {
-    ".github/workflows/ci.yml": "sha256:c781b3c4a06f0ed97ae7a6fe59b591d79e926262e1f97fc1aaf377e5a0947cd4",
-    ".github/workflows/release.yml": "sha256:914f878ac66d0f35f7b6812f6a9b427ba301b64d8a1e32779a40799f04f0248e",
-    ".github/workflows/prerelease.yml": "sha256:5496bf872c9029adb5dc59e5b8af15b8b714e6b0fb315e8bbf783058ffbdd81b",
-    ".github/workflows/cleanup.yml": "sha256:43f599b4827f8fdeceaae67d7b7db1174d0cc68b5f482a24364b75990edec0db",
+    ".github/workflows/ci.yml": "sha256:736d46cde258e0b14d83807fdf336d6c6a1f3eb4c9c78b4e30c014cc31e300d5",
+    ".github/workflows/release.yml": "sha256:5f05573da09860838ab29f6ae3e8bb0cc149db0d58f9164711aa49303a4e7eb3",
+    ".github/workflows/prerelease.yml": "sha256:ff4ffd15b280827004ca8b3d64ae51505b0bdb5da47dc99b7c0553514d39ceee",
+    ".github/workflows/cleanup.yml": "sha256:4d4ac8fba8488f23af51a0297b1b25176404077e2896b4326529d4e5dacda201",
     "release-please-config.json": "sha256:8f778f4c911fc97e2d5e97aec7b12186d1503b2f7703a14657864598dbb10472",
     ".release-please-manifest.json": "sha256:b9c66e0126774ab9fa34536f15972438356e7035724a2c0f0ca3b125967e6399"
   }

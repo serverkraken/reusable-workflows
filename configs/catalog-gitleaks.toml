@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Only the deliberately planted credential fixtures"
+paths = [
+  '^tests/fixtures/with-secret/[.]env-example$',
+  '^tests/fixtures/gitops-planted-secret/aws-credentials[.]txt$',
+]

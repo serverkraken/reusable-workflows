@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "catalog_version": "v2",
-  "rendered_against": "v2",
+  "catalog_version": "v5",
+  "rendered_against": "v5",
   "files": {
-    ".github/workflows/ci.yml": "sha256:733c242e386d2d608c1fafb5337ddf246ac3673cb2eaefc6880068d80982d046"
+    ".github/workflows/ci.yml": "sha256:535a0f4d7344d984357046ffbfc8399715d0fa61905be227adc7b35d34dbee33"
   }
 }

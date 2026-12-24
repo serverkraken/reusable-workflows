@@ -176,6 +176,7 @@ A call with `sign: false` and `attest: false` may omit `id-token: write`; every 
 
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
+| input | `scan_jobs` | string | no | `'{}'` | Build job to scan job map for custom names. |
 | input | `results` | string | **yes** | — | `toJSON(needs)` with the build and scan outcomes and immutable image references |
 | input | `components` | string | no | `'{}'` | Map of build job IDs to release paths. Empty selects `docker-build` and `trivy-image` from the single-package orchestrator. |
 | input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | JSON runner labels for the registry operation |
@@ -184,7 +185,7 @@ A call with `sign: false` and `attest: false` may omit `id-token: write`; every 
 Each released component needs a successful build and scan before any
 version or latest alias changes. Unreleased pairs must both be skipped.
 The scan reads the signed manifest by digest. Promotion copies that digest
-to both tags. A registry error during a multi-image promotion can still
+to the version tag. Only a stable, non-superseded version can advance `latest`. A registry error during a multi-image promotion can still
 leave a partial update. Retry the failed promotion with the original digests.
 GHCR retains the per-run staging alias on the manifest. Direct builds
 keep their existing publication behavior by default.
@@ -777,7 +778,8 @@ Runs `flutter test --coverage` and enforces a line-coverage threshold.
 | input  | `working_directory`             | string | no       | `'.'`                       | Component sub-path. |
 | input  | `python_version`                | string | no       | `''`                        | Python version. Empty → read from `<working_directory>/pyproject.toml`. |
 | input  | `coverage_threshold`            | number | no       | `80`                        | Minimum line coverage percentage (integer 0-100). |
-| input  | `coverage_source`               | string | no       | `''`                        | What coverage measures (`--cov=<value>`). Leave empty when the project configures it itself via `[tool.coverage.run] source` or pytest `addopts`; with neither, the run fails loudly instead of reporting a gate it never ran. |
+| input  | `coverage_source`               | string | no       | `''`                        | Package or path passed to pytest-cov. Leave empty only with pytest addopts enabling coverage. The source setting alone does not activate the plugin. |
+| input | `timing_report` | boolean | no | `false` | Write slowest setup, call and teardown phases, test count and participating xdist workers to the step summary. |
 | input  | `timeout_minutes`               | number | no       | `30`                        | Job timeout in minutes. |
 | output | `coverage_pct`                  | string | —        | —                           | Measured line coverage, or `N/A` when no report was produced. |
 | secret | `release_please_app_client_id`  | —      | **yes**  | —                           | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |
@@ -1113,6 +1115,7 @@ keines ist.
 |---------|-------------------|---------|----------|------------------------------|-------------|
 | input   | `scanners`        | string  | no       | `'vuln,secret,misconfig'`    | Trivy scanner list |
 | input   | `severity`        | string  | no       | `'HIGH,CRITICAL'`            | Severity levels to report |
+| input   | `scan_path` | string | no | `.` | Directory inside the checkout. SARIF paths are relative to it. |
 | input   | `paths_ignore`    | string  | no       | `''`                         | Newline-separated paths to skip |
 | input   | `files_ignore`    | string  | no       | `''`                         | Newline-separated files to skip |
 | input   | `upload_sarif`    | boolean | no       | `true`                       | Upload SARIF to code-scanning (auto-skipped on forks and private repos) |
@@ -1290,6 +1293,9 @@ Eine abweichende `version` **ohne** `sha` wird über den Tag geladen und mit `::
 | output | `path` | string | — | — | Directory holding the bats binary (also prepended to PATH). |
 
 ### `actions/setup-sk-workflows`
+
+Floating version tags require git. The installer resolves the alias to exactly one stable full tag at the same commit, including annotated tags. Missing or ambiguous targets and missing assets stop the installation. Explicit full versions do not follow aliases.
+
 
 | Kind   | Name                | Type   | Required | Default                          | Description |
 |--------|---------------------|--------|----------|----------------------------------|-------------|
@@ -1498,7 +1504,7 @@ These are not intended for external consumption — they exist to factor `onboar
 | input | `catalog_path` | string | yes | — | Path to checked-out catalog repo |
 | input | `target_path` | string | yes | — | Path to checked-out target repo (rendered files written here) |
 | input | `profile_json` | string | yes | — | Detection profile JSON from `onboard-detect` (forwarded as multi-line input) |
-| input | `pin_version` | string | no | `'v1'` | Catalog `@version` to pin rendered templates to |
+| input | `pin_version` | string | no | `'v5'` | Verify workflow files, inputs and permissions against the selected tag or full commit before writing. Requires git, Python 3 and yq v4. |
 | input | `rendered_against` | string | no | `''` | Full catalog tag recorded in `.github/onboard.lock.json`; empty falls back to `pin_version` |
 | input | `use_go_cli` | string | no | `'false'` | `true` runs `sk-workflows render`; the wrapper prefers an installed `sk-workflows` binary on `PATH` |
 

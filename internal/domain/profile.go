@@ -41,17 +41,20 @@ type CISpec struct {
 }
 
 type Component struct {
-	Path              string        `json:"path"`
-	Languages         []string      `json:"languages"`
-	PrimaryLanguage   string        `json:"primary_language"`
-	ReleasePleaseType string        `json:"release_please_type"`
-	Role              string        `json:"role"`
-	Dockerfiles       []Dockerfile  `json:"dockerfiles"`
-	ReleaseSignals    ReleaseSignal `json:"release_signals"`
-	CGO               bool          `json:"cgo"`
-	Unittest          bool          `json:"unittest,omitempty"`
-	Version           string        `json:"version,omitempty"`
-	AppVersion        bool          `json:"app_version,omitempty"`
+	CoverageSource     string        `json:"coverage_source,omitempty"`
+	CoverageThreshold  *int          `json:"coverage_threshold,omitempty"`
+	TestTimeoutMinutes int           `json:"test_timeout_minutes,omitempty"`
+	Path               string        `json:"path"`
+	Languages          []string      `json:"languages"`
+	PrimaryLanguage    string        `json:"primary_language"`
+	ReleasePleaseType  string        `json:"release_please_type"`
+	Role               string        `json:"role"`
+	Dockerfiles        []Dockerfile  `json:"dockerfiles"`
+	ReleaseSignals     ReleaseSignal `json:"release_signals"`
+	CGO                bool          `json:"cgo"`
+	Unittest           bool          `json:"unittest,omitempty"`
+	Version            string        `json:"version,omitempty"`
+	AppVersion         bool          `json:"app_version,omitempty"`
 }
 
 type Dockerfile struct {

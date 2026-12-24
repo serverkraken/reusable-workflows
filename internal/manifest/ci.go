@@ -144,3 +144,30 @@ func decodeCI(n *Node) (*CI, error) {
 	}
 	return ci, nil
 }
+
+var coveragePath = regexp.MustCompile("^[A-Za-z0-9_./-]+$")
+
+func pythonOptions(n *Node, c *Component) error {
+	if source, ok := n.Map["coverage_source"]; ok {
+		value, err := stringValue(source)
+		if err != nil || !coveragePath.MatchString(value) || strings.HasPrefix(value, "/") || strings.Contains(value, "..") || strings.HasPrefix(value, "-") {
+			return fmt.Errorf("line %d: invalid coverage_source", source.Line)
+		}
+		c.CoverageSource = value
+	}
+	if threshold, ok := n.Map["coverage_threshold"]; ok {
+		value, err := intValue(threshold)
+		if err != nil || value < 0 || value > 100 {
+			return fmt.Errorf("line %d: coverage_threshold must be between 0 and 100", threshold.Line)
+		}
+		c.CoverageThreshold = &value
+	}
+	if timeout, ok := n.Map["test_timeout_minutes"]; ok {
+		value, err := intValue(timeout)
+		if err != nil || value < 1 || value > 360 {
+			return fmt.Errorf("line %d: test_timeout_minutes must be between 1 and 360", timeout.Line)
+		}
+		c.TestTimeoutMinutes = value
+	}
+	return nil
+}
