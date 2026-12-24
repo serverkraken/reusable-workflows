@@ -15,7 +15,6 @@ permissions:
   security-events: write
   actions: read
 
-
 jobs:
   release-please:
     uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5

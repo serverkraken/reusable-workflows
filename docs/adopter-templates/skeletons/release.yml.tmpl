@@ -51,7 +51,6 @@ permissions:
   artifact-metadata: write
   security-events: write
   actions: read
-
 {{ $promotionJobs := coll.Slice "release-please" }}
 {{- $components := coll.Dict }}
 {{- $hasImages := false }}
