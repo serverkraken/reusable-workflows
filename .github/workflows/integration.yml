@@ -5,6 +5,9 @@
 name: integration
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [main]
 
 # Workflow_call permission cap: the called atoms (docker-build,
 # docker-build-multi, trivy-*, semantic-release) declare what they need.
@@ -29,6 +32,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Determine regression scope
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          set -euo pipefail
+          mode=full
+          if [[ "$EVENT" == pull_request ]]; then
+            if [[ "$DRAFT" == true ]]; then
+              mode=draft
+            else
+              mode=$(python3 scripts/catalog-scope.py "$BASE")
+            fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Regression scope: $mode" >> "$GITHUB_STEP_SUMMARY"
+
   # ----- docker-build happy path -----
   # Happy path exercises sign + attest + sbom end-to-end so the catalog
   # itself verifies cosign works on the runner pool. Until 2026-05-20 the
@@ -37,6 +72,8 @@ jobs:
   # bakes gettext-base, so flipping these true also serves as the proof
   # that downstream repos (actions-runner-image, etc.) can run sign:true.
   test-docker-build:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     # GitHub-hosted wie alle Docker-Tests hier: der amd64-Pool ist dauerhaft
     # knapp (2 von 8; die Kapazitaet kommt nicht zurueck), und ein
     # self-hosted Job im PR-Pfad laesst jeden Pull Request Stunden warten.
@@ -83,6 +120,8 @@ jobs:
   # laden wuerde nichts beweisen. flow-api ist das private Repo, fuer das die
   # Faehigkeit gebaut wurde (agent-image), und bleibt hier bewusst ungelistet.
   test-docker-build-secret:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/docker-build.yml
     permissions:
       contents: read
@@ -123,6 +162,8 @@ jobs:
   # sign/attest/sbom sind hier aus: geprueft wird der Plattform-Pfad, und die
   # Signaturkette hat in test-docker-build ihre eigene Abdeckung.
   test-docker-build-single-platform:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/docker-build.yml
     permissions:
       contents: read
@@ -200,6 +241,8 @@ jobs:
   # (kein startup_failure, `post-comment` gelaufen, `sign` uebersprungen), zeigt
   # erst ein echter Lauf; actionlint erkennt den Unterschied nicht.
   test-docker-build-no-id-token:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/docker-build.yml
     permissions:
       contents: read
@@ -358,6 +401,8 @@ jobs:
   # sieht. Was die Signaturen wirklich belegen, prueft erst der echte Lauf
   # (assert-package-*): actionlint und die Gates erkennen es nicht.
   test-package-keyless:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/package.yml
     permissions:
       contents: read
@@ -382,6 +427,8 @@ jobs:
       runs_on_merge: '["ubuntu-latest"]'
 
   test-package-key:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/package.yml
     permissions:
       contents: read
@@ -569,6 +616,8 @@ jobs:
 
   # ----- trivy-image failure path: CVE fixture must have findings -----
   test-docker-build-cve:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/docker-build.yml
     permissions:
       contents: read
@@ -754,6 +803,8 @@ jobs:
   # ----- docker-build-multi happy path: matrix build of 2 images from
   #       the multi-image fixture, manifest stitched, push by digest. -----
   test-docker-build-multi:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/docker-build-multi.yml
     secrets: inherit
     with:
@@ -781,6 +832,8 @@ jobs:
   # ----- goreleaser happy path: snapshot build against the cli-go fixture
   #       with a valid .goreleaser.yaml. No artifacts published. -----
   test-goreleaser:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/goreleaser.yml
     secrets: inherit
     with:
@@ -792,6 +845,8 @@ jobs:
   # ----- helm-publish happy path: dry-run publish of the helm-only fixture
   #       to a test OCI registry path. No actual push (dry_run: true). -----
   test-helm-publish:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     with:
@@ -803,6 +858,8 @@ jobs:
 
   # Chart mit OCI-Abhaengigkeit: ohne `dependency_build` scheitert das Packen.
   test-helm-publish-oci-dep:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     with:
@@ -814,6 +871,8 @@ jobs:
 
   # Chart, dessen Schema `image` verlangt: ohne `lint_values` scheitert helm lint.
   test-helm-publish-lint-values:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     with:
@@ -828,6 +887,8 @@ jobs:
   # Gruen nur, wenn image_pins beide Repos (eines an zwei Stellen) ersetzt.
   # Der Gegenbeweis ohne Pins steht in failure-paths-nightly.yml.
   test-helm-publish-image-pins:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     with:
@@ -847,6 +908,8 @@ jobs:
   #       `changed`-Output, Summary) lief nie. Der einzige Aufrufer war das
   #       Adopter-Template. -----
   test-chart-image-bump:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/chart-image-bump.yml
     secrets: inherit
     with:
@@ -896,6 +959,8 @@ jobs:
   # Aufraeumen loescht das ganze Paket statt einzelner Versionen — GitHub
   # verweigert das Loeschen der letzten getaggten Version (gemessen bei K-8).
   test-helm-publish-real:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     permissions:
@@ -908,8 +973,8 @@ jobs:
       dry_run: false
 
   assert-helm-publish-real:
-    needs: test-helm-publish-real
-    if: always()
+    needs: [scope, test-helm-publish-real]
+    if: always() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -955,6 +1020,8 @@ jobs:
   # origin/main (nur mit fetch_depth: 0 vorhanden). Der Fehlerpfad (Task
   # schlaegt fehl, Eingaben abgelehnt) laeuft in failure-paths-nightly.yml. -----
   test-mise-run:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/mise-run.yml
     with:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
@@ -984,6 +1051,8 @@ jobs:
   #       access public, falsche Version, ...) laufen in failure-paths-nightly.yml
   #       und als bats-Test (tests/shell/npm-publish-guard.bats). -----
   test-npm-publish:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/npm-publish.yml
     with:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
@@ -1017,6 +1086,8 @@ jobs:
   #       damit nicht; Fehlerpfade in failure-paths-nightly.yml und im bats-Test
   #       tests/shell/python-wheel-verify.bats. -----
   test-python-wheel:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/python-wheel.yml
     with:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
@@ -1054,6 +1125,8 @@ jobs:
   # der Ausschnitt und das Manifest sind bitgleich und unabhaengig von Uhrzeit,
   # Lauf-ID und Architektur.
   test-osm-extract:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/osm-extract.yml
     secrets: inherit
     permissions:
@@ -1082,8 +1155,8 @@ jobs:
       artifact_name: selftest-${{ github.run_id }}/osm-extract
 
   assert-osm-extract:
-    needs: [test-osm-extract, test-osm-extract-again]
-    if: always()
+    needs: [scope, test-osm-extract, test-osm-extract-again]
+    if: always() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1203,6 +1276,8 @@ jobs:
   # Wegwerf-Branch je Atom und Lauf, danach sind sie fort. Kein Sandbox-Repo,
   # kein fremdes Repo in Gefahr, und `main` wird nie beruehrt.
   prepare-push-selftest:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1237,8 +1312,8 @@ jobs:
   # ordnet nur Jobs INNERHALB eines Laufs. Fuer die zwei echten Pusher hier
   # bleibt sie noetig, aus genau dem gemessenen Grund.
   test-version-badges-commit:
-    needs: [prepare-push-selftest, assert-chart-image-bump]
-    if: always() && needs.prepare-push-selftest.result == 'success'
+    needs: [scope, prepare-push-selftest, assert-chart-image-bump]
+    if: always() && needs.scope.outputs.mode == 'full' && needs.prepare-push-selftest.result == 'success'
     uses: ./.github/workflows/version-badges.yml
     secrets: inherit
     permissions:
@@ -1254,8 +1329,8 @@ jobs:
       commit: true
 
   assert-version-badges-commit:
-    needs: [prepare-push-selftest, test-version-badges-commit]
-    if: always()
+    needs: [scope, prepare-push-selftest, test-version-badges-commit]
+    if: always() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1320,8 +1395,8 @@ jobs:
             && echo "branch removed" || echo "branch already gone"
 
   test-chart-image-bump-commit:
-    needs: [prepare-push-selftest, assert-version-badges-commit]
-    if: always() && needs.prepare-push-selftest.result == 'success'
+    needs: [scope, prepare-push-selftest, assert-version-badges-commit]
+    if: always() && needs.scope.outputs.mode == 'full' && needs.prepare-push-selftest.result == 'success'
     uses: ./.github/workflows/chart-image-bump.yml
     secrets: inherit
     permissions:
@@ -1338,8 +1413,8 @@ jobs:
       commit: true
 
   assert-chart-image-bump-commit:
-    needs: [prepare-push-selftest, test-chart-image-bump-commit]
-    if: always()
+    needs: [scope, prepare-push-selftest, test-chart-image-bump-commit]
+    if: always() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1400,6 +1475,8 @@ jobs:
             && echo "branch removed" || echo "branch already gone"
 
   test-kube-validate-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/kube-validate.yml
     secrets: inherit
     with:
@@ -1412,6 +1489,8 @@ jobs:
 
   # ----- kube-lint happy path: clean fixture + permissive config → 0 -----
   test-kube-lint-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/kube-lint.yml
     secrets: inherit
     with:
@@ -1438,6 +1517,8 @@ jobs:
 
   # ----- kube-lint find-something: violation fixture + baseline config → >0 -----
   test-kube-lint-findings:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/kube-lint.yml
     secrets: inherit
     with:
@@ -1600,6 +1681,8 @@ jobs:
   #       app-token mint, checkout, release-please logic, and output wiring
   #       without any production side-effects.
   test-semantic-release-dry-run:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/semantic-release.yml
     secrets: inherit
     with:
@@ -1753,6 +1836,8 @@ jobs:
   #       selbst. Geprueft wird damit das WIRING — Permissions-Union,
   #       Eingabe-Weitergabe, Gestalt der verschachtelten Aufrufe.
   test-release-orchestrator-dry-run:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/release.yml
     secrets: inherit
     with:
@@ -1763,8 +1848,8 @@ jobs:
       run_trivy: false
 
   assert-release-orchestrator-skips-build:
-    needs: test-release-orchestrator-dry-run
-    if: always()
+    needs: [scope, test-release-orchestrator-dry-run]
+    if: always() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1784,6 +1869,8 @@ jobs:
 
   # ----- onboard dry-run: exercise detect + render against the catalog itself -----
   test-onboard-dry-run:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/onboard.yml
     with:
       target_repos: serverkraken/reusable-workflows
@@ -1796,6 +1883,8 @@ jobs:
   # ----- onboard dry-run (Go path): same as above, but forces the onboard
   #       actions through sk-workflows. -----
   test-onboard-dry-run-go:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/onboard.yml
     with:
       target_repos: serverkraken/reusable-workflows
@@ -1878,6 +1967,8 @@ jobs:
   #       (not auto-derive) so CI never touches the catalog's real vX tag
   #       namespace — the auto-derive path is exercised by real adopters. -----
   test-release-flutter-android:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/release-flutter-android.yml
     secrets: inherit
     with:
@@ -1936,8 +2027,8 @@ jobs:
     # Auch auf die Assertion warten (Audit K-10): sonst kann der Cleanup das
     # Release loeschen, BEVOR assert-flutter-release-has-apk-and-aab seine
     # Assets liest — und die Zusicherung waere ein Rennen.
-    needs: [test-release-flutter-android, assert-flutter-release-has-apk-and-aab]
-    if: always()
+    needs: [scope, test-release-flutter-android, assert-flutter-release-has-apk-and-aab]
+    if: always() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     steps:
       - name: Delete fixture release
@@ -1955,7 +2046,7 @@ jobs:
   # unchanged once a night instead. -----
 
   # ----- Summary: aggregates ALL happy-path children into a single status.
-  #       Branch-protection will require ONLY this check. Atom-failure-path
+  #       Branch protection also requires self-ci and validate. Atom-failure-path
   #       tests (cleanup-images-fail, docker-build-multi-fail, goreleaser-fail,
   #       helm-publish-fail) moved to failure-paths-nightly.yml (Phase 9.5).
   #
@@ -1963,8 +2054,9 @@ jobs:
   #       test-trivy-image-cve) stay here — they exit 0 with fail_on_findings:false
   #       and the assert-* siblings check the count, not the job result. -----
   summary:
-    name: "integration / summary"
+    name: "${{ github.event.pull_request.draft && 'integration / draft' || 'integration / summary' }}"
     needs:
+      - scope
       - test-docker-build
       - test-docker-build-secret
       - assert-attestation-verifies
@@ -2030,20 +2122,17 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Aggregate child statuses
+        id: aggregate
         env:
-          NEEDS_JSON: ${{ toJson(needs) }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          MODE: ${{ needs.scope.outputs.mode }}
+          FAST: '["assert-secret-scan-git-mode", "test-trivy-fs-happy", "test-trivy-fs-failure", "assert-trivy-fs-finds-secrets", "test-secret-scan-happy", "assert-secret-scan-clean", "test-secret-scan-findings", "assert-secret-scan-finds"]'
         run: |
           set -euo pipefail
-          failed=$(echo "$NEEDS_JSON" | jq -r '
-            to_entries
-            | map(select(.value.result != "success"))
-            | .[].key
-          ')
-          if [[ -n "$failed" ]]; then
-            echo "::error::Failing summary children:"
-            while IFS= read -r line; do
-              echo "  - $line"
-            done <<< "$failed"
-            exit 1
-          fi
-          echo "All required children passed (count=$(echo "$NEEDS_JSON" | jq 'keys | length'))."
+          [[ "$MODE" == full || "$MODE" == draft || "$MODE" == metadata ]]
+          jq -er --arg mode "$MODE" --argjson fast "$FAST" '
+            to_entries | map(.key as $id |
+              (if $mode == "full" or $id == "scope" or ($fast | index($id)) then "success" else "skipped" end) as $want |
+              select(.value.result != $want) | "\(.key): \(.value.result), expected \($want)") |
+            if length == 0 then "All checks matched scope: " + $mode else error(join("\n")) end
+          ' <<< "$NEEDS_JSON"

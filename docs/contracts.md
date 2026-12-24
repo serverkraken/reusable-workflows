@@ -650,6 +650,8 @@ category, and two artifacts of the same name are equally ambiguous.
 |---------|---------------------------------|---------|----------|-------------------------------------------|-------------|
 | input   | `runs_on`                       | string  | no       | `'["self-hosted","Linux","low-performance"]'` | JSON-encoded runner labels |
 | input | `timeout_minutes` | number | no | `15` | Job timeout in minutes (since v4.33.0). |
+| input | `defer_floating_tags` | boolean | no | `false` | Do not move major and minor tags. The caller promotes them after its artifact checks. |
+| input | `release_pr_only` | boolean | no | `false` | Maintain the release PR without creating releases or tags. |
 | input   | `release_please_config`         | string  | no       | `'release-please-config.json'`            | Path to release-please config |
 | input   | `release_please_manifest`       | string  | no       | `'.release-please-manifest.json'`         | Path to release-please manifest |
 | input   | `dry_run`                       | boolean | no       | `false`                                   | When true, run release-please without creating PRs/releases or moving floating tags (integration-test use only) |

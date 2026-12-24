@@ -21,6 +21,14 @@ on:
         required: false
         type: string
         default: '.release-please-manifest.json'
+      defer_floating_tags:
+        description: 'Leave floating tags unchanged until the caller verifies its uploaded release assets.'
+        type: boolean
+        default: false
+      release_pr_only:
+        description: 'Allow release-please to maintain its PR without creating a GitHub release.'
+        type: boolean
+        default: false
       dry_run:
         description: |
           When true, run release-please without creating/updating a release PR,
@@ -226,7 +234,7 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           config-file: ${{ inputs.release_please_config }}
           manifest-file: ${{ inputs.release_please_manifest }}
-          skip-github-release: ${{ inputs.dry_run }}
+          skip-github-release: ${{ inputs.dry_run || inputs.release_pr_only }}
           skip-github-pull-request: ${{ inputs.dry_run }}
 
       # release-please-action emits one output per released path with a
@@ -265,7 +273,7 @@ jobs:
       - name: Move floating major/minor tags
         id: float
         if: |
-          inputs.dry_run == false &&
+          inputs.dry_run == false && !inputs.defer_floating_tags &&
           steps.release.outputs.release_created == 'true' &&
           !contains(steps.release.outputs.tag_name, '-')
         env:
