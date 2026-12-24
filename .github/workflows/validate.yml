@@ -6,8 +6,9 @@ on:
     branches: [main]
 
 concurrency:
-  group: validate-${{ github.ref }}
-  cancel-in-progress: true
+  # Only supersede work for this PR. Keep push and manual runs independent.
+  group: validate-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -114,3 +115,19 @@ jobs:
         run: sudo ./scripts/install-gomplate.sh
       - name: Run bats
         run: bats tests/shell/
+
+  summary:
+    name: "validate / summary"
+    needs: [actionlint, yamllint, renovate-config-check, shell-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all validation jobs
+        id: require-all
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key) = \(.value.result)"' <<< "$RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"

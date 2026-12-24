@@ -35,7 +35,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: cleanup-${{ github.repository }}
+  group: cleanup-${{ github.repository }}-${{ inputs.package_name || github.event.repository.name }}
   cancel-in-progress: false
 
 jobs:
@@ -104,8 +104,10 @@ jobs:
           # a retention job must not have. gh writes the JSON body to stdout and
           # a line like `gh: Not Found (HTTP 404)` to stderr, so the status is
           # only reachable as text.
-          PROBE_ERR=$(mktemp)
-          trap 'rm -f "$PROBE_ERR"' EXIT
+          work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cleanup.XXXXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          PROBE_ERR="$work/probe.err"
+          versions="$work/versions.json"
 
           probe_is_404() { [[ "$(<"$PROBE_ERR")" == *"(HTTP 404)"* ]]; }
           probe_died() {
@@ -150,7 +152,7 @@ jobs:
 
           # Fetch once, evaluate twice (prereleases below, stable prune after).
           gh api --paginate "/${OWNER_PATH}/packages/container/${PKG_ENC}/versions" \
-            | jq -s 'add' > /tmp/pkg-versions.json
+            | jq -s 'add' > "$versions"
 
           # List all versions, filter non-semver tags older than cutoff, extract IDs.
           # Signatur-/Bundle-Tags (sha256-<hex>, .sig/.att/.sbom) fehlen hier mit
@@ -169,7 +171,7 @@ jobs:
                 ) |
                 select(.updated_at < $cutoff) |
                 .id
-              ' /tmp/pkg-versions.json \
+              ' "$versions" \
             | paste -sd, -)
 
           # Stable prune, by explicit ID rather than the action's own counting.
@@ -196,7 +198,7 @@ jobs:
                 | sort_by(.created_at) | reverse
                 | .[$keep:]
                 | .[].id
-              ' /tmp/pkg-versions.json \
+              ' "$versions" \
             | paste -sd, -)
           echo "Stable versions over the keep threshold: ${STABLE_IDS:-<none>}"
 
@@ -221,7 +223,7 @@ jobs:
             tagged_total=$(jq '[ .[]
                   | select(.metadata.container.tags // [] | length > 0)
                   | select(.metadata.container.tags | map(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | any)
-                ] | length' /tmp/pkg-versions.json)
+                ] | length' "$versions")
             prune_total=$(tr ',' '\n' <<<"$STABLE_IDS" | sed '/^$/d' | wc -l | tr -d ' ')
             if (( prune_total >= tagged_total )); then
               echo "::error::pruning would remove ALL ${tagged_total} tagged version(s) of ${PKG}, and GitHub refuses to delete a package's last tagged version" >&2
@@ -254,7 +256,7 @@ jobs:
                 | select($state | any(. == "alive") | not)
                 | select(($state | any(. == "missing") | not) or .updated_at < $cutoff)
                 | .id
-              ' /tmp/pkg-versions.json \
+              ' "$versions" \
             | paste -sd, -)
 
           echo "Matching version IDs: ${BASE_IDS:-<none>}"

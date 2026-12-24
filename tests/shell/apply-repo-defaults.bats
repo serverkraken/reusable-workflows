@@ -439,3 +439,25 @@ _catalog_with_config() {
   run grep -c '/rulesets' "$GH_STUB_CALL_LOG"
   [ "$output" = "0" ]
 }
+
+@test "Owner managed checks survive both a clean rerun and unrelated drift" {
+  tgt=$(prepare_target "lock-v2-with-marker.json")
+  cp -R "$FIX/api-clean" "$WORK/checks"
+  bp="$WORK/checks/repos__o__r__branches__main__protection.json"
+  jq '.required_status_checks={url:"read-only",strict:true,contexts:["ci","lint"],checks:[{context:"ci",app_id:42},{context:"lint",app_id:null}]}' "$bp" > "$WORK/current"
+  cp "$WORK/current" "$bp"
+  export GH_STUB_FIXTURE_DIR="$WORK/checks"
+  mkdir -p "$WORK/bin"
+  ln -s "$STUB" "$WORK/bin/gh"
+  export PATH="$WORK/bin:$PATH"
+  for i in 1 2; do
+    run "$SCRIPT" --repo o/r --target-path "$tgt" --prev-marker 2026-05-26T18:00:00Z
+    [ "$status" -eq 0 ]
+    refute_grep -q $'^PUT\t/repos/o/r/branches/main/protection' "$GH_STUB_CALL_LOG"
+  done
+  jq '.enforce_admins.enabled=true' "$WORK/current" > "$bp"
+  run "$SCRIPT" --repo o/r --target-path "$tgt" --prev-marker 2026-05-26T18:00:00Z
+  [ "$status" -eq 0 ]
+  awk -F '\t' '$1=="PUT" && $2 ~ /protection$/ {print $4}' "$GH_STUB_CALL_LOG" |
+    jq -e '.enforce_admins == false and .required_status_checks == {strict:true,checks:[{context:"ci",app_id:42},{context:"lint",app_id:-1}]}'
+}

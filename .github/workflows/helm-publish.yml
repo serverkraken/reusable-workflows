@@ -93,13 +93,12 @@ permissions:
   contents: read
   packages: write
 
-# Concurrency: two simultaneous helm-push runs for the same chart+ref would
-# collide on the OCI tag (GHCR returns 409 for duplicate pushes). We do NOT
-# cancel in-progress real publishes — the first one wins and the second errors
-# cleanly. For dry-runs there is no side effect, so we cancel freely.
+# Dry runs must never cancel a push or an independent validation case.
 concurrency:
-  group: helm-publish-${{ github.repository }}-${{ inputs.chart_path }}-${{ github.ref }}
-  cancel-in-progress: ${{ inputs.dry_run }}
+  group: >-
+    helm-${{ inputs.oci_registry }}-${{ inputs.chart_path }}-${{ inputs.dry_run &&
+    format('dry-{0}-{1}-{2}', github.run_id, inputs.image_pins != '', inputs.lint_values) || 'publish' }}
+  cancel-in-progress: false
 
 jobs:
   publish:

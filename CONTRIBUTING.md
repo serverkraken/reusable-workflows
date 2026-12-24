@@ -54,6 +54,8 @@ Document any new gotcha in `CLAUDE-troubleshooting.md` so the next session benef
 
 ## Atom-Konventionen
 
+- [Concurrency](docs/conventions/concurrency.md) regelt Sperren und die Trennung unabhängiger Prüfungen.
+
 Reusable workflows ("Atoms") follow shared conventions enforced by `.github/workflows/validate.yml`. When adding or modifying an atom, consult:
 
 - [`docs/conventions/step-summary.md`](docs/conventions/step-summary.md) — required Markdown block written to `$GITHUB_STEP_SUMMARY`.

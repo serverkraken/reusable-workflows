@@ -134,6 +134,25 @@ BP_TARGET=$(jq -c '.branch_protection | del(._target)' "$CONFIG")
 BP_DIFF=$(diff_branch_protection "$BP_CURRENT" "$BP_TARGET")
 
 if [[ -n "$BP_DIFF" ]]; then
+  # The owner controls required checks when the catalog default is null.
+  # Strip read-only URLs. A null GET app_id means any app (-1 on PUT).
+  if [[ "$BP_CURRENT" != missing ]]; then
+    BP_TARGET=$(jq -ce --argjson current "$BP_CURRENT" '
+      $current.required_status_checks as $s |
+      if .required_status_checks != null or $s == null then .
+      elif ($s.strict | type) != "boolean" then error("missing required_status_checks.strict")
+      elif ($s.checks | type) == "array" then
+        if ((($s.contexts // []) - [$s.checks[].context]) | length) != 0 then
+          error("inconsistent status checks and contexts")
+        else .required_status_checks = {
+          strict: $s.strict,
+          checks: [$s.checks[] | {context, app_id: (.app_id // -1)}]
+        } end
+      elif ($s.contexts | type) == "array" then
+        .required_status_checks = ($s | {strict, contexts})
+      else error("incomplete required_status_checks response") end
+    ' <<< "$BP_TARGET")
+  fi
   if (( DRY_RUN )); then
     echo "::notice::dry-run: would PUT branch protection ($BP_DIFF)" >&2
   else

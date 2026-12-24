@@ -74,7 +74,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: kube-lint-${{ github.workflow }}-${{ github.ref }}-${{ inputs.manifests_path }}
+  group: kube-lint-${{ github.workflow }}-${{ github.ref }}-${{ inputs.manifests_path }}-${{ inputs.report_slug }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

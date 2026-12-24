@@ -486,3 +486,48 @@ func TestApplyNoLockStaysSilentInDryRun(t *testing.T) {
 		t.Fatalf("im Trockenlauf darf nicht gewarnt werden: %q", got)
 	}
 }
+
+func TestOwnerManagedChecksSurviveDefaults(t *testing.T) {
+	const current = `{"url":"read-only","contexts_url":"read-only","strict":true,"contexts":["ci","lint"],"checks":[{"context":"ci","app_id":42},{"context":"lint","app_id":null}]}`
+	gh := &fakeGitHub{protectionRaw: json.RawMessage(strings.Replace(string(cleanProtection(t)), `"required_status_checks":null`, `"required_status_checks":`+current, 1))}
+	svc := Service{GitHub: gh}
+	cfg := testDefaults()
+	apply := func() error {
+		return svc.applyBranchProtection(context.Background(), Request{Repo: "o/r"}, cfg, domain.RepoMetadata{DefaultBranch: "main"}, &domain.RepoDefaultsResult{})
+	}
+	for range 2 {
+		if err := apply(); err != nil || gh.updatedProtection != "" {
+			t.Fatalf("unnecessary update: %v %s", err, gh.updatedProtection)
+		}
+	}
+	cfg.BranchProtection.EnforceAdmins = true
+	if err := apply(); err != nil {
+		t.Fatal(err)
+	}
+	_, payload, _ := strings.Cut(gh.updatedProtection, " ")
+	var got domain.BranchProtectionDefaults
+	if err := json.Unmarshal([]byte(payload), &got); err != nil {
+		t.Fatal(err)
+	}
+	var actual, want any
+	if err := json.Unmarshal(got.RequiredStatusChecks, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"strict":true,"checks":[{"context":"ci","app_id":42},{"context":"lint","app_id":-1}]}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(actual, want) || !got.EnforceAdmins {
+		t.Fatalf("unexpected payload %s", payload)
+	}
+	gh.protectionRaw = json.RawMessage(`{"required_status_checks":{"strict":true,"contexts":["legacy"]}}`)
+	if err := apply(); err != nil || !strings.Contains(gh.updatedProtection, `"contexts":["legacy"]`) {
+		t.Fatalf("legacy checks: %v %s", err, gh.updatedProtection)
+	}
+	gh.updatedProtection = ""
+	for _, raw := range []string{`{"strict":true}`, `{"checks":[]}`, `false`} {
+		gh.protectionRaw = json.RawMessage(`{"required_status_checks":` + raw + `}`)
+		if err := apply(); err == nil || gh.updatedProtection != "" {
+			t.Fatalf("unsafe response %s", raw)
+		}
+	}
+}
