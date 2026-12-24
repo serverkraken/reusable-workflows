@@ -47,6 +47,14 @@ on:
         required: false
         type: boolean
         default: false
+      strict:
+        type: boolean
+        description: 'Treat Helm lint warnings as errors.'
+        default: false
+      package_check:
+        type: boolean
+        description: 'Package each linted chart from the same dependency tree without publishing.'
+        default: false
       lint_values:
         description: >-
           Values file for `helm lint`, as a path relative to each chart
@@ -139,6 +147,8 @@ jobs:
         working-directory: ${{ inputs.working_directory }}
         env:
           CHARTS_DIR: ${{ inputs.charts_dir }}
+          STRICT: ${{ inputs.strict }}
+          PACKAGE_CHECK: ${{ inputs.package_check }}
           LINT_VALUES: ${{ inputs.lint_values }}
         run: |
           set -euo pipefail
@@ -149,14 +159,21 @@ jobs:
           # stilles Lint ohne Werte.
           lint_chart() {
             local chart="$1"
+            local -a args=()
+            if [[ "${STRICT:-false}" == true ]]; then args+=(--strict); fi
             if [[ -n "$LINT_VALUES" ]]; then
               if [[ ! -f "$chart/$LINT_VALUES" ]]; then
                 echo "::error::lint_values file not found in chart $chart: $chart/$LINT_VALUES"
                 return 1
               fi
-              helm lint "$chart" -f "$chart/$LINT_VALUES"
-            else
-              helm lint "$chart"
+              args+=(-f "$chart/$LINT_VALUES")
+            fi
+            helm lint "$chart" "${args[@]}"
+            if [[ "${PACKAGE_CHECK:-false}" == true ]]; then
+              local destination
+              destination=$(mktemp -d "$RUNNER_TEMP/chart.XXXXXXXX")
+              helm package "$chart" --destination "$destination"
+              compgen -G "$destination/*.tgz" >/dev/null
             fi
           }
           # If charts_dir is itself a chart, lint it directly; else lint each subdir that has Chart.yaml.

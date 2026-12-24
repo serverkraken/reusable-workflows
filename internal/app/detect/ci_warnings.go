@@ -64,6 +64,9 @@ func switchWarnings(repo string, ci *domain.CISpec, rendered map[string]bool) []
 	if ci.CargoLocked && !rust {
 		out = append(out, unusedCIWarning(fmt.Sprintf("ci.cargo_locked is set, but no Rust atom is rendered, so the switch does nothing; add lint-rust or test-rust to ci.atoms or drop cargo_locked in %s", manifest.FileName)))
 	}
+	if ci.CargoIncludeDependencies && !rendered["lint-rust"] {
+		out = append(out, unusedCIWarning("ci.cargo_include_dependencies requires lint-rust"))
+	}
 	if ci.CargoAllTargets && !rendered["lint-rust"] {
 		out = append(out, unusedCIWarning(fmt.Sprintf("ci.cargo_all_targets is set, but lint-rust is not rendered, and test-rust has no such switch, so the switch does nothing; add lint-rust to ci.atoms or drop cargo_all_targets in %s", manifest.FileName)))
 	}

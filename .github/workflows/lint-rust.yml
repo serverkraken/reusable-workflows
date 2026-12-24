@@ -40,6 +40,10 @@ on:
         required: false
         type: boolean
         default: false
+      include_dependencies:
+        type: boolean
+        description: 'Omit --no-deps and check formatting across the entire workspace.'
+        default: false
       all_targets:
         description: 'Pass --all-targets to cargo clippy (tests, benches and examples too).'
         required: false
@@ -322,7 +326,14 @@ jobs:
       - name: cargo fmt --check
         id: fmt
         working-directory: ${{ inputs.working_directory }}
-        run: cargo fmt --check
+        env:
+          INCLUDE_DEPS: ${{ inputs.include_dependencies }}
+        run: |
+          if [[ "$INCLUDE_DEPS" == true ]]; then
+            cargo fmt --all --check
+          else
+            cargo fmt --check
+          fi
 
       - name: cargo clippy
         id: clippy
@@ -339,15 +350,18 @@ jobs:
         # configuration, so a name like CARGO_LOCKED could be picked up by cargo
         # itself and not by this script.
         env:
+          INCLUDE_DEPS: ${{ inputs.include_dependencies }}
           CLIPPY_ARGS: ${{ inputs.clippy_args }}
           SK_WORKSPACE: ${{ inputs.workspace }}
           SK_LOCKED: ${{ inputs.locked }}
           SK_ALL_TARGETS: ${{ inputs.all_targets }}
         run: |
           set -euo pipefail
-          # --no-deps stays on purpose (spec 4.1): it only leaves out
+          # By default --no-deps (spec 4.1) only leaves out
           # dependencies that are not among the selected packages, and
           # --workspace selects all members.
+          deps=(--no-deps)
+          if [[ "${INCLUDE_DEPS:-false}" == true ]]; then deps=(); fi
           flags=()
           if [[ "$SK_WORKSPACE" == true ]]; then flags+=(--workspace); fi
           if [[ "$SK_ALL_TARGETS" == true ]]; then flags+=(--all-targets); fi
@@ -356,7 +370,7 @@ jobs:
           # "cargo clippy", the old line.
           echo "command=cargo clippy${flags[*]+ ${flags[*]}}" >> "$GITHUB_OUTPUT"
           # shellcheck disable=SC2086
-          cargo clippy --no-deps ${flags[@]+"${flags[@]}"} -- $CLIPPY_ARGS
+          cargo clippy "${deps[@]}" ${flags[@]+"${flags[@]}"} -- $CLIPPY_ARGS
 
       - name: Summary
         if: always()

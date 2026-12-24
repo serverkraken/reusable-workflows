@@ -147,6 +147,9 @@ jobs:
 {{- if has $ci "cargo_locked" }}
       locked: true
 {{- end }}
+{{- if has $ci "cargo_include_dependencies" }}
+      include_dependencies: true
+{{- end }}
 {{- if has $ci "cargo_all_targets" }}
       all_targets: true
 {{- end }}

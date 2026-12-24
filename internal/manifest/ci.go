@@ -32,7 +32,8 @@ type CI struct {
 	CargoLocked bool
 	// CargoAllTargets setzt --all-targets fuer lint-rust. Gilt repo-weit
 	// (Spec 4.9). Fehlen und false sind gleich.
-	CargoAllTargets bool
+	CargoAllTargets          bool
+	CargoIncludeDependencies bool
 }
 
 // CIAtoms sind die Atome, die `ci.atoms` annehmen darf.
@@ -59,7 +60,7 @@ var (
 // decodeCI liest und prueft den Block `ci`. Jede Verletzung nennt die Zeile
 // im Manifest und das Feld, damit der Adopter sie dort findet.
 func decodeCI(n *Node) (*CI, error) {
-	if err := allowKeys(n, "atoms", "mise_task", "coverage_threshold", "shell_paths", "tools_from_mise", "cargo_workspace", "cargo_locked", "cargo_all_targets"); err != nil {
+	if err := allowKeys(n, "atoms", "mise_task", "coverage_threshold", "shell_paths", "tools_from_mise", "cargo_workspace", "cargo_locked", "cargo_all_targets", "cargo_include_dependencies"); err != nil {
 		return nil, err
 	}
 	an, ok := n.Map["atoms"]
@@ -140,6 +141,9 @@ func decodeCI(n *Node) (*CI, error) {
 		return nil, err
 	}
 	if ci.CargoAllTargets, err = optionalBool(n, "cargo_all_targets"); err != nil {
+		return nil, err
+	}
+	if ci.CargoIncludeDependencies, err = optionalBool(n, "cargo_include_dependencies"); err != nil {
 		return nil, err
 	}
 	return ci, nil

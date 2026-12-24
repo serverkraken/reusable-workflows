@@ -90,6 +90,7 @@ jobs:
       - name: Promote the scanned manifest digests
         id: publish
         env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -105,7 +106,9 @@ jobs:
             path=${image#ghcr.io/}
             owner=${path%%/*}
             package=${path#*/}
-            gh api --paginate --slurp "/orgs/$owner/packages/container/${package//\//%2F}/versions?per_page=100" > "$RUNNER_TEMP/versions.json"
+            kind=orgs
+            if [[ "${OWNER_TYPE:-}" == User ]]; then kind=users; fi
+            gh api --paginate --slurp "/$kind/$owner/packages/container/${package//\//%2F}/versions?per_page=100" > "$RUNNER_TEMP/versions.json"
             jq -e --arg tag "$tag" --arg digest "$digest" '
               [ .[][] ] | length > 0 and
               all(.[]; (.metadata.container.tags | type) == "array") and

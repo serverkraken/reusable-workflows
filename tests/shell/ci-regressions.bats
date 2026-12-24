@@ -135,3 +135,23 @@ STUB
   bash "$RUNNER_TEMP/check"
   grep -qx 'maintain=false' "$GITHUB_OUTPUT"
 }
+
+@test "strict Helm lint and packaging use the same chart and values before ct and unittest" {
+  python3 "$extract" .github/workflows/lint-helm.yml helm_lint > "$BATS_TEST_TMPDIR/check"
+  cd "$BATS_TEST_TMPDIR"
+  mkdir -p chart/ci
+  touch chart/Chart.yaml chart/ci/minimal.yaml
+  cat > helm <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> trace
+if [[ "$1" == package ]]; then touch "$4/chart.tgz"; fi
+STUB
+  chmod +x helm
+  export RUNNER_TEMP="$PWD" PATH="$PWD:$PATH" STRICT=true PACKAGE_CHECK=true CHARTS_DIR=chart LINT_VALUES=ci/minimal.yaml
+  bash check
+  grep -qx 'lint chart --strict -f chart/ci/minimal.yaml' trace
+  [ "$(grep -c '^package chart --destination ' trace)" -eq 1 ]
+  run env LINT_VALUES=missing bash check
+  [ "$status" -ne 0 ]
+  [ "$(wc -l < trace)" -eq 2 ]
+}

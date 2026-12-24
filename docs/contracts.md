@@ -397,6 +397,8 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `ct_version`        | string  | no       | `'v3.11.0'`                 | chart-testing (`ct`) version. |
 | input | `unittest`          | boolean | no       | `false`                     | Run helm-unittest (`tests/*_test.yaml` in each chart) after linting. |
 | input | `dependency_build`  | boolean | no       | `false`                     | Runs `helm dependency build` for every detected chart before lint and unittest. |
+| input | `strict` | boolean | no | `false` | Treat Helm lint warnings as errors. |
+| input | `package_check` | boolean | no | `false` | Package after lint with the same dependencies and no push. |
 | input | `lint_values`       | string  | no       | `''`                        | Values file for `helm lint`, relative to each chart directory (e.g. `ci/minimal-values.yaml`); needed by charts whose schema requires values. Missing in a chart = error. A file under `ci/*-values.yaml` is also read by `ct lint`. |
 
 ---
@@ -425,6 +427,7 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | input | `clippy_args`       | string  | no       | `'-D warnings'`                   | Extra arguments to clippy after `--`. |
 | input | `workspace`         | boolean | no       | `false`                           | Pass --workspace to cargo clippy (all workspace members). |
 | input | `locked`            | boolean | no       | `false`                           | Pass --locked to cargo clippy (fail if Cargo.lock is out of date). |
+| input | `include_dependencies` | boolean | no | `false` | Run `cargo fmt --all --check` and omit `--no-deps` for Clippy. Set `ci.cargo_include_dependencies` to opt in on generated callers. |
 | input | `all_targets`       | boolean | no       | `false`                           | Pass --all-targets to cargo clippy (tests, benches and examples too). |
 
 ---
