@@ -830,7 +830,8 @@ gitops:                          # optional; list of consuming repos
     mode: renovate               # default; `push` reserved, rejected in v1
 ci:                              # optional; absent → lint/test atoms as detected today
   atoms: [lint-go, test-go]      # required once `ci` is set; `[]` renders no atom
-  mise_task: ci-eigen            # optional; task for the mise-ci job (default `ci`)
+  mise_task: ci-eigen            # mandatory checks on each revision
+  integration_task: journey      # optional extra integration on ready PRs and main
   coverage_threshold: 85         # optional; 0–100; overrides vars.SK_COVERAGE_THRESHOLD
   shell_paths:                   # optional; replaces the detected shell globs
     - "mise-tasks/*"
@@ -1726,9 +1727,12 @@ uploads the CLI archives, then installs and exercises the released CLI.
 Only then can the major and minor aliases move together, followed by badges.
 
 After a transient CI failure, rerun failed jobs of the affected push workflow.
-After an asset failure, rerun the failed release jobs so the original release
-outputs remain available. A newer main commit prevents an older run from moving
-the aliases. Inspect the immutable tag and the three main runs before recovery.
+After an asset failure, rerun the failed release jobs. A full rerun can also
+reconcile an existing immutable release with missing assets or aliases.
+The candidate must still match its verified SHA. A later main commit with
+the same manifest allows recovery. A superseding manifest preserves the
+older assets and prevents that candidate from moving the aliases. Both
+aliases use leases and cannot move backwards.
 
 ## Laufzeiten und Regressionen auswerten
 
@@ -1806,3 +1810,67 @@ Beim lokalen Entwickeln steht `v5` für den aktuellen Katalog-Arbeitsbaum.
 Für die Kontrolle des veröffentlichten Tags `SK_VERIFY_PINS=true` setzen.
 Andere Tags und vollständige Commit-IDs müssen lokal vorhanden sein oder
 ebenfalls mit dieser Einstellung aufgelöst werden.
+
+
+### Getrennte Freigabe für langsame Integrationstests
+
+Mit `ci.integration_task` benennt ein Repo eine zusätzliche mise-Task für
+Integrationstests. Das ist eine bewusste Aufteilung im Repo. Unit-, Architektur-,
+Vertrags- und Coverage-Prüfungen bleiben in den immer ausgeführten Atomen oder
+in `ci.mise_task`. Beide Tasks müssen verschiedene Namen haben. Das lokale
+Kommando für die vollständige Prüfung bleibt erhalten. Der erzeugte Caller
+ergänzt die Secret-Prüfung neben dem Dateisystem-Scan.
+
+| Ereignis | Umfang | Status `ci-integration` |
+|---|---|---|
+| Entwurf, auch nach Rückkehr aus einem bereiten PR | `draft-v1` mit allen Pflichtprüfungen der Revision | offen |
+| Bereiter PR, einschließlich Bereit-Markierung ohne Push | `full-v1` mit der zusätzlichen Integration | Ergebnis aller erwarteten Jobs |
+| Bereiter PR mit belegten Release-Metadaten | `metadata-v1` mit allen Pflichtprüfungen der Revision | nur der Integrationsjob darf übersprungen sein |
+| Push auf den Standardbranch | immer `full-v1` | Freigabe nur durch den vollständigen Push-Lauf zur selben SHA |
+
+Der Umfang `metadata-v1` verlangt den ersten Parent des Merge-Commits als
+Basis und genau zwei geänderte reguläre Dateien. Das Manifest enthält allein
+die Wurzelversion mit einem einfachen SemVer-Schritt. Im Changelog muss der
+neue Vergleich auf Repo und beide Versionen zeigen und die bisherige Historie
+erhalten bleiben. Zusätzlich muss es für diese Basis genau einen erfolgreichen
+eigenen CI-Push geben, inklusive erfolgreicher Jobs `mise-integration / run`
+und `ci / summary`. Fehlende oder gekürzte Daten, ein geändertes Lockfile,
+ein weiterer Schlüssel oder ein Fehler der API führen zum vollen Umfang.
+Der erste Push läuft daher ebenfalls vollständig.
+
+Der neue Commit-Status setzt Schreibrechte für Statusmeldungen voraus.
+Die dafür zuständigen Jobs führen keinen Code aus dem Checkout aus. Erst an
+internen PRs erproben und die App-Bindung prüfen, bevor der Owner den Status
+ergänzt. Auf Forks mit schreibgeschütztem Token kann der Caller keine solche
+Freigabe erteilen. Ohne `integration_task` ändert sich das Prüfprogramm nicht.
+
+
+### Handgepflegte CI-Aufrufer umstellen
+
+Für einen vorhandenen dünnen Caller erzeugt das folgende Kommando im
+Katalog einen lokalen Änderungsvorschlag. Es benötigt Python 3 und yq v4.
+Automatisch erzeugte Dateien weiter über Onboarding aktualisieren.
+
+```bash
+python3 scripts/migrate-adopter-ci.py ../mein-projekt --branch main > /tmp/ci.patch
+git -C ../mein-projekt apply --check /tmp/ci.patch
+```
+
+Das Skript schreibt nur auf stdout. Beim Einsatz unveränderlicher Pins
+`--release-sha` mit der geprüften vollständigen Commit-ID des stabilen
+Katalog-Releases angeben. Die Versionsfreigabe und den Pin vor Übernahme
+abgleichen. Die Formatprüfung allein bestätigt keine Freigabe. Ein zweiter
+Aufruf nach der Übernahme erzeugt für denselben Stand keinen weiteren Patch.
+
+Der Vorschlag trennt PR-Revisionen von Push-Läufen. Er koppelt die Plattformen
+je Image über YAML-Anker, verschiebt Release-Builds vor die gemeinsame
+Freigabe und aktiviert blockierende Scans. Ein vorhandener optionaler
+Release-Scan wird dabei verpflichtend. Registry-Tests, abweichende
+Release-Bedingungen, zusätzliche SDK-Publikationen, separate E2E-Workflows
+und zeitgesteuerte Rebuilds brauchen eine Prüfung im Zielrepo. Bei einer
+unbekannten Zuordnung von Build und Scan bricht der Generator ab.
+
+Vor dem Merge den vollständigen Diff einschließlich der Rechte prüfen,
+`actionlint` und `python3 tests/conventions/check-scan-covers-build.py ../mein-projekt`
+ausführen und den realen PR im Entwurf und nach Bereit-Markierung prüfen.
+Schutzregeln bleiben unangetastet.
