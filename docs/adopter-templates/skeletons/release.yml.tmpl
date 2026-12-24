@@ -52,6 +52,10 @@ permissions:
   security-events: write
   actions: read
 
+{{ $promotionJobs := coll.Slice "release-please" }}
+{{- $components := coll.Dict }}
+{{- $hasImages := false }}
+{{- range .profile.components }}{{ range .dockerfiles }}{{ if .release_eligible }}{{ $hasImages = true }}{{ end }}{{ end }}{{ end }}
 jobs:
   release-please:
     uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@{{ $pin }}
@@ -146,6 +150,10 @@ jobs:
 {{- end }}
 {{- if gt $idx 0 }}
 {{ end }}
+{{- $buildID := printf "docker-build%s%s" $suffix $imgSuffix }}
+{{- $promotionJobs = coll.Append $buildID $promotionJobs }}
+{{- $promotionJobs = coll.Append (printf "scan%s%s" $suffix $imgSuffix) $promotionJobs }}
+{{- $components = coll.Merge $components (coll.Dict $buildID $c.path) }}
   docker-build{{ $suffix }}{{ $imgSuffix }}:
     needs: [release-please]
     if: {{ $gate }}
@@ -170,6 +178,7 @@ jobs:
       platforms: "{{ index $df "platforms" }}"
     {{- end }}
       tag: "{{ $tag }}"
+      defer_publication: true
       ref: "{{ $ref }}"
       sign: {{`${{ fromJSON(vars.SK_SIGN || 'true') }}`}}
       attest: {{`${{ fromJSON(vars.SK_ATTEST || 'true') }}`}}
@@ -229,7 +238,7 @@ jobs:
 
 {{- if $c.release_signals.chart_yaml }}
   helm-publish{{ $suffix }}:
-    needs: [release-please]
+    needs: [release-please{{ if $hasImages }}, promote{{ end }}]
     if: {{ $gate }}
     uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@{{ $pin }}
     with:
@@ -250,7 +259,7 @@ jobs:
      never published from here and must not start now. */ -}}
 {{- if and (eq $c.primary_language "helm") (not $isRoot) (not $c.release_signals.chart_yaml) (index $.profile "manifest_sha256") }}
   helm-publish{{ $suffix }}:
-    needs: [release-please]
+    needs: [release-please{{ if $hasImages }}, promote{{ end }}]
     if: {{ $gate }}
     uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@{{ $pin }}
     permissions:
@@ -278,6 +287,20 @@ jobs:
     secrets: inherit
 {{- end }}
 {{ end }}
+{{- if gt (len $promotionJobs) 1 }}
+  promote:
+    needs: [{{ join $promotionJobs ", " }}]
+    {{- if and (not $mono) (eq (index .profile.components 0).path ".") }}
+    if: {{`${{ !failure() && !cancelled() && needs.release-please.outputs.release_created == 'true' }}`}}
+    {{- else }}
+    if: {{`${{ !failure() && !cancelled() && needs.release-please.outputs.paths_released != '[]' }}`}}
+    {{- end }}
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-promote.yml@{{ $pin }}
+    with:
+      results: {{`${{ toJSON(needs) }}`}}
+      components: >-
+        {{ $components | toJSON }}
+{{- end }}
 {{- /* Manifest `release.chart_pins`: after the images are actually pushed,
      pin them in the chart that ships in the same repo. `needs:` the build
      jobs is the whole point — a pin that moves ahead of a ~25 min multi-arch
@@ -287,6 +310,7 @@ jobs:
      `releases`. */ -}}
 {{- if and (index .profile "release") (index .profile.release "chart_pins") }}
 {{- $buildJobs := coll.Slice "release-please" -}}
+{{- if gt (len $promotionJobs) 1 }}{{ $buildJobs = coll.Append "promote" $buildJobs }}{{ end -}}
 {{- $imageMap := coll.Dict -}}
 {{- range $c := .profile.components -}}
   {{- /* Wurzel zuerst, siehe oben. */ -}}

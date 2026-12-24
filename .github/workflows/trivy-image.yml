@@ -168,7 +168,9 @@ jobs:
         uses: ./.catalog/actions/ghcr-login
 
       - name: Run Trivy image scan
+        id: scan
         env:
+          PATHS: ${{ inputs.paths_ignore }}
           IMAGE: ${{ inputs.image_ref }}
           SCANNERS: ${{ inputs.scanners }}
           SEVERITY: ${{ inputs.severity }}
@@ -176,36 +178,32 @@ jobs:
           PLATFORMS: ${{ inputs.platforms }}
         run: |
           set -euo pipefail
-          UNFIXED_FLAG=""
-          [[ "$IGNORE_UNFIXED" == "true" ]] && UNFIXED_FLAG="--ignore-unfixed"
+          args=(--scanners "$SCANNERS" --severity "$SEVERITY" --exit-code 0)
+          [[ "$IGNORE_UNFIXED" == true ]] && args+=(--ignore-unfixed)
+          while IFS= read -r line; do
+            [[ -z "$line" ]] || args+=(--skip-dirs "$line" --skip-files "$line")
+          done <<< "$PATHS"
           mkdir -p trivy-sarif
-          # For a multi-arch tag Trivy picks ONE platform — its default is
-          # linux/amd64. Scanning only that leaves every other published
-          # architecture unchecked, and for an arm64 cluster that is precisely
-          # the image that ships (verified: a scan of mailstack's postfix tag
-          # without --platform reports architecture amd64, while the cluster
-          # runs arm64). Callers that publish multi-arch pass the same list
-          # they built.
           scan_one() {
             local plat="$1" slug="$2" flag=()
             [[ -n "$plat" ]] && flag=(--platform "$plat")
-            trivy image --scanners "$SCANNERS" --severity "$SEVERITY" --exit-code 0 \
-              $UNFIXED_FLAG "${flag[@]}" --format sarif \
-              --output "trivy-sarif/trivy-image-${slug}.sarif" "$IMAGE"
-            trivy image --scanners "$SCANNERS" --severity "$SEVERITY" --exit-code 0 \
-              $UNFIXED_FLAG "${flag[@]}" --format json \
+            echo "Scanning $IMAGE for $slug"
+            time trivy image "${args[@]}" "${flag[@]}" --format json \
               --output "trivy-image-${slug}.json" "$IMAGE"
+            time trivy convert --format sarif --output "trivy-sarif/trivy-image-${slug}.sarif" \
+              "trivy-image-${slug}.json"
           }
-          if [[ -z "${PLATFORMS:-}" ]]; then
+          if [[ -z "$PLATFORMS" ]]; then
             scan_one "" "default"
           else
-            IFS=',' read -ra PLATS <<< "$PLATFORMS"
-            for p in "${PLATS[@]}"; do
-              p="$(echo "$p" | tr -d ' ')"
-              [[ -n "$p" ]] || continue
-              echo "Scanning $IMAGE for $p"
-              scan_one "$p" "$(echo "$p" | tr '/' '-')"
-            done
+            platforms=$(jq -ern --arg value "$PLATFORMS" '
+              $value | split(",") | map(gsub("^ +| +$";"")) |
+              map(if . == "linux/arm64/v8" then "linux/arm64" else . end) |
+              if any(.[]; test("^[a-z0-9]+/[a-z0-9]+(/v[0-9]+)?$") | not) or length != (unique|length)
+              then error("invalid scan platforms: " + $value) else .[] end')
+            while IFS= read -r p; do
+              scan_one "$p" "${p//\//-}"
+            done <<< "$platforms"
           fi
           # One SARIF per platform cannot go to code-scanning as-is: the CodeQL
           # action refuses several runs under one category, and a category per

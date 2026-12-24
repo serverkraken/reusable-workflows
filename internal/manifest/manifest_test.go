@@ -95,11 +95,11 @@ func TestParseManifestRejects(t *testing.T) {
 		"scalar where map":    {"schema: 1\nrelease: true\n", "line 2: expected a mapping"},
 		"yaml error":          {"schema: 1\n\tx: 1\n", "line 2: tabs"},
 		"bad platforms": {"schema: 1\ncomponents:\n  - path: .\n    platforms: linux-amd64\n",
-			`line 4: platforms must be a comma-separated list of os/arch[/variant], got "linux-amd64"`},
+			`line 4: platforms must be a list of distinct linux/amd64 or linux/arm64 entries, got "linux-amd64"`},
 		"bad platforms trailing comma": {"schema: 1\ncomponents:\n  - path: .\n    platforms: linux/amd64,\n",
-			`line 4: platforms must be a comma-separated list of os/arch[/variant], got "linux/amd64,"`},
+			`line 4: platforms must be a list of distinct linux/amd64 or linux/arm64 entries, got "linux/amd64,"`},
 		"bad dockerfile platforms": {"schema: 1\ncomponents:\n  - path: .\n    dockerfiles:\n      - path: Dockerfile\n        platforms: 'linux/amd64 linux/arm64'\n",
-			`line 6: platforms must be a comma-separated list of os/arch[/variant], got "linux/amd64 linux/arm64"`},
+			`line 6: platforms must be a list of distinct linux/amd64 or linux/arm64 entries, got "linux/amd64 linux/arm64"`},
 		"script escapes repo": {"schema: 1\nworkflows:\n  e2e:\n    script: ../run.sh\n",
 			// Die Meldung nennt jetzt das FELD: die Regel gilt fuer path,
 			// context, script und values, und wer sie verletzt, soll lesen
@@ -148,8 +148,26 @@ func TestParseManifestRejects(t *testing.T) {
 	}
 }
 
+func TestPlatformAliasesAndInvalidLists(t *testing.T) {
+	parse := func(p string) (string, error) {
+		m, err := Parse([]byte(fmt.Sprintf("schema: 1\ncomponents:\n  - path: .\n    platforms: '%s'\n", p)))
+		if err != nil {
+			return "", err
+		}
+		return m.Components[0].Platforms, nil
+	}
+	if got, err := parse("linux/amd64, linux/arm64/v8"); err != nil || got != "linux/amd64,linux/arm64" {
+		t.Fatalf("normalization: %q, %v", got, err)
+	}
+	for _, p := range []string{"windows/amd64", "linux/arm64/v9", "linux/arm/v7", "linux/amd64,linux/amd", "linux/arm64,linux/arm64/v8"} {
+		if _, err := parse(p); err == nil || !strings.Contains(err.Error(), p) {
+			t.Fatalf("platforms %q: %v", p, err)
+		}
+	}
+}
+
 func TestParseManifestPlatformsAccepted(t *testing.T) {
-	for _, p := range []string{"linux/amd64", "linux/amd64,linux/arm64", "linux/arm/v7", "linux/amd64,linux/arm64/v8,windows/amd64"} {
+	for _, p := range []string{"linux/amd64", "linux/amd64,linux/arm64", "linux/arm64", "linux/arm64,linux/amd64"} {
 		src := fmt.Sprintf("schema: 1\ncomponents:\n  - path: .\n    platforms: %s\n", p)
 		m, err := Parse([]byte(src))
 		if err != nil {

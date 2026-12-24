@@ -226,6 +226,7 @@ jobs:
     with:
       tag: ${{ needs.semantic-release.outputs.tag_name }}
       prerelease: false
+      defer_publication: ${{ inputs.run_trivy }}
       image_name: ${{ inputs.image_name }}
       dockerfile: ${{ inputs.dockerfile }}
       context: ${{ inputs.context }}
@@ -263,3 +264,10 @@ jobs:
       platforms: ${{ inputs.platforms }}
       severity: ${{ inputs.trivy_severity }}
       fail_on_findings: ${{ inputs.trivy_fail_on_findings }}
+
+  promote:
+    needs: [assert-single-package, docker-build, trivy-image]
+    uses: ./.github/workflows/docker-promote.yml
+    with:
+      results: ${{ toJSON(needs) }}
+      runs_on: ${{ inputs.runs_on_merge }}
