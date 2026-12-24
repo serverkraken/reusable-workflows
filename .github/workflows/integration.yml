@@ -1019,7 +1019,7 @@ jobs:
 
   assert-helm-publish-real:
     needs: [scope, test-helm-publish-real]
-    if: always() && needs.scope.outputs.mode == 'full'
+    if: always() && !cancelled() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1201,7 +1201,7 @@ jobs:
 
   assert-osm-extract:
     needs: [scope, test-osm-extract, test-osm-extract-again]
-    if: always() && needs.scope.outputs.mode == 'full'
+    if: always() && !cancelled() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1358,7 +1358,7 @@ jobs:
   # bleibt sie noetig, aus genau dem gemessenen Grund.
   test-version-badges-commit:
     needs: [scope, prepare-push-selftest, assert-chart-image-bump]
-    if: always() && needs.scope.outputs.mode == 'full' && needs.prepare-push-selftest.result == 'success'
+    if: always() && !cancelled() && needs.scope.outputs.mode == 'full' && needs.prepare-push-selftest.result == 'success'
     uses: ./.github/workflows/version-badges.yml
     secrets: inherit
     permissions:
@@ -1375,7 +1375,7 @@ jobs:
 
   assert-version-badges-commit:
     needs: [scope, prepare-push-selftest, test-version-badges-commit]
-    if: always() && needs.scope.outputs.mode == 'full'
+    if: always() && !cancelled() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1441,7 +1441,7 @@ jobs:
 
   test-chart-image-bump-commit:
     needs: [scope, prepare-push-selftest, assert-version-badges-commit]
-    if: always() && needs.scope.outputs.mode == 'full' && needs.prepare-push-selftest.result == 'success'
+    if: always() && !cancelled() && needs.scope.outputs.mode == 'full' && needs.prepare-push-selftest.result == 'success'
     uses: ./.github/workflows/chart-image-bump.yml
     secrets: inherit
     permissions:
@@ -1459,7 +1459,7 @@ jobs:
 
   assert-chart-image-bump-commit:
     needs: [scope, prepare-push-selftest, test-chart-image-bump-commit]
-    if: always() && needs.scope.outputs.mode == 'full'
+    if: always() && !cancelled() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1856,7 +1856,7 @@ jobs:
 
   assert-release-orchestrator-skips-build:
     needs: [scope, test-release-orchestrator-dry-run]
-    if: always() && needs.scope.outputs.mode == 'full'
+    if: always() && !cancelled() && needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -2061,7 +2061,7 @@ jobs:
   #       test-trivy-image-cve) stay here — they exit 0 with fail_on_findings:false
   #       and the assert-* siblings check the count, not the job result. -----
   summary:
-    name: "${{ github.event.pull_request.draft && 'integration / draft' || 'integration / summary' }}"
+    name: "${{ contains(needs.*.result, 'cancelled') && 'integration / cancelled' || github.event.pull_request.draft && 'integration / draft' || 'integration / summary' }}"
     needs:
       - scope
       - test-docker-build
@@ -2125,7 +2125,7 @@ jobs:
       - assert-secret-scan-clean
       - test-secret-scan-findings
       - assert-secret-scan-finds
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

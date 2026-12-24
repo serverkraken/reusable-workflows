@@ -6,7 +6,7 @@
     "manifest_sha256": "sha256:d792ee71c5d7189df62e59cb1b1037b327fa9f09b700ba63e777cb2b01ac6f71"
   },
   "files": {
-    ".github/workflows/ci.yml": "sha256:55f1ec72ff1e03e3bb308f10f6098643b44a8d21919e8f711a61719d09e63fa2",
+    ".github/workflows/ci.yml": "sha256:b8d9bf3f34ab797470c49054336db086fe24fcacc4496a416814054f9edf93e2",
     ".github/workflows/release.yml": "sha256:d5a8e407cb79bb1c121c99806d44af4adebeb138021ff0fcaf17ec545cff88ea",
     ".github/workflows/prerelease.yml": "sha256:aeb536189f4bb54ede2027a5182614cd802e536c6928291baa580cf038812551",
     ".github/workflows/cleanup.yml": "sha256:4a411da7049bad4bbbfa8b6fe95994585c020d7472aa30964792155242a71536",

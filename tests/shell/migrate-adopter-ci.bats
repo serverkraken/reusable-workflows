@@ -91,6 +91,28 @@ concurrency:\
   [[ "$output" != *"--- a/"* ]]
 }
 
+@test "cancel obsolete same-repository reports and decline unknown always jobs" {
+  cat >> "$ci" <<'YAML'
+  bericht:
+    needs: [lint]
+    if: ${{ always() && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo report
+YAML
+  cp "$ci" original
+  python3 "$tool" . > plan
+  git apply plan
+  [ "$(yq '.jobs.bericht.if' "$ci")" = '${{ always() && !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}' ]
+  python3 "$tool" . > repeat
+  [ ! -s repeat ]
+  sed 's/^  bericht:/  cleanup:/' original > "$ci"
+  run python3 "$tool" .
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"review cancellation of cleanup"* ]]
+  [[ "$output" != *"--- a/"* ]]
+}
+
 @test "missing direct release scan is inserted without changing the existing runner" {
   sed '/^  scan-worker:/,/^  chart:/{ /^  chart:/!d; }' "$release" > original
   cp original "$release"

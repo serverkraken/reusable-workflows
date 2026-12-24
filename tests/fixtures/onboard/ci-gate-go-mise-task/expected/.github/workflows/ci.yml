@@ -45,9 +45,9 @@ jobs:
       tasks: '["ci-eigen"]'
 
   summary:
-    name: "ci / summary"
+    name: "${{ contains(needs.*.result, 'cancelled') && 'ci / cancelled' || 'ci / summary' }}"
     needs: [secscan, lint-go-root, test-go-root, mise-ci]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

@@ -153,9 +153,9 @@ jobs:
           bats --timing "${suites[@]}"
 
   summary:
-    name: "validate / summary"
+    name: "${{ contains(needs.*.result, 'cancelled') && 'validate / cancelled' || 'validate / summary' }}"
     needs: [actionlint, yamllint, renovate-config-check, shell-tests]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -3,7 +3,7 @@
   "catalog_version": "v5",
   "rendered_against": "v5",
   "files": {
-    ".github/workflows/ci.yml": "sha256:736d46cde258e0b14d83807fdf336d6c6a1f3eb4c9c78b4e30c014cc31e300d5",
+    ".github/workflows/ci.yml": "sha256:3fd0215fe247ee2812d8b173b393f220185801345cd582801e8d6d23b9fc931c",
     ".github/workflows/release.yml": "sha256:46e39259c66b103af517d438d04d722fbd90704b496f5b72270c0329c2d655d3",
     ".github/workflows/prerelease.yml": "sha256:3bfed1c9264f6fa759752a3a202d6c93a7ef08e1631272415bfda34db16322f4",
     ".github/workflows/cleanup.yml": "sha256:8cbbc5d226636641e5da24facb4a5aea7c3653b3dc9bec413c4e2af8ebc5cfc6",

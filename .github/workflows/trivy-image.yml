@@ -72,7 +72,7 @@ permissions:
   actions: read     # codeql-action telemetry calls /repos/.../actions/runs
 
 concurrency:
-  group: trivy-image-${{ inputs.image_ref }}
+  group: trivy-image-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}-${{ inputs.image_ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

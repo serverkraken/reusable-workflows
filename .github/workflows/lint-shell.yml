@@ -116,7 +116,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: lint-shell-${{ github.workflow }}-${{ github.ref }}-${{ inputs.paths }}-${{ inputs.report_slug }}
+  group: lint-shell-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}-${{ inputs.paths }}-${{ inputs.report_slug }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
