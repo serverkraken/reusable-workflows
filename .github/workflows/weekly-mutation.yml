@@ -1,0 +1,91 @@
+name: weekly-mutation
+on:
+  schedule:
+    - cron: '37 1 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-mutation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mutation:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
+        with:
+          go-version-file: go.mod
+      - name: Verify and run Gremlins
+        env:
+          # renovate: datasource=github-releases depName=go-gremlins/gremlins
+          GREMLINS_VERSION: 'v0.10.1'
+          GREMLINS_SHA256: '17072e014690bc9afd4bb249d1a3eca7ed1d8ea80fa85a81fc5e2b3b00f39b7c'
+        run: |
+          set -euo pipefail
+          archive="gremlins_${GREMLINS_VERSION#v}_linux_amd64.tar.gz"
+          url="https://github.com/go-gremlins/gremlins/releases/download/$GREMLINS_VERSION/$archive"
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/$archive"
+          echo "$GREMLINS_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gremlins
+          "$RUNNER_TEMP/gremlins" unleash --output "$RUNNER_TEMP/mutation.json" ./...
+      - name: Summarise surviving mutants
+        id: checklist
+        run: |
+          set -euo pipefail
+          echo '## weekly-mutation' >> "$GITHUB_STEP_SUMMARY"
+          jq -er '
+            select(.schema_version == 1) |
+            [.files[].mutations[]] as $all |
+            [$all[] | select(.status == "LIVED") | .id] | sort |
+            "Überlebende Mutationen: \(length) von \($all | length) insgesamt.",
+            (.[:300][] | "- [ ] `\(.)`"),
+            (if length > 300 then "Weitere Treffer im JSON-Artefakt." else empty end)
+          ' "$RUNNER_TEMP/mutation.json" | tee -a "$GITHUB_STEP_SUMMARY" > "$RUNNER_TEMP/checklist.md"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: mutation-report
+          path: |
+            ${{ runner.temp }}/mutation.json
+            ${{ runner.temp }}/checklist.md
+          if-no-files-found: error
+
+  report:
+    needs: mutation
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Publish one advisory issue per week
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.mutation.result }}
+        run: |
+          set -euo pipefail
+          title="Mutationstests $(date -u +%G-W%V)"
+          printf '[Lauf](%s/%s/actions/runs/%s) · %s · %s\n\n' \
+            "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$RESULT" > report.md
+          if [[ "$RESULT" == success ]]; then
+            gh run download "$GITHUB_RUN_ID" -n mutation-report
+            cat checklist.md >> report.md
+          fi
+          gh label list --limit 500 --json name --jq '.[].name' > labels
+          if ! awk '$0=="mutation"{seen=1} END{exit !seen}' labels; then gh label create mutation --color 9E6A03; fi
+          issue=$(gh issue list --state all --label mutation --limit 20 --json title,number |
+            jq -r --arg title "$title" 'map(select(.title == $title))[0].number // empty')
+          if [[ -z "$issue" ]]; then
+            gh issue create --label mutation --title "$title" --body-file report.md
+          else
+            gh issue comment "$issue" --body-file report.md
+          fi

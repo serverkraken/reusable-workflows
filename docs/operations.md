@@ -305,7 +305,7 @@ the sweep avoids overwriting hand-edits. Re-onboard those manually after
 reviewing the diff in the drift report.
 
 A summary comment is posted on the rolling "Onboarding Drift Report" Issue
-after each run; if that Issue doesn't exist, the sweep opens its own
+after each live run. If that Issue doesn't exist, the sweep opens its own
 standalone Issue.
 
 ### Opting out
@@ -317,8 +317,9 @@ rows in `docs/onboarding-status.md` are left intact for history.
 ### Dry-run mode
 
 Trigger via `workflow_dispatch` with `dry_run: true` to see what would be
-dispatched without opening PRs. Useful before the first scheduled run after
-a major catalog change.
+rendered without applying repository defaults, opening PRs or posting to
+the drift issue. Check the digest in the job summary and the rendered artifacts
+before the first scheduled run after a major catalog change.
 
 Sweep dispatches `onboard.yml`, which defaults to the Go CLI on `next`. For
 rollback testing, run the sweep manually with `use_go_cli: false`; scheduled
@@ -587,7 +588,7 @@ By default, `release.yml` ships **only the bare `Dockerfile` (or `Containerfile`
 
 - `prerelease.yml` — **manual** (`workflow_dispatch`). For docker components it builds a prerelease image (+ trivy scan). For a Flutter app it calls `release-flutter-android` with `create_release: true` and `workflow_dispatch` inputs `version` (empty → auto `<latest>-rc.<run_number>`) and `prerelease` (default `true`); dart-defines come from `vars.SK_FLUTTER_DART_DEFINE_SECRETS`. A Flutter package (no `android/`) renders a no-op.
 - `prerelease-on-push.yml` — **automatic** on push to `develop`. Rendered **only** when the repo carries the `sk-prerelease-on-push` topic. Same stack-aware build jobs as `prerelease.yml`, with no manual inputs (Flutter uses the auto-rc version). The trigger branch is baked at render time (`develop`) because GitHub does not evaluate expressions in `on:`.
-- `ci-android.yml` — **PR-time** Android compile gate. Rendered **only** when a component has `release_signals.flutter_android` (Flutter app with `android/`). Calls `build-flutter-android` (`flutter build apk --debug`, unsigned) and is paths-filtered to `android/**`, `pubspec.yaml`, `pubspec.lock` — pure Dart/docs PRs skip it entirely. Because the check does not appear on filtered PRs, it must **not** be configured as a required branch-protection check.
+- `ci-android.yml` builds Android apps on ready PRs and the default branch. The CI scope selects apps when every change is an addition or modification inside exactly one known app directory. A root app, shared files, unknown paths, deletions, renames and an incomplete comparison select all apps. Drafts have a separate status name. Require `ci-android / summary` after merging the generated caller.
 
 ### Convention
 
@@ -639,7 +640,7 @@ The shared toolchain (Java + Android SDK + Flutter + `pub get` + optional `build
 
 ### 9.1 Adopter integration
 
-The onboard renderer auto-detects Flutter components (a `pubspec.yaml` declaring the Flutter SDK) and emits `lint-flutter` + `test-flutter` in `ci.yml`; when the component also has an `android/` dir it emits `release-flutter-android` in `release.yml` and sets release-please `release-type: dart`. It also renders a paths-filtered `ci-android.yml` calling `build-flutter-android` for PR-time Android compile gates (see the `ci-android.yml` bullet in the Prerelease callers section above). Adopters thread dart-defines by setting the `SK_FLUTTER_DART_DEFINE_SECRETS` repo variable (comma-list of secret names — see §Per-Adopter Overrides). The rendered `release.yml` looks like the block below, which also serves as the reference for hand-wiring a repo the renderer has not onboarded:
+The onboard renderer auto-detects Flutter components (a `pubspec.yaml` declaring the Flutter SDK) and emits `lint-flutter` + `test-flutter` in `ci.yml`; when the component also has an `android/` dir it emits `release-flutter-android` in `release.yml` and sets release-please `release-type: dart`. It also renders a component-aware `ci-android.yml` calling `build-flutter-android` for PR-time Android compile gates (see the `ci-android.yml` bullet in the Prerelease callers section above). Adopters thread dart-defines by setting the `SK_FLUTTER_DART_DEFINE_SECRETS` repo variable (comma-list of secret names — see §Per-Adopter Overrides). The rendered `release.yml` looks like the block below, which also serves as the reference for hand-wiring a repo the renderer has not onboarded:
 
 ```yaml
 jobs:
@@ -1726,3 +1727,46 @@ After a transient CI failure, rerun failed jobs of the affected push workflow.
 After an asset failure, rerun the failed release jobs so the original release
 outputs remain available. A newer main commit prevents an older run from moving
 the aliases. Inspect the immutable tag and the three main runs before recovery.
+
+## Laufzeiten und Regressionen auswerten
+
+Die generierte `ci.yml` prüft PRs und den im Profil angegebenen Standardbranch.
+Ein weiterer Push auf denselben PR beendet den überholten Lauf. Ein Push auf
+den Standardbranch hat eine eigene Gruppe. Der Wechsel wird im Adopter mit
+dem Merge der neu gerenderten Dateien wirksam. Die schnellen Komponentenchecks
+laufen auch im Entwurf. Die Änderungsauswahl der Android-Builds ist oben beschrieben.
+
+Für Vergleiche nur gleiche Workflows mit gleichem Prüfumfang und gleichem
+Auslöser zusammenfassen. Das Skript benötigt Python 3 und eine angemeldete
+GitHub CLI mit Leserecht für Actions. Die Namen in `--needs` müssen alle
+direkten Vorgänger des betreffenden Jobs aus dem jeweiligen Workflow nennen.
+
+```bash
+python3 scripts/ci-timing.py 51555417686 51557962786
+python3 scripts/ci-timing.py --repo serverkraken/reusable-workflows \
+  --needs '{"selfhosted-docker-build / merge manifest list":["selfhosted-docker-build / build amd64","selfhosted-docker-build / build arm64","selfhosted-docker-build / check id-token"]}' \
+  50733369429
+```
+
+Pro Run zählt der erste Versuch inklusive aller Seiten der Jobs-API. Median
+und P90 (nächster Rang) beziehen sich nur auf erfolgreiche und vollständig
+zeitlich erfasste Versuche. Fehlversuche, Abbrüche und übersprungene Jobs
+bleiben separat sichtbar. Jobminuten summieren die Ausführungszeit ohne
+übersprungene Jobs, inklusive der parallel laufenden. Das ist keine
+Abrechnungsgröße. `after_dependencies_s` misst den Abstand vom Ende der
+letzten genannten Voraussetzung bis zum Start. Darin können mehrere
+Warteursachen stecken. Fehlende Daten und widersprüchliche Zeiten bleiben
+`null`. `package_gap_s` misst den Startabstand beider Package-Guards.
+
+Für einen fehlgeschlagenen Lauf der Katalogprüfungen am aktuellen Stand von
+main führt `catalog-release` je Workflow ein Issue mit `ci-nightly`. Ein
+erfolgreicher Folgelauf schließt es. Alte Commits und fremde Repositories
+dürfen den aktuellen Status weder ändern noch einen Release starten.
+
+`weekly-mutation` führt sonntags um 01:37 UTC oder manuell auf main
+Gremlins über die Go-Pakete aus. Der vollständige JSON-Bericht und die
+Checkliste liegen im Artefakt `mutation-report`. Das Wochen-Issue trägt
+`mutation`. Überlebende Mutationen mit Tests absichern oder die
+Gleichwertigkeit am konkreten Beispiel begründen. Der Bericht ist
+beratend. Bei einem Gremlins-Update auch den SHA256-Wert des
+`linux_amd64`-Archivs aus den offiziellen Release-Assets aktualisieren.

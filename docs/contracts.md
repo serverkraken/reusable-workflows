@@ -13,7 +13,7 @@ Adding optional inputs with safe defaults, adding outputs, or changing internal 
 PR-time Android compile gate: runs `flutter build apk --<build_mode>` with no
 release semantics — no signing, no upload, no version handling. Complements
 `release-flutter-android.yml`. Typically called from the rendered
-`ci-android.yml` (paths-filtered; NOT suitable as a required check).
+`ci-android.yml`. Its `ci-android / summary` verifies the selected builds on ready PRs and all builds on the default branch.
 
 | Kind    | Name                 | Type    | Required | Default                                         | Description |
 |---------|----------------------|---------|----------|-------------------------------------------------|-------------|

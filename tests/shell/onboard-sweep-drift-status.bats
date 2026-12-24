@@ -198,3 +198,12 @@ STUB
   done
   [[ "$(<"$REPO_ROOT/.github/workflows/drift-check.yml")" == *'use_go_cli: ${{ fromJSON(needs.enumerate.outputs.use_go_cli) }}'* ]]
 }
+
+@test "dry sweep renders batches but publishes neither the digest nor a failure issue" {
+  yq -o=json '.jobs' "$REPO_ROOT/.github/workflows/onboard-sweep.yml" | jq -e '
+    (.["report-enumerate-failure"].if | contains("!inputs.dry_run")) and
+    ([.summary.steps[] | select(.id == "cat-token" or (.name // "" | startswith("Post digest"))) | .if] |
+      length == 2 and all(.[]; contains("!inputs.dry_run"))) and
+    ([.summary.steps[] | select(.if == "inputs.dry_run") | .run] | any(contains("digest.md"))) and
+    ([.["update-batch","fresh-batch"].with.dry_run] | all(.[]; contains("inputs.dry_run")))'
+}

@@ -238,7 +238,7 @@ jobs:
   # weglassen. Mit dem alten Block endete genau dieser Lauf mit
   # `startup_failure`: die Aufrufer-Rechte decken den Workflow-Block nicht,
   # und der ganze Lauf wird beim Start abgewiesen. Dass der Aufruf jetzt durchlaeuft
-  # (kein startup_failure, `post-comment` gelaufen, `sign` uebersprungen), zeigt
+  # (kein startup_failure, Kommentar nur im PR, `sign` uebersprungen), zeigt
   # erst ein echter Lauf; actionlint erkennt den Unterschied nicht.
   test-docker-build-no-id-token:
     needs: scope
@@ -295,8 +295,10 @@ jobs:
             echo "::error::the moving tag does not point at the built digest" >&2
             exit 1
           fi
-      - name: Assert post-comment ran and sign was skipped
+      - name: Assert comment policy and skipped signing without id-token
+        id: assert-unsigned
         env:
+          EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
@@ -317,8 +319,10 @@ jobs:
             echo "::error::id-token-check did not succeed (got $check)" >&2
             exit 1
           fi
-          if [[ "$post" != "success" ]]; then
-            echo "::error::post-comment did not run to success (got $post) — the call without id-token did not complete" >&2
+          expected=skipped
+          if [[ "$EVENT" == pull_request ]]; then expected=success; fi
+          if [[ "$post" != "$expected" ]]; then
+            echo "::error::post-comment must be $expected for $EVENT (got $post)" >&2
             exit 1
           fi
           if [[ "$sign" != "skipped" && "$sign" != "absent" ]]; then

@@ -3,12 +3,12 @@
   "catalog_version": "v2",
   "rendered_against": "v2",
   "files": {
-    ".github/workflows/ci.yml": "sha256:5876ccda10705bf12f79898e8d4e666e88da5726a7ce594ffbe4021242dd2477",
+    ".github/workflows/ci.yml": "sha256:396a125af0ec557142a5b0497e61ff15bbc153d396424883efcbfe0c9528eab1",
     ".github/workflows/release.yml": "sha256:2d47eb0ae21fbe160780d21080e0442a09a3851ba3f73021b3dc7261339594a7",
     ".github/workflows/prerelease.yml": "sha256:9f6a2d20a49212b521019502a7fba1ad20c29300b11fe8bb8cfeaa569a28def3",
     ".github/workflows/cleanup.yml": "sha256:43f599b4827f8fdeceaae67d7b7db1174d0cc68b5f482a24364b75990edec0db",
     "release-please-config.json": "sha256:c0d16025b5d1e0ac9b13d83a38b1d0f6ff65a03138d119c13c72b07fd2aa6aa2",
     ".release-please-manifest.json": "sha256:b9c66e0126774ab9fa34536f15972438356e7035724a2c0f0ca3b125967e6399",
-    ".github/workflows/ci-android.yml": "sha256:2e74f76d2e3dc16ee5d6a38fe87239e4b7ece6952a2fecde907b361762267f63"
+    ".github/workflows/ci-android.yml": "sha256:c22a687dc179d783f1f3a6cd63675a968c18117efe2c58ac3ae20ad2688fd91e"
   }
 }

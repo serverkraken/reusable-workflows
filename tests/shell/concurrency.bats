@@ -84,7 +84,11 @@ files.extend(Path("tests/fixtures/onboard").glob("*/expected/.github/workflows/c
 assert len(files) > 10
 for f in files:
     data = json.loads(subprocess.check_output(["yq", "-o=json", ".", f]))
-    assert data["concurrency"] == {"group":"sk-ci-pr-${{ github.event.pull_request.number }}", "cancel-in-progress": True}, f
+    assert data["on"]["push"]["branches"] and "pull_request" in data["on"], f
+    assert data["concurrency"] == {
+        "group": "sk-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }, f
     jobs = data["jobs"]
     summary = jobs.pop("summary")
     assert set(summary["needs"]) == set(jobs) and len(summary["needs"]) == len(jobs), f
@@ -95,5 +99,24 @@ for result in ("success", "failure", "cancelled", "skipped"):
     proc = subprocess.run(["bash","-c",summary["steps"][-1]["run"]],
                           env=dict(os.environ,RESULTS=json.dumps(needs)))
     assert (proc.returncode == 0) == (result == "success")
+PY
+}
+
+@test "independent cleanup targets and implicit package defaults have stable lock keys" {
+  python3 - <<'PY'
+import json, re, subprocess
+def key(name,**inputs):
+    cfg = json.loads(subprocess.check_output(["yq","-o=json",".concurrency",f".github/workflows/{name}.yml"]))
+    assert cfg["cancel-in-progress"] is False
+    values = {"github.repository":"org/app", "github.event.repository.name":"app", "github.ref_name":"v1"}
+    values.update({"inputs."+k:v for k,v in inputs.items()})
+    def expand(m):
+        return next(values[x] for x in m[1].strip().split(" || ") if values.get(x))
+    return re.sub(r"\$\{\{([^}]+)}}",expand,cfg["group"]).lower()
+assert len({key("cleanup-images",package_name=f"app/{n}") for n in range(9)})==9
+assert len({key("cleanup-images",package_name=n) for n in ["","app","App"]})==1
+assert key("package")==key("package",image_prefix="org/app", tag="v1")
+assert key("package")!=key("package",image_prefix="org/worker")
+assert len({key("package",tag=f"v0.0.{i}") for i in [31,32,33]})==3
 PY
 }

@@ -18,10 +18,13 @@ jobs:
     if: >-
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_sha == github.sha &&
-      github.event.workflow_run.conclusion == 'success'
+      github.event.workflow_run.head_sha == github.sha
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     outputs:
       ready: ${{ steps.gate.outputs.ready }}
       metadata: ${{ steps.gate.outputs.metadata }}
@@ -30,7 +33,16 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Track failed main regressions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHECK_NAME: ${{ github.event.workflow_run.name }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: bash scripts/report-regression.sh
       - name: Require successful push workflows for this main commit
+        if: github.event.workflow_run.conclusion == 'success'
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
