@@ -17,9 +17,8 @@
 name: nightly-runner-parity
 on:
   schedule:
-    # 05:00 UTC — an hour after failure-paths-nightly, so the two do not
-    # contend for the same scarce amd64 runners.
-    - cron: '0 5 * * *'
+    # Off the hour, after failure-paths and before Monday's drift check.
+    - cron: '17 5 * * *'
   workflow_dispatch:
 
 permissions:

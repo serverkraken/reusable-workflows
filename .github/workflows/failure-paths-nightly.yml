@@ -1,6 +1,6 @@
 # .github/workflows/failure-paths-nightly.yml
 # Nightly cron exercising all designed-failure-path tests of the catalog
-# against the broken fixtures. Runs at 04:00 UTC daily and on
+# against the broken fixtures. Runs at 04:13 UTC daily and on
 # workflow_dispatch. Does NOT run on pull_request — that's the whole
 # point: keeps the designed-red test-*-fail jobs out of the PR check
 #
@@ -24,7 +24,7 @@ name: failure-paths-nightly
 
 on:
   schedule:
-    - cron: '0 4 * * *'   # Daily 04:00 UTC
+    - cron: '13 4 * * *'   # Daily 04:13 UTC
   workflow_dispatch:
 
 # Atoms inherit secrets and declare their own permission caps. This

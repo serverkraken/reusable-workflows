@@ -4,21 +4,54 @@
 # release — strong correction signal ("dogfooding").
 name: catalog-release
 on:
-  push:
+  workflow_run:
+    workflows: [validate, self-ci, integration]
+    types: [completed]
     branches: [main]
 
-concurrency:
-  group: catalog-release-main
-  cancel-in-progress: false
-
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read
+  actions: read
 
 jobs:
+  verified:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+      metadata: ${{ steps.gate.outputs.metadata }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require successful push workflows for this main commit
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=100" > "$RUNNER_TEMP/runs.json"
+          python3 scripts/verified-main.py "$RUNNER_TEMP/runs.json" >> "$GITHUB_OUTPUT"
+          echo "metadata=$(python3 scripts/catalog-scope.py HEAD^1)" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: verified
+    if: needs.verified.outputs.ready == 'true'
     uses: ./.github/workflows/semantic-release.yml
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    with:
+      defer_floating_tags: true
+      release_pr_only: ${{ needs.verified.outputs.metadata != 'metadata' }}
     secrets: inherit
 
   # Der Katalog nutzt hier seinen EIGENEN ausgelieferten Workflow — dieselbe
@@ -29,7 +62,7 @@ jobs:
   # `secrets: inherit` wie im Adopter-Template: der Badge-Commit laeuft ueber
   # die Release-App, nicht ueber github-actions[bot].
   version-badges:
-    needs: release
+    needs: [release, promote]
     if: needs.release.outputs.release_created == 'true'
     uses: ./.github/workflows/version-badges.yml
     permissions:
@@ -37,6 +70,8 @@ jobs:
     secrets: inherit
 
   sk-workflows-assets:
+    permissions:
+      contents: write
     name: build sk-workflows release assets
     needs: release
     if: needs.release.outputs.release_created == 'true'
@@ -49,6 +84,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Bind assets to the verified release commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Build sk-workflows assets
         env:
           TAG_NAME: ${{ needs.release.outputs.tag_name }}
@@ -100,3 +137,29 @@ jobs:
           printf '%s\n' "$detect_out"
           grep -qx 'language=go' <<< "$detect_out"
           grep -qx 'release_type=go' <<< "$detect_out"
+
+  promote:
+    needs: [release, sk-workflows-release-smoke]
+    if: needs.release.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: ${{ needs.release.outputs.tag_name }}
+      - name: Move both aliases to the verified release after the smoke test
+        env:
+          TAG: ${{ needs.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]
+          major="v${BASH_REMATCH[1]}"
+          minor="$major.${BASH_REMATCH[2]}"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          git push --atomic origin "+HEAD:refs/tags/$major" "+HEAD:refs/tags/$minor"
+          for tag in "$major" "$minor"; do
+            test "$(git ls-remote origin "refs/tags/$tag" | cut -f1)" = "$GITHUB_SHA"
+          done
