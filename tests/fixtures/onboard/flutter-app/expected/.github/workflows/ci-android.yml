@@ -1,19 +1,88 @@
 name: ci-android
 on:
   pull_request:
-    paths:
-      - 'android/**'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-      - '.github/workflows/ci-android.yml'
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: ["main"]
 
 concurrency:
-  group: sk-ci-android-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: sk-ci-android-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      paths: ${{ steps.choose.outputs.paths }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select affected Android apps
+        id: choose
+        env:
+          APPS: >-
+            ["."]
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, subprocess
+          apps = json.loads(os.environ["APPS"])
+          base = os.environ.get("BASE")
+          def select():
+              if os.environ.get("DRAFT") == "true":
+                  return []
+              if not base or "." in apps:
+                  return apps
+              parent = subprocess.run(["git","rev-parse","HEAD^1"], capture_output=True, text=True)
+              if parent.returncode or parent.stdout.strip() != base:
+                  return apps
+              diff = subprocess.run(["git","diff","--name-status","--no-renames","-z",base,"HEAD","--"], capture_output=True)
+              if diff.returncode or not diff.stdout.endswith(b"\0"):
+                  return apps
+              fields = diff.stdout[:-1].split(b"\0")
+              if len(fields) % 2:
+                  return apps
+              changed = set()
+              for state, path in zip(fields[::2], fields[1::2]):
+                  matches = [app for app in apps if path.startswith((app+"/").encode())]
+                  if state not in (b"M", b"A") or len(matches) != 1:
+                      return apps
+                  changed.update(matches)
+              return sorted(changed)
+          print("paths=" + json.dumps(select()))
+          PY
   build-flutter-root:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.paths), '.')
     uses: serverkraken/reusable-workflows/.github/workflows/build-flutter-android.yml@v2
     with:
       working_directory: "."
     secrets: inherit
+
+  summary:
+    name: "${{ github.event.pull_request.draft && 'ci-android / draft' || 'ci-android / summary' }}"
+    needs: [scope, build-flutter-root]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify the selected builds
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          PATHS: ${{ needs.scope.outputs.paths }}
+        run: |
+          set -euo pipefail
+          jq -e --argjson paths "$PATHS" '
+            .scope.result == "success" and
+            (del(.scope) | all(.[]; .result == "success" or .result == "skipped")) and
+            (del(.scope) | [.[] | select(.result == "success")] | length == ($paths | length))
+          ' <<< "$RESULTS"

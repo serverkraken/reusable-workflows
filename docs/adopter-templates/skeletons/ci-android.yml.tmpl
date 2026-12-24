@@ -1,40 +1,72 @@
-{{- /*
-  ci-android.yml — PR-time Android compile gate for Flutter-app components.
-
-  Rendered ONLY when at least one component has release_signals.flutter_android
-  (i.e. a Flutter project with an android/ directory). The paths filter keeps
-  pure Dart/docs PRs from paying the ~9-minute toolchain + Gradle cost — which
-  also means this check MUST NOT be a required branch-protection check (it
-  does not appear on filtered PRs at all).
-
-  Job-id pattern matches ci.yml: build-flutter-<suffix>, where path == "." →
-  "root", otherwise path with `/` → `-`.
-*/ -}}
 {{- $pin := .pin -}}
+{{- $apps := coll.Slice -}}
+{{- $checks := coll.Slice "scope" -}}
+{{- range .profile.components -}}
+  {{- if and (has .release_signals "flutter_android") .release_signals.flutter_android -}}
+    {{- $apps = coll.Append .path $apps -}}
+  {{- end -}}
+{{- end -}}
 name: ci-android
 on:
   pull_request:
-    paths:
-{{- range $i, $c := .profile.components }}
-{{- if and (has $c.release_signals "flutter_android") $c.release_signals.flutter_android }}
-{{- if eq $c.path "." }}
-      - 'android/**'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-{{- else }}
-      - '{{ $c.path }}/android/**'
-      - '{{ $c.path }}/pubspec.yaml'
-      - '{{ $c.path }}/pubspec.lock'
-{{- end }}
-{{- end }}
-{{- end }}
-      - '.github/workflows/ci-android.yml'
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [{{ .profile.default_branch | strings.Quote }}]
 
 concurrency:
-  group: sk-ci-android-pr-{{`${{ github.event.pull_request.number }}`}}
-  cancel-in-progress: true
+  group: sk-ci-android-{{`${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}`}}
+  cancel-in-progress: {{`${{ github.event_name == 'pull_request' }}`}}
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      paths: {{`${{ steps.choose.outputs.paths }}`}}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select affected Android apps
+        id: choose
+        env:
+          APPS: >-
+            {{ $apps | toJSON }}
+          DRAFT: {{`${{ github.event.pull_request.draft }}`}}
+          BASE: {{`${{ github.event.pull_request.base.sha }}`}}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, subprocess
+          apps = json.loads(os.environ["APPS"])
+          base = os.environ.get("BASE")
+          def select():
+              if os.environ.get("DRAFT") == "true":
+                  return []
+              if not base or "." in apps:
+                  return apps
+              parent = subprocess.run(["git","rev-parse","HEAD^1"], capture_output=True, text=True)
+              if parent.returncode or parent.stdout.strip() != base:
+                  return apps
+              diff = subprocess.run(["git","diff","--name-status","--no-renames","-z",base,"HEAD","--"], capture_output=True)
+              if diff.returncode or not diff.stdout.endswith(b"\0"):
+                  return apps
+              fields = diff.stdout[:-1].split(b"\0")
+              if len(fields) % 2:
+                  return apps
+              changed = set()
+              for state, path in zip(fields[::2], fields[1::2]):
+                  matches = [app for app in apps if path.startswith((app+"/").encode())]
+                  if state not in (b"M", b"A") or len(matches) != 1:
+                      return apps
+                  changed.update(matches)
+              return sorted(changed)
+          print("paths=" + json.dumps(select()))
+          PY
 {{- range $i, $c := .profile.components }}
 {{- if and (has $c.release_signals "flutter_android") $c.release_signals.flutter_android }}
 {{- $suffix := "" -}}
@@ -48,10 +80,34 @@ jobs:
      den Job. Gleiche Bereinigung wie beim $imgSuffix weiter unten. */ -}}
 {{- $suffix = $c.path | replaceAll "/" "-" | regexp.Replace "[^A-Za-z0-9_-]" "-" -}}
 {{- end }}
+{{- $build := printf "build-flutter-%s" $suffix }}
+{{- $checks = coll.Append $build $checks }}
   build-flutter-{{ $suffix }}:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.paths), '{{ $c.path }}')
     uses: serverkraken/reusable-workflows/.github/workflows/build-flutter-android.yml@{{ $pin }}
     with:
       working_directory: "{{ $c.path }}"
     secrets: inherit
 {{- end }}
 {{- end }}
+
+  summary:
+    name: {{`"${{ github.event.pull_request.draft && 'ci-android / draft' || 'ci-android / summary' }}"`}}
+    needs: [{{ join $checks ", " }}]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify the selected builds
+        env:
+          RESULTS: {{`${{ toJSON(needs) }}`}}
+          PATHS: {{`${{ needs.scope.outputs.paths }}`}}
+        run: |
+          set -euo pipefail
+          jq -e --argjson paths "$PATHS" '
+            .scope.result == "success" and
+            (del(.scope) | all(.[]; .result == "success" or .result == "skipped")) and
+            (del(.scope) | [.[] | select(.result == "success")] | length == ($paths | length))
+          ' <<< "$RESULTS"
