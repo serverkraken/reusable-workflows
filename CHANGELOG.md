@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.7.1](https://github.com/serverkraken/reusable-workflows/compare/v5.7.0...v5.7.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* release cancelled PR groups and isolate independent CI runs ([#516](https://github.com/serverkraken/reusable-workflows/issues/516)) ([ec488fd](https://github.com/serverkraken/reusable-workflows/commit/ec488fd36c4c635ded23f4195f21d5c4fbf7f219))
+
 ## [5.7.0](https://github.com/serverkraken/reusable-workflows/compare/v5.6.0...v5.7.0) (2026-12-24)
 
 
