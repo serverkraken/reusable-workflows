@@ -261,3 +261,10 @@ STUB
     [ "$status" -eq "${pair#*:}" ]
   done
 }
+
+@test "workspace strict lint permits the same dependency coverage as cargo clippy locally" {
+  export INCLUDE_DEPS=true
+  SK_WORKSPACE=true SK_ALL_TARGETS=true SK_LOCKED=true clippy
+  [ "$status" -eq 0 ]
+  [ "$(argv_line)" = "clippy --workspace --all-targets --locked -- -D warnings" ]
+}

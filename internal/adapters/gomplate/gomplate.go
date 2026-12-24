@@ -3,11 +3,23 @@ package gomplate
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
 )
+
+//go:embed contracts.py
+var contracts string
+
+func (a Adapter) CheckCallers(ctx context.Context, catalog, stage string) error {
+	cmd := exec.CommandContext(ctx, "python3", "-I", "-c", contracts, catalog, stage)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("check staged callers: %w: %s", err, output)
+	}
+	return nil
+}
 
 type Adapter struct {
 	Binary string

@@ -4,9 +4,9 @@
   "rendered_against": "v5.0.0",
   "files": {
     ".github/workflows/ci.yml": "sha256:388f4502a7b1617d064eaf518b8a5e1e757350b6e9bd7b83e8ef0862d5001b2f",
-    ".github/workflows/release.yml": "sha256:af68825b43198643b77b3af442eb0de598024c6acd5b9e9e144241911df7ed20",
+    ".github/workflows/release.yml": "sha256:5d0bca3452459f7afaf91290307133a88e02f79b1c3c60a6076fd8ac7248157a",
     ".github/workflows/prerelease.yml": "sha256:6168c2ca745ecf357a665273f0628a825cd336b2c7da54beaa22e7a767134e35",
-    ".github/workflows/cleanup.yml": "sha256:9e4c3a63fe0fb8d44eaff0e3342b87a5113bc9c63449d4b02b008dad478eeac5",
+    ".github/workflows/cleanup.yml": "sha256:4d4ac8fba8488f23af51a0297b1b25176404077e2896b4326529d4e5dacda201",
     "release-please-config.json": "sha256:cdfc621da533054b97735fbb2d96ec6326dbf449eec267af3119f0c58ba2c25d",
     ".release-please-manifest.json": "sha256:b9c66e0126774ab9fa34536f15972438356e7035724a2c0f0ca3b125967e6399"
   }

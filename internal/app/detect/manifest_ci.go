@@ -31,12 +31,13 @@ func ciSpecFrom(man *manifest.Manifest, hasManifest bool) *domain.CISpec {
 		return nil
 	}
 	spec := &domain.CISpec{
-		Atoms:           append([]string{}, man.CI.Atoms...),
-		MiseTask:        man.CI.MiseTask,
-		ToolsFromMise:   man.CI.ToolsFromMise,
-		CargoWorkspace:  man.CI.CargoWorkspace,
-		CargoLocked:     man.CI.CargoLocked,
-		CargoAllTargets: man.CI.CargoAllTargets,
+		Atoms:                    append([]string{}, man.CI.Atoms...),
+		MiseTask:                 man.CI.MiseTask,
+		ToolsFromMise:            man.CI.ToolsFromMise,
+		CargoWorkspace:           man.CI.CargoWorkspace,
+		CargoLocked:              man.CI.CargoLocked,
+		CargoIncludeDependencies: man.CI.CargoIncludeDependencies,
+		CargoAllTargets:          man.CI.CargoAllTargets,
 	}
 	if th := man.CI.CoverageThreshold; th != nil {
 		v := *th

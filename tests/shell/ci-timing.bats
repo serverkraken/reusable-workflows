@@ -35,3 +35,23 @@ assert r["median_s"] == 5.5 and r["p90_s"] == 9
 assert report([])["median_s"] is None
 PY
 }
+
+@test "observations separate phase, scope, retries and unknown status app bindings" {
+  python3 -B - <<'PY'
+import runpy
+tools = runpy.run_path("scripts/ci-timing.py")
+base = dict(result="success", elapsed_s=10, attempts=2, repo="a", workflow="ci",
+            event="pull_request", phase="draft", scope="v1", cohort="before")
+groups = tools["grouped"]([base, dict(base, phase="ready"), dict(base, scope="v2"),
+                           dict(base, cohort="after")])
+assert len(groups) == 4 and all(g["small_sample"] and g["retries"] == 1 for g in groups)
+compare = runpy.run_path("scripts/adopter-checks.py")["compare"]
+required = [dict(name="checks",app_id=1),dict(name="old",app_id=2)]
+observed = [dict(name="checks",app_id=None),dict(name="extra",app_id=3)]
+out = compare(required, observed)
+assert out["app_unknown"] == ["checks"] and not out["app_conflicts"]
+assert out["required_unobserved"] == ["old"] and out["observed_optional"] == ["extra"]
+observed[0]["app_id"] = 4
+assert compare(required, observed)["app_conflicts"] == required[:1]
+PY
+}

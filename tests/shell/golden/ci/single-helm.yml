@@ -25,10 +25,21 @@ jobs:
     with:
       working_directory: "."
     secrets: inherit
+  helm-publish-dryrun-root:
+    uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@v5
+    permissions:
+      contents: read
+      packages: write
+    with:
+      chart_path: "."
+      oci_registry: ghcr.io/serverkraken/svc/charts
+      dependency_build: true
+      dry_run: true
+    secrets: inherit
 
   summary:
     name: "ci / summary"
-    needs: [secscan, lint-helm-root]
+    needs: [secscan, lint-helm-root, helm-publish-dryrun-root]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

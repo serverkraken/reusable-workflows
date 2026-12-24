@@ -483,6 +483,9 @@ func componentsFromManifest(repo string, m *manifest.Manifest, fe *fsErrors) ([]
 			primary = langs[0]
 		}
 
+		if primary != "python" && (mc.CoverageSource != "" || mc.CoverageThreshold != nil || mc.TestTimeoutMinutes != 0) {
+			return nil, fmt.Errorf("%s: line %d: per-component coverage and timeout require Python", manifest.FileName, mc.Line)
+		}
 		dockerfiles := inventoryDockerfiles(repo, mc.Path, mc.Image, fe)
 		mcOverrides := imageOverrides{
 			context: mc.Context, platforms: mc.Platforms, scanners: mc.Scanners, severity: mc.Severity,
@@ -550,16 +553,19 @@ func componentsFromManifest(repo string, m *manifest.Manifest, fe *fsErrors) ([]
 			signals.ChartYAML = nil // the chart is its own component
 		}
 		c := domain.Component{
-			Path:              mc.Path,
-			Languages:         langs,
-			PrimaryLanguage:   primary,
-			ReleasePleaseType: releasePleaseType(primary),
-			Role:              role(repo, mc.Path, dockerfiles, fe),
-			Dockerfiles:       dockerfiles,
-			ReleaseSignals:    signals,
-			CGO:               detectCGO(repo, mc.Path, primary, fe),
-			Unittest:          mc.Unittest,
-			AppVersion:        mc.AppVersion,
+			Path:               mc.Path,
+			Languages:          langs,
+			PrimaryLanguage:    primary,
+			ReleasePleaseType:  releasePleaseType(primary),
+			Role:               role(repo, mc.Path, dockerfiles, fe),
+			Dockerfiles:        dockerfiles,
+			ReleaseSignals:     signals,
+			CGO:                detectCGO(repo, mc.Path, primary, fe),
+			Unittest:           mc.Unittest,
+			CoverageSource:     mc.CoverageSource,
+			CoverageThreshold:  mc.CoverageThreshold,
+			TestTimeoutMinutes: mc.TestTimeoutMinutes,
+			AppVersion:         mc.AppVersion,
 		}
 		// Spec 4.5: release_type aus dem Manifest bestimmt nur den
 		// release-please-Typ. Sprache und Atome bleiben. Der Override-Block in

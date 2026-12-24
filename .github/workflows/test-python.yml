@@ -31,15 +31,16 @@ on:
         default: 80
       coverage_source:
         description: >-
-          What coverage measures, passed as `--cov=<value>` (a package name or
-          a path). Leave empty when the project already configures it via
-          `[tool.coverage.run] source` or pytest `addopts`; this workflow adds
-          no `--cov` of its own then, so that config stays in charge. With
-          neither, nothing is measured and the run fails loudly rather than
-          reporting a gate it never ran.
+          Package or path for --cov. Leave empty only if pytest already enables
+          coverage through addopts. The coverage source setting alone does not activate pytest-cov.
         required: false
         type: string
         default: ''
+      timing_report:
+        description: 'Report the slowest pytest phases, test count and participating xdist workers.'
+        required: false
+        type: boolean
+        default: false
       timeout_minutes:
         description: 'Job timeout in minutes.'
         required: false
@@ -190,6 +191,7 @@ jobs:
         working-directory: ${{ inputs.working_directory }}
         env:
           THRESHOLD: ${{ inputs.coverage_threshold }}
+          TIMING: ${{ inputs.timing_report }}
           COVERAGE_SOURCE: ${{ inputs.coverage_source }}
         run: |
           set -o pipefail
@@ -202,6 +204,10 @@ jobs:
           # report 100% and pass. The catalog was destroying a working gate.
           cov_args=()
           [ -n "${COVERAGE_SOURCE:-}" ] && cov_args=(--cov="$COVERAGE_SOURCE")
+          if [[ "$TIMING" == true ]]; then
+            export PYTHONPATH="$GITHUB_WORKSPACE/.catalog/scripts/pytest${PYTHONPATH:+:$PYTHONPATH}"
+            cov_args+=(-p sk_timings)
+          fi
           rc=0
           ${{ steps.setup.outputs.run_prefix }} pytest --ignore=.catalog "${cov_args[@]}" --cov-report=term --cov-fail-under="$THRESHOLD" | tee pytest.out || rc=$?
           # With no source at all — neither from coverage_source nor from the
@@ -210,8 +216,7 @@ jobs:
           # nothing is worse than no gate, so say so instead of going green.
           if ! grep -qE '^TOTAL' pytest.out; then
             echo "::error::coverage produced no report, so the ${THRESHOLD}% gate never ran." \
-                 "Configure the measured source in the project ([tool.coverage.run] source," \
-                 "or pytest addopts --cov=<pkg>), or pass coverage_source to this workflow."
+                 "Pass coverage_source or enable pytest-cov through addopts with --cov=<package>."
             exit 1
           fi
           pct=$(awk '/^TOTAL/ {gsub("%","",$NF); print $NF}' pytest.out)

@@ -185,7 +185,7 @@ if [[ "$status" == "clean" ]]; then
   # Step 2: re-render templates against current catalog state.
   if [[ -z "$render_error" ]]; then
     if ! "$CATALOG/scripts/onboard-render.sh" "$CATALOG" "$scratch/rendered" \
-         "$scratch/profile.json" "$CURRENT" 2>"$scratch/render.err"; then
+         "$scratch/profile.json" "${CURRENT:-$lock_version}" 2>"$scratch/render.err"; then
       render_error="render-failed:$(tr '\n' ' ' < "$scratch/render.err" | cut -c1-80)"
     fi
   fi

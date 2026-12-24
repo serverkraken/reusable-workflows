@@ -67,6 +67,8 @@ jobs:
 {{- $isRoot := eq $c.path "." -}}
 {{- if and (has $c.release_signals "flutter_android") $c.release_signals.flutter_android }}
   build{{ $suffix }}:
+    permissions:
+      contents: write
     uses: serverkraken/reusable-workflows/.github/workflows/release-flutter-android.yml@{{ $pin }}
     secrets: inherit
     with:

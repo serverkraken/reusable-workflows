@@ -31,27 +31,31 @@ type Profile struct {
 // Die vier Schalter (tools_from_mise, cargo_*) sind bool mit `omitempty`:
 // ohne sie bleibt das Profil byte-gleich. Das Template fragt mit `has`.
 type CISpec struct {
-	Atoms             []string `json:"atoms"`
-	MiseTask          string   `json:"mise_task,omitempty"`
-	CoverageThreshold *int     `json:"coverage_threshold,omitempty"`
-	ToolsFromMise     bool     `json:"tools_from_mise,omitempty"`
-	CargoWorkspace    bool     `json:"cargo_workspace,omitempty"`
-	CargoLocked       bool     `json:"cargo_locked,omitempty"`
-	CargoAllTargets   bool     `json:"cargo_all_targets,omitempty"`
+	Atoms                    []string `json:"atoms"`
+	MiseTask                 string   `json:"mise_task,omitempty"`
+	CoverageThreshold        *int     `json:"coverage_threshold,omitempty"`
+	ToolsFromMise            bool     `json:"tools_from_mise,omitempty"`
+	CargoWorkspace           bool     `json:"cargo_workspace,omitempty"`
+	CargoLocked              bool     `json:"cargo_locked,omitempty"`
+	CargoIncludeDependencies bool     `json:"cargo_include_dependencies,omitempty"`
+	CargoAllTargets          bool     `json:"cargo_all_targets,omitempty"`
 }
 
 type Component struct {
-	Path              string        `json:"path"`
-	Languages         []string      `json:"languages"`
-	PrimaryLanguage   string        `json:"primary_language"`
-	ReleasePleaseType string        `json:"release_please_type"`
-	Role              string        `json:"role"`
-	Dockerfiles       []Dockerfile  `json:"dockerfiles"`
-	ReleaseSignals    ReleaseSignal `json:"release_signals"`
-	CGO               bool          `json:"cgo"`
-	Unittest          bool          `json:"unittest,omitempty"`
-	Version           string        `json:"version,omitempty"`
-	AppVersion        bool          `json:"app_version,omitempty"`
+	CoverageSource     string        `json:"coverage_source,omitempty"`
+	CoverageThreshold  *int          `json:"coverage_threshold,omitempty"`
+	TestTimeoutMinutes int           `json:"test_timeout_minutes,omitempty"`
+	Path               string        `json:"path"`
+	Languages          []string      `json:"languages"`
+	PrimaryLanguage    string        `json:"primary_language"`
+	ReleasePleaseType  string        `json:"release_please_type"`
+	Role               string        `json:"role"`
+	Dockerfiles        []Dockerfile  `json:"dockerfiles"`
+	ReleaseSignals     ReleaseSignal `json:"release_signals"`
+	CGO                bool          `json:"cgo"`
+	Unittest           bool          `json:"unittest,omitempty"`
+	Version            string        `json:"version,omitempty"`
+	AppVersion         bool          `json:"app_version,omitempty"`
 }
 
 type Dockerfile struct {

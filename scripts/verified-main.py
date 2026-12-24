@@ -22,6 +22,6 @@ def verified(response, sha, repository, trigger):
 
 if __name__ == "__main__":
     with open(sys.argv[1]) as source:
-        ready = verified(json.load(source), os.environ["GITHUB_SHA"], os.environ["GITHUB_REPOSITORY"],
+        ready = verified(json.load(source), os.environ.get("CANDIDATE") or os.environ["GITHUB_SHA"], os.environ["GITHUB_REPOSITORY"],
                          int(os.environ["TRIGGER_ID"]))
     print("ready=" + str(ready).lower())

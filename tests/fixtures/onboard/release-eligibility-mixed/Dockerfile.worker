@@ -1,3 +1,4 @@
 # Dockerfile.worker — worker variant, explicitly opted-in for release.
 # onboard:release=true
 FROM alpine:3.19
+USER 65532:65532
