@@ -62,3 +62,15 @@ STUB
   UNPINNED=cancelled run bash "$BATS_TEST_TMPDIR/body"
   [ "$status" -ne 0 ]
 }
+
+@test "A newer PR revision supersedes only that PR in the same workflow" {
+  for workflow in validate self-ci integration; do
+    file=".github/workflows/$workflow.yml"
+    body="$(cat "$file")"
+    [[ "$body" == *"group: $workflow-"'${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}'* ]]
+    [[ "$body" == *"cancel-in-progress: \${{ github.event_name == 'pull_request' }}"* ]]
+  done
+  for workflow in catalog-release semantic-release release cleanup-images tofu-apply tofu-plan-apply; do
+    [[ "$(cat ".github/workflows/$workflow.yml")" == *'cancel-in-progress: false'* ]]
+  done
+}

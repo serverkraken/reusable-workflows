@@ -15,3 +15,7 @@ Ein geplanter Cleanup fasst den Bestand beim Start neu zusammen. Ein neuerer Auf
 Tests mit Schreibzugriff verwenden getrennte Testziele oder eigene Versionen ohne gemeinsames bewegliches Tag. Prüfe bei negativen Tests auch den erwarteten Fehlergrund. Ein abgebrochener Lauf liefert keinen Nachweis.
 
 Die Bats-Suite prüft die Gruppe und die Testdaten in `tests/shell/concurrency.bats`. Die Integration prüft beide Signaturmodi und eine echte Helm-Veröffentlichung. Das Nightly prüft die Fehlerursachen der beiden Helm-Dry-Runs.
+
+## Überholte PR-Stände
+
+Im PR gruppiert der aufrufende Prüfworkflow nach eigenem Namen und PR-Nummer. Die Commit-SHA und die Run-ID dürfen dabei den Schlüssel zwischen zwei Ständen desselben PRs nicht verändern. Separate Aufrufer wie `ci` und `ci-android` benötigen verschiedene Gruppen. Manuelle Läufe und Prüfungen auf main erhalten eigene Gruppen. Release-, Cleanup- und zustandsändernde Infrastruktur-Workflows bleiben außerhalb der abbrechbaren PR-Aufrufer.

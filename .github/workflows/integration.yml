@@ -24,8 +24,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: integration-${{ github.ref }}
-  cancel-in-progress: true
+  # Only supersede work for this PR. Keep push and manual runs independent.
+  group: integration-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ----- docker-build happy path -----
