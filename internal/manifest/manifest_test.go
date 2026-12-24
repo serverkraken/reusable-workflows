@@ -119,6 +119,8 @@ func TestParseManifestRejects(t *testing.T) {
 		"ci unknown atom":             {ciHead + "  atoms: [lint-node]\n", `line 3: ci.atoms: unknown atom "lint-node" (allowed: lint-go, test-go, lint-python, test-python, lint-rust, test-rust, lint-helm, lint-flutter, test-flutter, lint-shell)`},
 		"ci duplicate atom":           {ciHead + "  atoms: [lint-go, lint-go]\n", `line 3: ci.atoms lists "lint-go" twice`},
 		"ci atoms scalar":             {ciHead + "  atoms: lint-go\n", "line 3: expected a list"},
+		"ci integration duplicate":    {ciHead + "  atoms: []\n  mise_task: extra\n  integration_task: extra\n", "ci.integration_task must be a valid task"},
+		"ci integration invalid":      {ciHead + "  atoms: []\n  integration_task: 'not ok'\n", "ci.integration_task must be a valid task"},
 		"ci mise_task space":          {ciHead + "  atoms: []\n  mise_task: 'ci eigen'\n", "line 4: ci.mise_task must match"},
 		"ci mise_task quote":          {ciHead + "  atoms: []\n  mise_task: a\"b\n", "line 4: ci.mise_task must match"},
 		"ci coverage 101":             {ciHead + "  atoms: []\n  coverage_threshold: 101\n", "line 4: ci.coverage_threshold must be between 0 and 100, got 101"},
