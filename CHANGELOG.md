@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.7.0](https://github.com/serverkraken/reusable-workflows/compare/v5.6.0...v5.7.0) (2026-12-24)
+
+
+### Features
+
+* separate optional adopter integrations and verify release metadata ([#512](https://github.com/serverkraken/reusable-workflows/issues/512)) ([d53cfeb](https://github.com/serverkraken/reusable-workflows/commit/d53cfebe39d70aeddea6d6bafa2169c8ed18f3ca))
+
 ## [5.6.0](https://github.com/serverkraken/reusable-workflows/compare/v5.5.0...v5.6.0) (2026-12-24)
 
 
