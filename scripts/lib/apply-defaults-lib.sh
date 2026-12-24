@@ -138,7 +138,9 @@ diff_branch_protection() {
   diff_keys=$(jq -nc \
     --argjson c "$normalized_current" \
     --argjson t "$normalized_target" \
-    '[($t | keys_unsorted)[] | select(($c[.]) != ($t[.]))] | join(",")')
+    '[($t | keys_unsorted)[] |
+       select(. != "required_status_checks" or $t.required_status_checks != null) |
+       select(($c[.]) != ($t[.]))] | join(",")')
 
   if [[ "$diff_keys" == "" || "$diff_keys" == '""' ]]; then
     echo ""

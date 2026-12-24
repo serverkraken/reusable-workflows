@@ -109,7 +109,11 @@ func (s Service) applyBranchProtection(ctx context.Context, req Request, cfg dom
 		return nil
 	}
 	addCategory(req.DryRun, res, "branch_protection")
-	payload, err := domain.BranchProtectionPayload(cfg.BranchProtection)
+	protection, err := domain.PreserveOwnerChecks(cfg.BranchProtection, current, missing)
+	if err != nil {
+		return fmt.Errorf("cannot preserve required status checks: %w", err)
+	}
+	payload, err := domain.BranchProtectionPayload(protection)
 	if err != nil {
 		return err
 	}
