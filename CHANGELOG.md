@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.6.0](https://github.com/serverkraken/reusable-workflows/compare/v5.5.0...v5.6.0) (2026-12-24)
+
+
+### Features
+
+* verify catalog callers, release candidates and scan coverage ([#511](https://github.com/serverkraken/reusable-workflows/issues/511)) ([a7356e1](https://github.com/serverkraken/reusable-workflows/commit/a7356e1a30bf488717039d1d0a3dbb65fa358449))
+
 ## [5.5.0](https://github.com/serverkraken/reusable-workflows/compare/v5.4.0...v5.5.0) (2026-12-24)
 
 
