@@ -132,9 +132,10 @@ with:
 | input   | `tag`           | string  | no       | `''`                                           | Image tag; empty → auto-compute when `prerelease=true` |
 | input   | `prerelease`    | boolean | no       | `false`                                        | Skip `:latest`, auto-compute tag if `tag` is empty |
 | input   | `image_name`    | string  | no       | `''`                                           | Image name (owner/repo). Empty → the workflow falls back to `${{ github.repository }}`. |
-| input   | `dockerfile`    | string  | no       | `'./Dockerfile'`                               | Path to Dockerfile |
-| input   | `context`       | string  | no       | `'.'`                                          | Docker build context |
-| input   | `platforms`     | string  | no       | `'linux/amd64,linux/arm64'`                    | Comma-separated platform list; only listed platforms are built |
+| input   | `defer_publication` | boolean | no | `false` | Stage a non-prerelease image under a run-specific tag. Return its immutable digest reference and withhold the release tag and latest until promotion. |
+| input   | `dockerfile`    | string  | no       | `'./Dockerfile'`                               | Path to Dockerfile inside the checked-out repository, relative to its root |
+| input   | `context`       | string  | no       | `'.'`                                          | Directory inside the source checkout, relative to the repository root |
+| input   | `platforms`     | string  | no       | `'linux/amd64,linux/arm64'`                    | Distinct `linux/amd64` and/or `linux/arm64` entries. Spaces around commas are ignored. `linux/arm64/v8` is normalized to `linux/arm64`. Invalid lists fail before any build. |
 | input   | `build_args`    | string  | no       | `''`                                           | Newline-separated KEY=VALUE build args |
 | input   | `sign`          | boolean | no       | `true`                                         | Cosign keyless signing via OIDC |
 | input   | `attest`        | boolean | no       | `true`                                         | SLSA build provenance attestation |
@@ -147,7 +148,7 @@ with:
 | input   | `ref`           | string  | no       | `''`                                           | Git ref (tag/branch/SHA) to check out before building. Release callers whose run creates the bump commit and tag (release-please) should pass the released tag; empty keeps the default event-SHA checkout. |
 | input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs, von dem die Jobs ihre Composite Actions auschecken. Leer = wie bisher: die SHA des Aufrufers in der Katalog-CI, sonst der bewegliche Major `v5`. `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
 | input   | `build_secret_repos` | string | no    | `''`                                           | Bare names of private org repositories (comma/newline-separated) the Dockerfile may read during the build. The build job mints a second App token restricted to `contents:read` on exactly these repos, right before the build, and passes it as BuildKit secret `github_token` (`RUN --mount=type=secret,id=github_token`). Never in a layer or the cache; revoked at job end. **Trust boundary:** any `RUN` that mounts it can print it — opting in trusts the Dockerfile with read access to those repos. Since v4.x. |
-| output  | `image_ref`     | string  | —        | —                                              | `ghcr.io/<image_name>:<tag>` |
+| output  | `image_ref`     | string  | —        | —                                              | `ghcr.io/<image_name>:<tag>` or `ghcr.io/<image_name>@<digest>` when publication is deferred |
 | output  | `moving_ref`    | string  | —        | —                                              | `ghcr.io/<image_name>:<moving_tag>`, or empty when the run published no moving tag. Pushed only after signing (job `sign`), so it always resolves to the same digest as `image_ref` |
 | output  | `digest`        | string  | —        | —                                              | Manifest-list digest `sha256:…` |
 | output  | `tag`           | string  | —        | —                                              | Final tag (auto-computed if input was empty) |
@@ -170,6 +171,23 @@ with:
 A call with `sign: false` and `attest: false` may omit `id-token: write`; every other call must grant it (gate R3, `docs/conventions/reusable-permissions.md`). The moving tags never point at an unsigned image when `sign` or `attest` is on: they are the last step of `sign`.
 
 ---
+
+### `docker-promote.yml`
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `results` | string | **yes** | — | `toJSON(needs)` with the build and scan outcomes and immutable image references |
+| input | `components` | string | no | `'{}'` | Map of build job IDs to release paths. Empty selects `docker-build` and `trivy-image` from the single-package orchestrator. |
+| input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | JSON runner labels for the registry operation |
+| input | `timeout_minutes` | number | no | `10` | Promotion job timeout |
+
+Each released component needs a successful build and scan before any
+version or latest alias changes. Unreleased pairs must both be skipped.
+The scan reads the signed manifest by digest. Promotion copies that digest
+to both tags. A registry error during a multi-image promotion can still
+leave a partial update. Retry the failed promotion with the original digests.
+GHCR retains the per-run staging alias on the manifest. Direct builds
+keep their existing publication behavior by default.
 
 ### `docker-build-multi.yml`
 
@@ -1117,7 +1135,7 @@ keines ist.
 | input   | `severity`        | string  | no       | `'HIGH,CRITICAL'`            | Severity levels to report |
 | input   | `ignore_unfixed`  | boolean | no       | `true`                       | Pass `--ignore-unfixed` to Trivy |
 | input   | `fail_on_findings`| boolean | no       | `true`                       | Exit non-zero when findings exist |
-| input   | `paths_ignore`    | string  | no       | `''`                         | Newline-separated paths to skip |
+| input   | `paths_ignore`    | string  | no       | `''`                         | One exclusion per line, passed literally to both `--skip-dirs` and `--skip-files` on every architecture |
 | input   | `upload_sarif`    | boolean | no       | `true`                       | Upload SARIF to code-scanning (auto-skipped on forks and private repos) |
 | input   | `platforms`       | string  | no       | `''`                         | Comma-separated platforms to scan; empty scans only the one Trivy picks (`linux/amd64`) |
 | input   | `trivy_version`   | string  | no       | `''`                         | Override Trivy version |

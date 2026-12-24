@@ -35,6 +35,10 @@ on:
         required: false
         type: string
         default: '.'
+      defer_publication:
+        description: 'Stage a release for digest-based scanning and separate promotion.'
+        type: boolean
+        default: false
       platforms:
         required: false
         type: string
@@ -195,9 +199,11 @@ jobs:
       contents: read
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
+      publish_tag: ${{ steps.resolve.outputs.publish_tag }}
       moving_tag: ${{ steps.resolve.outputs.moving_tag }}
       image_name: ${{ steps.resolve.outputs.image_name }}
       digest_artifact: ${{ steps.resolve.outputs.digest_artifact }}
+      matrix: ${{ steps.platforms.outputs.matrix }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
       # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
@@ -222,6 +228,25 @@ jobs:
             exit 1
           fi
 
+
+      - name: Validate the complete platform list before scheduling builds
+        id: platforms
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          set -euo pipefail
+          matrix=$(jq -cen --arg value "$PLATFORMS" '
+            ($value | split(",") | map(gsub("^ +| +$";""))) as $names |
+            if ($names | length) == 0 then error("empty platform list") else
+              [$names[] | if . == "linux/amd64" or . == "linux/arm64" then .
+                elif . == "linux/arm64/v8" then "linux/arm64"
+                else error("unsupported platform: " + .) end]
+            end |
+            if length != (unique|length) then error("duplicate platform: " + $value) else
+              {include: map(split("/")[1] as $arch |
+                {platform: ., arch: $arch, runs_on_input: ("runs_on_" + $arch)})}
+            end')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
       # Fork-Guard (Audit D-9). `pull_request_target` ist das EINZIGE Ereignis,
       # bei dem Secrets bereitstehen UND der Aufrufer eine fremde Revision
@@ -311,6 +336,7 @@ jobs:
         id: resolve
         env:
           INPUT_TAG: ${{ inputs.tag }}
+          DEFER: ${{ inputs.defer_publication }}
           INPUT_IMAGE: ${{ inputs.image_name }}
           DEFAULT_IMAGE: ${{ github.repository }}
           PRE_TAG: ${{ steps.prerelease_tag.outputs.tag_with_sha }}
@@ -325,6 +351,11 @@ jobs:
             echo "::error::tag input is empty and prerelease=false; cannot resolve tag"
             exit 1
           fi
+          PUBLISH_TAG="$TAG"
+          if [[ "${DEFER:-false}" == true ]]; then
+            [[ "$IS_PRE" == false && "$TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || exit 1
+            PUBLISH_TAG="sk-scan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$(printf %s "$TAG" | sha256sum | cut -c1-16)"
+          fi
           IMG="${INPUT_IMAGE:-$DEFAULT_IMAGE}"
           # Namensteil der Digest- und SBOM-Artefakte: Image UND Tag. Zwei
           # Aufrufe mit demselben image_name und verschiedenem tag im selben
@@ -334,6 +365,7 @@ jobs:
           ART="${IMG//\//-}-${TAG//[^A-Za-z0-9._-]/-}"
           {
             echo "tag=$TAG"
+            echo "publish_tag=$PUBLISH_TAG"
             echo "moving_tag=$PRE_MOVING"
             echo "image_name=$IMG"
             echo "digest_artifact=$ART"
@@ -388,17 +420,10 @@ jobs:
     # `build (linux/amd64)` bzw. `(linux/arm64)` nur ueber die
     # Standard-Klammerform, und der Bezug zum Image fehlt ganz.
     name: build ${{ matrix.arch }}
-    needs: version
+    needs: [version, id-token-check]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: linux/amd64
-            arch: amd64
-            runs_on_input: runs_on_amd64
-          - platform: linux/arm64
-            arch: arm64
-            runs_on_input: runs_on_arm64
+      matrix: ${{ fromJSON(needs.version.outputs.matrix) }}
     runs-on: ${{ fromJSON(matrix.runs_on_input == 'runs_on_amd64' && inputs.runs_on_amd64 || inputs.runs_on_arm64) }}
     timeout-minutes: ${{ inputs.timeout_minutes_build }}
     permissions:
@@ -429,28 +454,6 @@ jobs:
           fi
 
 
-      - name: Check platform selected
-        id: check
-        # Via env:, never `${{ }}` in the run body. Interpolated directly, a
-        # caller-supplied `platforms` is pasted into the shell SOURCE before
-        # bash parses it, so a crafted value can close the `[[ ]]` and append
-        # its own commands — executed on a long-lived self-hosted runner, in a
-        # job holding `packages: write`.
-        env:
-          PLATFORMS: ${{ inputs.platforms }}
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          if [[ "$PLATFORMS" == *"$PLATFORM"* ]]; then
-            echo "selected=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "selected=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping $PLATFORM — not in inputs.platforms"
-          fi
-
-      # Fork-Guard wie in den anderen Jobs (Audit D-9). Dieser Checkout haengt
-      # zusaetzlich an der Plattform-Auswahl, deshalb steht der Riegel als
-      # eigener Schritt davor und nicht in derselben `if`-Bedingung — er soll
-      # auch dann greifen, wenn diese Plattform gar nicht gebaut wird.
       - name: Refuse a caller-supplied ref on pull_request_target
         if: github.event_name == 'pull_request_target' && inputs.ref != ''
         env:
@@ -465,12 +468,30 @@ jobs:
             echo "call this atom from an event whose ref you control."
           } >&2
           exit 1
-      - if: steps.check.outputs.selected == 'true'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           ref: ${{ inputs.ref }}
+          path: source
+      - name: Resolve build paths inside the source checkout
+        id: paths
+        env:
+          CONTEXT: ${{ inputs.context }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+        run: |
+          set -euo pipefail
+          root=$(realpath -e source)
+          for key in context dockerfile; do
+            value=$CONTEXT
+            if [[ "$key" == dockerfile ]]; then value=$DOCKERFILE; fi
+            resolved=$(realpath -e "$root/$value")
+            if [[ "$value" == /* || "$resolved" == *$'\n'* || "$resolved" == *$'\r'* ||
+                  ( "$resolved" != "$root" && "$resolved" != "$root/"* ) ]]; then
+              echo "::error::$key must resolve inside the source checkout" >&2
+              exit 1
+            fi
+            echo "$key=$resolved" >> "$GITHUB_OUTPUT"
+          done
       - name: Mint catalog-scoped App token
-        if: steps.check.outputs.selected == 'true'
         id: catalog-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
         with:
@@ -480,7 +501,6 @@ jobs:
           repositories: reusable-workflows
       - name: Resolve catalog ref
         # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v5.
-        if: steps.check.outputs.selected == 'true'
         id: catalog-ref
         env:
           IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
@@ -500,7 +520,6 @@ jobs:
             echo "ref=v5" >> "$GITHUB_OUTPUT"
           fi
       - name: Checkout catalog for composite actions
-        if: steps.check.outputs.selected == 'true'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: serverkraken/reusable-workflows
@@ -508,7 +527,6 @@ jobs:
           token: ${{ steps.catalog-token.outputs.token }}
           path: .catalog
       - name: Log in to GHCR
-        if: steps.check.outputs.selected == 'true'
         uses: ./.catalog/actions/ghcr-login
 
       # Basis-Images von Docker Hub werden sonst ANONYM gezogen, und das
@@ -527,18 +545,15 @@ jobs:
       # ohne die Secrets uebergeben leere Zeichenketten, und die Action
       # ueberspringt den Login still.
       - name: Log in to Docker Hub
-        if: steps.check.outputs.selected == 'true'
         uses: ./.catalog/actions/dockerhub-login
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           token: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - if: steps.check.outputs.selected == 'true'
-        uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
 
       - name: Compute artifact + cache suffix from image_name
         id: suffix
-        if: steps.check.outputs.selected == 'true'
         env:
           IMG_NAME: ${{ needs.version.outputs.image_name }}
         run: |
@@ -559,7 +574,7 @@ jobs:
       # am Job-Ende). Zweitmeinung Codex 2026-10-21: A tragfaehig, Eingabe
       # validieren, feste Secret-ID, fail closed.
       - name: Validate build_secret_repos
-        if: steps.check.outputs.selected == 'true' && inputs.build_secret_repos != ''
+        if: inputs.build_secret_repos != ''
         env:
           REPOS: ${{ inputs.build_secret_repos }}
         run: |
@@ -580,7 +595,7 @@ jobs:
           fi
 
       - name: Mint build-secret App token
-        if: steps.check.outputs.selected == 'true' && inputs.build_secret_repos != ''
+        if: inputs.build_secret_repos != ''
         id: build-secret-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
         with:
@@ -592,11 +607,10 @@ jobs:
 
       - name: Build and push by digest
         id: build
-        if: steps.check.outputs.selected == 'true'
         uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7
         with:
-          context: ${{ inputs.context }}
-          file: ${{ inputs.dockerfile }}
+          context: ${{ steps.paths.outputs.context }}
+          file: ${{ steps.paths.outputs.dockerfile }}
           platforms: ${{ matrix.platform }}
           build-args: ${{ inputs.build_args }}
           # Feste Secret-ID: der Adopter waehlt die Repos, nicht den Namen.
@@ -611,7 +625,6 @@ jobs:
           cache-to: type=gha,mode=max,ignore-error=true,scope=build-${{ steps.suffix.outputs.value }}-${{ matrix.arch }}
 
       - name: Export digest
-        if: steps.check.outputs.selected == 'true'
         run: |
           # Clear first, don't just mkdir -p. Self-hosted runners keep /tmp
           # across jobs, so a digest left behind by an earlier build on this
@@ -625,8 +638,7 @@ jobs:
           digest="${{ steps.build.outputs.digest }}"
           touch "/tmp/digests/${digest#sha256:}"
 
-      - if: steps.check.outputs.selected == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           # Arch FIRST, then image-suffix — keeps the merge job's download
           # pattern unambiguous. Putting suffix first allowed "test-fixture-*"
@@ -773,14 +785,14 @@ jobs:
       # platform never uploads its digest artifact, so an unconditional
       # download would fail every single-platform build in the merge job.
       - name: Download amd64 digest
-        if: contains(inputs.platforms, 'linux/amd64')
+        if: contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'amd64')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           path: /tmp/digests
           name: digests-amd64-${{ needs.version.outputs.digest_artifact }}
 
       - name: Download arm64 digest
-        if: contains(inputs.platforms, 'linux/arm64')
+        if: contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'arm64')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           path: /tmp/digests
@@ -792,18 +804,8 @@ jobs:
       # gepusht. Sie kommen erst, nachdem Signatur und Attestation stehen — im
       # Job `sign`, oder, ohne sign und attest, im Schritt weiter unten.
 
-      # ----- Zwei-Phasen-Veroeffentlichung (Phase 1 von 2) ------------------
-      # Nur der unveraenderliche Versions-Tag entsteht hier. `latest` und der
-      # bewegliche Major-Tag folgen erst nach cosign — sie sind das, was
-      # automatische Puller dauernd abholen, und die duerfen nie fuer ein paar
-      # Sekunden auf ein unsigniertes Image zeigen.
-      #
-      # Warum kein wegwerfbarer Staging-Tag: GHCR kennt kein Loeschen eines
-      # einzelnen Tags — nur der Version als Ganzes, und die traegt danach die
-      # echten Tags. Ein Staging-Tag bliebe also fuer immer an jedem Release
-      # kleben. Der Rest-Spalt ist damit der Versions-Tag waehrend der
-      # Signaturphase; wer verifiziert, bekommt dort ein sauberes Nein, und
-      # schlaegt cosign fehl, ist der Job `sign` rot.
+      # Deferred releases use an isolated staging tag. GHCR retains that
+      # alias on the signed manifest. Promotion uses only its captured digest.
       - name: Create manifest list under the version tag and capture digest
         id: merge_step
         working-directory: /tmp/digests
@@ -812,7 +814,7 @@ jobs:
           # TAG via env: it derives from the caller's `tag` input, and a value
           # like `v1$(command)` interpolated into the run body would be
           # substituted before bash parses the line, executing on the runner.
-          TAG: ${{ needs.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.publish_tag }}
         run: |
           # shellcheck disable=SC2046
           docker buildx imagetools create -t "$IMG:$TAG" \
@@ -866,11 +868,17 @@ jobs:
       - name: Compose image_ref output
         id: compose
         env:
+          DEFER: ${{ inputs.defer_publication }}
+          DIGEST: ${{ steps.merge_step.outputs.digest }}
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
-          TAG: ${{ needs.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.publish_tag }}
           MOVING: ${{ needs.version.outputs.moving_tag }}
         run: |
-          echo "image_ref=$IMG:$TAG" >> "$GITHUB_OUTPUT"
+          if [[ "$DEFER" == true ]]; then
+            echo "image_ref=$IMG@$DIGEST" >> "$GITHUB_OUTPUT"
+          else
+            echo "image_ref=$IMG:$TAG" >> "$GITHUB_OUTPUT"
+          fi
           if [[ -n "$MOVING" ]]; then
             echo "moving_ref=$IMG:$MOVING" >> "$GITHUB_OUTPUT"
           else
@@ -885,7 +893,7 @@ jobs:
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
           MOVING: ${{ needs.version.outputs.moving_tag }}
-          IS_PRE: ${{ inputs.prerelease }}
+          IS_PRE: ${{ inputs.prerelease || inputs.defer_publication }}
           DIGEST: ${{ steps.merge_step.outputs.digest }}
         run: |
           args=()
@@ -899,7 +907,7 @@ jobs:
         if: inputs.sbom
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
-          image: ghcr.io/${{ needs.version.outputs.image_name }}:${{ needs.version.outputs.tag }}
+          image: ghcr.io/${{ needs.version.outputs.image_name }}@${{ steps.merge_step.outputs.digest }}
           format: spdx-json
           output-file: sbom.spdx.json
           upload-artifact: false
@@ -921,7 +929,7 @@ jobs:
       - name: Summary
         env:
           IMAGE_NAME: ${{ needs.version.outputs.image_name }}
-          TAG: ${{ needs.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.publish_tag }}
           DIGEST: ${{ steps.merge_step.outputs.digest }}
           PLATFORMS: ${{ inputs.platforms }}
           SIGN: ${{ inputs.sign }}
@@ -1085,7 +1093,7 @@ jobs:
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
           MOVING: ${{ needs.version.outputs.moving_tag }}
-          IS_PRE: ${{ inputs.prerelease }}
+          IS_PRE: ${{ inputs.prerelease || inputs.defer_publication }}
           DIGEST: ${{ needs.merge.outputs.digest }}
         run: |
           args=()

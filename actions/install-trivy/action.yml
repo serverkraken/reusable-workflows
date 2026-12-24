@@ -15,6 +15,7 @@ runs:
   using: composite
   steps:
     - name: Install Trivy CLI
+      id: install
       shell: bash
       env:
         # renovate: datasource=github-releases depName=aquasecurity/trivy
@@ -23,6 +24,7 @@ runs:
       run: |
         set -euo pipefail
         TRIVY_VERSION="${REQUESTED_TRIVY_VERSION:-$TRIVY_VERSION}"
+        [[ "$TRIVY_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
         ARCH=$(uname -m)
         case "$ARCH" in
           x86_64)  TRIVY_ARCH=64bit ;;
@@ -33,9 +35,21 @@ runs:
         TMP=$(mktemp -d)
         trap 'rm -rf "$TMP"' EXIT
         cd "$TMP"
-        curl -fsSL \
-          "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz" \
-          -o trivy.tar.gz
+        asset="trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz"
+        case "$TRIVY_VERSION/$TRIVY_ARCH" in
+          0.70.0/64bit) digest=8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9 ;;
+          0.70.0/ARM64) digest=2f6bb988b553a1bbac6bdd1ce890f5e412439564e17522b88a4541b4f364fc8d ;;
+          *)
+            # Overrides must identify exactly one upstream asset for this tag.
+            digest=$(curl -fsSL "https://api.github.com/repos/aquasecurity/trivy/releases/tags/v$TRIVY_VERSION" |
+              jq -er --arg file "$asset" --arg tag "v$TRIVY_VERSION" '
+                select(.tag_name == $tag) | [.assets[] | select(.name == $file)] |
+                select(length == 1) | .[0].digest | capture("^sha256:(?<sha>[a-f0-9]{64})$").sha')
+            ;;
+        esac
+        [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
+        curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/$asset" -o trivy.tar.gz
+        printf '%s  trivy.tar.gz\n' "$digest" | sha256sum --check --strict
         tar -xzf trivy.tar.gz trivy
         sudo install -m 0755 trivy /usr/local/bin/trivy
         trivy --version

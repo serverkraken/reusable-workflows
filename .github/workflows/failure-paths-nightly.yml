@@ -2030,7 +2030,7 @@ jobs:
             [[ "$id" =~ ^[0-9]+$ ]] || return 1
             for delay in 0 2 4 8; do
               sleep "$delay"
-              if log=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs") && [[ "$log" =~ $pattern ]]; then
+              if log=$(gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs") && [[ "$log" =~ $pattern ]]; then
                 return 0
               fi
             done

@@ -32,6 +32,7 @@ jobs:
       dockerfile: "Dockerfile"
       image_name: "repo"
       tag: "${{ needs.release-please.outputs.tag_name }}"
+      defer_publication: true
       ref: "${{ needs.release-please.outputs.tag_name }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
@@ -61,6 +62,7 @@ jobs:
       dockerfile: "Dockerfile.worker"
       image_name: "custom-worker"
       tag: "${{ needs.release-please.outputs.tag_name }}"
+      defer_publication: true
       ref: "${{ needs.release-please.outputs.tag_name }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
@@ -76,3 +78,12 @@ jobs:
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
     secrets: inherit
+
+  promote:
+    needs: [release-please, docker-build-repo, scan-repo, docker-build-custom-worker, scan-custom-worker]
+    if: ${{ !failure() && !cancelled() && needs.release-please.outputs.release_created == 'true' }}
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-promote.yml@v2
+    with:
+      results: ${{ toJSON(needs) }}
+      components: >-
+        {"docker-build-custom-worker":".","docker-build-repo":"."}

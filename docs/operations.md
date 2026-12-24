@@ -859,7 +859,7 @@ Semantics:
   to every image it builds. Detect rejects a mismatch (including "explicit
   list on one file, atom default on another") with
   `Dockerfiles of component <path> must share one platforms value`. The
-  value must be a comma-separated `os/arch[/variant]` list
+  value must list `linux/amd64` or `linux/arm64` at most once each. The alias `linux/arm64/v8` is normalized to `linux/arm64`
   (`linux/amd64,linux/arm64/v8`); leave it out to take the atom's default,
   which is what nearly every adopter wants.
 - **`scanners` / `upload_sarif` configure the per-image scan job** and are
@@ -1054,7 +1054,7 @@ named); booleans are strictly `true`/`false` (`yes`/`1`/etc. fail; a quoted
 `"true"` still parses, since quoting doesn't change the underlying value);
 `language` must be one of `go`, `python`, `rust`, `helm`, `flutter`, `node`,
 `generic`; `type` must be `helm`; `image` must match `^[A-Za-z0-9._/-]+$`;
-`platforms` must be a comma-separated `os/arch[/variant]` list;
+`platforms` accepts distinct `linux/amd64` and `linux/arm64` entries separated by commas. Spaces surrounding entries are ignored. The alias `linux/arm64/v8` counts as `linux/arm64`.
 `workflows.e2e.script` must be a repo-relative path matching
 `^[A-Za-z0-9._/-]+$`; `workflows.e2e.schedule` must be five cron fields made
 of digits, `*`, `,`, `-`, `/` and names (no quotes or other punctuation);
@@ -1683,3 +1683,17 @@ Alle Jobs checken `scripts/package-*.sh` am Commit des aufgerufenen `package.yml
 ### Betriebshinweis: Concurrency
 
 Die Gruppe des Atoms lautet `package-<repo>-<inputs.tag oder github.ref>`. Bei einem Tag-Push ist `github.ref` `refs/tags/v1.2.3`, bei der Eingabe `tag` steht `v1.2.3`. Zwei Läufe für denselben Release, einer per Tag-Push und einer mit gesetzter Eingabe `tag`, liegen deshalb in **verschiedenen** Gruppen und sperren sich nicht. Daraus folgen zwei Paket-Digests für denselben Tag; maßgeblich ist der Lauf, dessen Pins ein Abnehmer übernimmt. Darum einen Release nie parallel auf beiden Wegen auslösen. Läuft ein Lauf, wartet ein zweiter derselben Gruppe. GitHub hält je Gruppe aber nur **einen** wartenden Lauf: ein dritter ersetzt den wartenden, der dann abgebrochen wird. Ein begonnener Lauf wird nie abgebrochen (`cancel-in-progress: false`).
+
+## Trivy verification and reports
+
+For a default version update, check the upstream GitHub release metadata for
+`trivy_<version>_Linux-64bit.tar.gz` and `trivy_<version>_Linux-ARM64.tar.gz`.
+Review both SHA-256 values and update the versioned pair in
+`actions/install-trivy/action.yml` with the Renovate change. An override must
+have a matching release asset with a GitHub SHA-256 digest. Missing metadata
+or a mismatch stops installation before extraction.
+
+Filesystem and image jobs run one JSON scan per target and use `trivy convert`
+for SARIF. Ignore patterns are separate arguments. The JSON report drives
+the findings gate. A conversion or merge error fails the job even when
+findings are advisory. Both operations log elapsed time separately.

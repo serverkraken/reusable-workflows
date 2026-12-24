@@ -323,7 +323,7 @@ func scalar(text string, no int) (*Node, error) {
 			//
 			// Reichweite, ehrlich: ueber KEIN Manifest-Feld erreichbar. Jedes
 			// String-Feld laeuft gegen ein Muster (RelPathPattern,
-			// ImagePattern, ChartPinKeyPattern, platformsRe, cronRe oder eine
+			// ImagePattern, ChartPinKeyPattern, optionalPlatforms, cronRe oder eine
 			// Aufzaehlung), und keines davon laesst ein ' zu. Derselbe Grund,
 			// aus dem J-7 und J-21 widerlegt wurden.
 			//

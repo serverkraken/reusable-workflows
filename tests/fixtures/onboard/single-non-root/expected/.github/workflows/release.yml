@@ -33,6 +33,7 @@ jobs:
       dockerfile: "svc/Dockerfile"
       image_name: "single-non-root-svc"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['svc'].version }}"
+      defer_publication: true
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['svc'].tag_name }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
@@ -48,3 +49,12 @@ jobs:
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
     secrets: inherit
+
+  promote:
+    needs: [release-please, docker-build-svc, scan-svc]
+    if: ${{ !failure() && !cancelled() && needs.release-please.outputs.paths_released != '[]' }}
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-promote.yml@v5
+    with:
+      results: ${{ toJSON(needs) }}
+      components: >-
+        {"docker-build-svc":"svc"}

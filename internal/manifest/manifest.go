@@ -198,10 +198,6 @@ var (
 	chartPinKeyRe      = regexp.MustCompile(ChartPinKeyPattern)
 	prereleaseBranchRe = regexp.MustCompile(PrereleaseBranchPattern)
 	repoRe             = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	// platformsRe mirrors the buildx `--platform` list the docker-build atoms
-	// forward verbatim: os/arch with an optional /vN variant, comma-separated,
-	// no spaces.
-	platformsRe = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+(/v[0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/v[0-9]+)?)*$`)
 	// cronRe accepts the five standard cron fields. The charset is deliberately
 	// narrow (digits, `*`, `,`, `-`, `/`, and names like MON-FRI) so quoting
 	// artefacts or shell punctuation never reach the rendered `schedule:`.
@@ -672,10 +668,20 @@ func optionalPlatforms(n *Node, key string) (string, error) {
 	if err != nil || v == "" {
 		return v, err
 	}
-	if !platformsRe.MatchString(v) {
-		return "", fmt.Errorf("line %d: platforms must be a comma-separated list of os/arch[/variant], got %q", n.Map[key].Line, v)
+	platforms := strings.Split(v, ",")
+	seen := map[string]bool{}
+	for i, entry := range platforms {
+		p := strings.Trim(entry, " ")
+		if p == "linux/arm64/v8" {
+			p = "linux/arm64"
+		}
+		if (p != "linux/amd64" && p != "linux/arm64") || seen[p] {
+			return "", fmt.Errorf("line %d: platforms must be a list of distinct linux/amd64 or linux/arm64 entries, got %q", n.Map[key].Line, v)
+		}
+		seen[p] = true
+		platforms[i] = p
 	}
-	return v, nil
+	return strings.Join(platforms, ","), nil
 }
 
 // optionalSeverity validates the trivy `--severity` list the trivy-image atom
