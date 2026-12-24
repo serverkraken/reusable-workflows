@@ -33,6 +33,7 @@ jobs:
       dockerfile: "images/tools/Dockerfile"
       image_name: "acme/multi/tools"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['.'].version }}"
+      defer_publication: true
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['.'].tag_name }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
@@ -62,6 +63,7 @@ jobs:
       dockerfile: "images/tools/Dockerfile.debug"
       image_name: "acme/multi/tools-debug"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['.'].version }}"
+      defer_publication: true
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['.'].tag_name }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
@@ -92,6 +94,7 @@ jobs:
       dockerfile: "images/api/Dockerfile"
       image_name: "acme/multi/api"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['images/api'].version }}"
+      defer_publication: true
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['images/api'].tag_name }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
@@ -123,6 +126,7 @@ jobs:
       image_name: "acme/multi/worker"
       platforms: "linux/amd64"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['images/worker'].version }}"
+      defer_publication: true
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['images/worker'].tag_name }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
@@ -142,7 +146,7 @@ jobs:
     secrets: inherit
 
   helm-publish-charts-demo:
-    needs: [release-please]
+    needs: [release-please, promote]
     if: contains(fromJSON(needs.release-please.outputs.paths_released), 'charts/demo')
     uses: serverkraken/reusable-workflows/.github/workflows/helm-publish.yml@v5
     permissions:
@@ -154,8 +158,16 @@ jobs:
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['charts/demo'].tag_name }}"
     secrets: inherit
 
-  chart-image-pins:
+  promote:
     needs: [release-please, docker-build-tools, scan-tools, docker-build-tools-debug, scan-tools-debug, docker-build-images-api, scan-images-api, docker-build-images-worker, scan-images-worker]
+    if: ${{ !failure() && !cancelled() && needs.release-please.outputs.paths_released != '[]' }}
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-promote.yml@v5
+    with:
+      results: ${{ toJSON(needs) }}
+      components: >-
+        {"docker-build-images-api":"images/api","docker-build-images-worker":"images/worker","docker-build-tools":".","docker-build-tools-debug":"."}
+  chart-image-pins:
+    needs: [release-please, promote, docker-build-tools, scan-tools, docker-build-tools-debug, scan-tools-debug, docker-build-images-api, scan-images-api, docker-build-images-worker, scan-images-worker]
     if: ${{ !failure() && !cancelled() && needs.release-please.outputs.paths_released != '[]' }}
     uses: serverkraken/reusable-workflows/.github/workflows/chart-image-bump.yml@v5
     permissions:

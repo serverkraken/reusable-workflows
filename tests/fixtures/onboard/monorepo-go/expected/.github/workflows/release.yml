@@ -33,6 +33,7 @@ jobs:
       dockerfile: "services/api/Dockerfile"
       image_name: "repo-api"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['services/api'].version }}"
+      defer_publication: true
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['services/api'].tag_name }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
@@ -63,6 +64,7 @@ jobs:
       dockerfile: "services/worker/Dockerfile"
       image_name: "repo-worker"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['services/worker'].version }}"
+      defer_publication: true
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['services/worker'].tag_name }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
@@ -78,3 +80,12 @@ jobs:
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
     secrets: inherit
+
+  promote:
+    needs: [release-please, docker-build-services-api, scan-services-api, docker-build-services-worker, scan-services-worker]
+    if: ${{ !failure() && !cancelled() && needs.release-please.outputs.paths_released != '[]' }}
+    uses: serverkraken/reusable-workflows/.github/workflows/docker-promote.yml@v2
+    with:
+      results: ${{ toJSON(needs) }}
+      components: >-
+        {"docker-build-services-api":"services/api","docker-build-services-worker":"services/worker"}
