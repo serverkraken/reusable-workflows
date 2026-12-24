@@ -1697,3 +1697,32 @@ Filesystem and image jobs run one JSON scan per target and use `trivy convert`
 for SARIF. Ignore patterns are separate arguments. The JSON report drives
 the findings gate. A conversion or merge error fails the job even when
 findings are advisory. Both operations log elapsed time separately.
+
+## Catalog release gate
+
+Every PR revision runs Validate, the CLI's lint, unit and coverage checks,
+engine parity, filesystem and secret checks. On drafts the fast results use
+separate names. The required self-ci and integration summaries appear when
+the PR becomes ready, including without another commit. Returning to draft
+cancels the older run. A check skipped outside the selected scope fails
+the summary.
+
+On a ready PR the only metadata shortcut requires the full tree diff against
+the base, exactly two modified regular files, a valid single-package version
+increment and a matching new changelog heading with the prior content intact.
+An unknown base or an additional change runs the full regression. The actor
+and branch name never grant this shortcut.
+
+Every push to main runs all three workflows. The last completion can release
+only when the API confirms three successful push workflows from the same
+repository for the current main SHA. The catalog release workflow ignores PR
+artifacts and reads only trusted main code. For ordinary changes it maintains
+the release PR. For a release metadata commit it creates the versioned release,
+checks out the tag, verifies its target against the tested SHA, builds and
+uploads the CLI archives, then installs and exercises the released CLI.
+Only then can the major and minor aliases move together, followed by badges.
+
+After a transient CI failure, rerun failed jobs of the affected push workflow.
+After an asset failure, rerun the failed release jobs so the original release
+outputs remain available. A newer main commit prevents an older run from moving
+the aliases. Inspect the immutable tag and the three main runs before recovery.

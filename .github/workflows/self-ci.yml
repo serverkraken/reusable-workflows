@@ -2,7 +2,7 @@
 # Aggregate self-CI wrapper: exercises every code-inspection atom (lint-*,
 # test-*, vars-coercion, onboard-drift/onboard-detect) against catalog fixtures via
 # happy-path jobs only. The summary job aggregates all children into a
-# single status — branch-protection requires only this check.
+# single status alongside the integration and validation summaries.
 #
 # Failure-path tests (designed-red + assert-* pairs) moved to
 # failure-paths-nightly.yml (Phase 9.5) and run on a nightly cron.
@@ -13,6 +13,9 @@ name: self-ci
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [main]
   # Fuer die Atome, die sich unter allem ausser workflow_dispatch weigern:
   # tofu-apply (und in Plan 3 tofu-destroy/-unlock) sind dispatch-only, weil
   # die bewusste Handlung eines Menschen ihr Riegel IST. Unter pull_request
@@ -30,8 +33,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Determine regression scope
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          set -euo pipefail
+          mode=full
+          if [[ "$EVENT" == pull_request ]]; then
+            if [[ "$DRAFT" == true ]]; then
+              mode=draft
+            else
+              mode=$(python3 scripts/catalog-scope.py "$BASE")
+            fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Regression scope: $mode" >> "$GITHUB_STEP_SUMMARY"
+
   # ----- lint-go: happy -----
   lint-go-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-go.yml
     secrets: inherit
     with:
@@ -66,6 +103,8 @@ jobs:
 
   # ----- lint-helm: happy -----
   lint-helm-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-helm.yml
     secrets: inherit
     with:
@@ -75,6 +114,8 @@ jobs:
       charts_dir: helm-only
 
   lint-helm-unittest-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-helm.yml
     secrets: inherit
     with:
@@ -86,6 +127,8 @@ jobs:
 
   # Chart mit OCI-Abhaengigkeit: ohne `dependency_build` bricht unittest ab.
   lint-helm-oci-dep:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-helm.yml
     secrets: inherit
     with:
@@ -98,6 +141,8 @@ jobs:
 
   # Chart, dessen Schema `image` verlangt: ohne Werte-Datei scheitert helm lint.
   lint-helm-lint-values:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-helm.yml
     secrets: inherit
     with:
@@ -109,6 +154,8 @@ jobs:
 
   # ----- helm-render: happy. Render + kubeconform gegen die CRD-Schemata. -----
   helm-render-ok:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/helm-render.yml
     secrets: inherit
     with:
@@ -120,6 +167,8 @@ jobs:
   # ----- version-badges: render badges + README block for a three-package
   #       fixture without committing; the assert job checks the outputs.
   version-badges-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/version-badges.yml
     secrets: inherit
     permissions:
@@ -148,6 +197,8 @@ jobs:
 
   # ----- lint-python: 3 happy paths (poetry/uv/pip) -----
   lint-python-poetry-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-python.yml
     secrets: inherit
     with:
@@ -156,6 +207,8 @@ jobs:
       working_directory: tests/fixtures/lint-test/python-poetry-happy
 
   lint-python-uv-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     # GitHub-hosted rather than the self-hosted X64 pool. The pin existed to
     # dodge uv's reflink/CoW EAGAIN on the arm64 pool (Oracle Ampere, PR #143);
     # ubuntu-latest is x64 and sidesteps that just as well, while freeing a slot
@@ -167,6 +220,8 @@ jobs:
       runs_on: '["ubuntu-latest"]'
 
   lint-python-pip-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-python.yml
     secrets: inherit
     with:
@@ -176,6 +231,8 @@ jobs:
 
   # ----- lint-rust: happy -----
   lint-rust-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-rust.yml
     secrets: inherit
     with:
@@ -187,6 +244,8 @@ jobs:
   # Die Fixture pinnt eine nicht aktuelle Toolchain (rust-toolchain.toml).
   # Der Pruefschritt scheitert also, wenn stable benutzt wuerde.
   lint-rust-workspace-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-rust.yml
     secrets: inherit
     with:
@@ -199,6 +258,8 @@ jobs:
 
   # ----- lint-shell: happy path -----
   lint-shell-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-shell.yml
     permissions:
       contents: read
@@ -215,6 +276,8 @@ jobs:
 
   # ----- lint-shell: Gate greift bei Funden -----
   lint-shell-findings:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-shell.yml
     permissions:
       contents: read
@@ -265,6 +328,8 @@ jobs:
 
   # ----- tofu-validate: happy path -----
   tofu-validate-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/tofu-validate.yml
     permissions:
       contents: read
@@ -286,6 +351,8 @@ jobs:
 
   # ----- tofu-plan: lokaler State, null-Provider, keine Credentials -----
   tofu-plan-changes:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/tofu-plan.yml
     permissions:
       contents: read
@@ -412,6 +479,8 @@ jobs:
   # Hier wird geprueft, dass ohne Abweichung has_changes=false herauskommt und
   # KEIN Issue angefasst wird.
   tofu-drift-clean:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/tofu-drift.yml
     permissions:
       contents: read
@@ -452,6 +521,8 @@ jobs:
 
   # ----- test-go: happy -----
   test-go-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/test-go.yml
     secrets: inherit
     with:
@@ -462,6 +533,8 @@ jobs:
 
   # ----- test-python: 3 happy paths (poetry/uv/pip) -----
   test-python-poetry-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/test-python.yml
     secrets: inherit
     with:
@@ -471,6 +544,8 @@ jobs:
       coverage_threshold: 90
 
   test-python-uv-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     # GitHub-hosted, same reasoning as lint-python-uv-happy.
     uses: ./.github/workflows/test-python.yml
     secrets: inherit
@@ -480,6 +555,8 @@ jobs:
       runs_on: '["ubuntu-latest"]'
 
   test-python-pip-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/test-python.yml
     secrets: inherit
     with:
@@ -490,6 +567,8 @@ jobs:
 
   # ----- test-rust: happy -----
   test-rust-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/test-rust.yml
     secrets: inherit
     with:
@@ -500,6 +579,8 @@ jobs:
 
   # ----- test-rust: happy mit Cargo-Schaltern und mise-Werkzeugen -----
   test-rust-mise-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/test-rust.yml
     secrets: inherit
     with:
@@ -516,6 +597,8 @@ jobs:
   # Composite-Action direkt: shellcheck kommt in der Version aus der mise.toml
   # der Fixture und liegt unter $RUNNER_TEMP/mise.
   setup-mise-tools-shellcheck:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -565,6 +648,8 @@ jobs:
   # schon da — belegt den Installationspfad ohne Versionsdrift), env und der
   # Default-Locale. Die Fixture prueft LC_ALL und BATS_FIXTURE_FLAG selbst.
   test-bats-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/test-bats.yml
     secrets: inherit
     with:
@@ -581,6 +666,8 @@ jobs:
   # Aufruf 2: Verzeichnis mit recursive — belegt, dass Unterverzeichnisse
   # dazukommen (5 statt 3 Tests).
   test-bats-recursive:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/test-bats.yml
     secrets: inherit
     with:
@@ -624,6 +711,8 @@ jobs:
   # (falsche .expect) liegt in failure-paths-nightly.yml. Die Zahlen gehoeren
   # zur Fixture tests/fixtures/crowdsec-test/samples-ok: 2 Proben, 0 Fehler.
   crowdsec-test-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/crowdsec-test.yml
     with:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
@@ -664,6 +753,8 @@ jobs:
   #       fires, evaluating to a literal string ('70', 'false') which
   #       fromJSON() then coerces into the typed value the atom expects.
   test-vars-coercion:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/test-go.yml
     secrets: inherit
     with:
@@ -678,6 +769,8 @@ jobs:
   #       Release-download branches are covered by shell tests; PR self-CI uses
   #       build_from_source so feature-branch CLI changes are exercised.
   setup-sk-workflows-source-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -710,6 +803,8 @@ jobs:
   #       caller — this is a plain runs-on job with an inline assertion
   #       step (the assert is not a sibling job). -----
   onboard-drift-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -731,6 +826,8 @@ jobs:
   # ----- onboard-drift (Go path): same fixture as onboard-drift-happy, but
   #       forces the composite action through sk-workflows drift.
   onboard-drift-go-cli-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -782,6 +879,8 @@ jobs:
         run: bash tests/conventions/check-engine-parity.sh
 
   onboard-detect-go-cli-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -863,6 +962,8 @@ jobs:
   # ----- onboard-render (Go path): renders a detected fixture through
   #       sk-workflows render and asserts the lock + core workflow outputs.
   onboard-render-go-cli-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -963,6 +1064,8 @@ jobs:
   #       committed golden. The bats harness cannot cover this fixture — the
   #       Bash engine refuses manifests by design.
   onboard-preview-manifest-golden:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1002,6 +1105,8 @@ jobs:
   # ----- onboard-apply-defaults (Go path): plans repo-default changes through
   #       sk-workflows apply-defaults in dry-run mode with a hermetic gh stub.
   onboard-apply-defaults-go-cli-dry-run:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1077,6 +1182,8 @@ jobs:
 
   # ----- lint-flutter / test-flutter: happy -----
   lint-flutter-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-flutter.yml
     secrets: inherit
     with:
@@ -1106,6 +1213,8 @@ jobs:
   # `use_build_runner: false` und verlangt, dass sie SCHEITERT — sonst koennte
   # dieser Test leer bestehen.
   lint-flutter-codegen:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/lint-flutter.yml
     secrets: inherit
     with:
@@ -1118,6 +1227,8 @@ jobs:
       working_directory: tests/fixtures/flutter-app-codegen
 
   test-flutter-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/test-flutter.yml
     secrets: inherit
     with:
@@ -1133,6 +1244,8 @@ jobs:
 
   # ----- build-flutter-android: happy -----
   build-flutter-android-happy:
+    needs: scope
+    if: needs.scope.outputs.mode == 'full'
     uses: ./.github/workflows/build-flutter-android.yml
     secrets: inherit
     with:
@@ -1149,8 +1262,9 @@ jobs:
   #       Branch-protection will require ONLY this check. Failure-path tests
   #       moved to failure-paths-nightly.yml (Phase 9.5) — not exercised here.
   summary:
-    name: "self-ci / summary"
+    name: "${{ github.event.pull_request.draft && 'self-ci / draft' || 'self-ci / summary' }}"
     needs:
+      - scope
       - lint-go-happy
       - lint-go-self
       - engine-parity
@@ -1198,20 +1312,17 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Aggregate child statuses
+        id: aggregate
         env:
-          NEEDS_JSON: ${{ toJson(needs) }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          MODE: ${{ needs.scope.outputs.mode }}
+          FAST: '["lint-go-self", "test-go-self", "engine-parity"]'
         run: |
           set -euo pipefail
-          failed=$(echo "$NEEDS_JSON" | jq -r '
-            to_entries
-            | map(select(.value.result != "success"))
-            | .[].key
-          ')
-          if [[ -n "$failed" ]]; then
-            echo "::error::Failing summary children:"
-            while IFS= read -r line; do
-              echo "  - $line"
-            done <<< "$failed"
-            exit 1
-          fi
-          echo "All required children passed (count=$(echo "$NEEDS_JSON" | jq 'keys | length'))."
+          [[ "$MODE" == full || "$MODE" == draft || "$MODE" == metadata ]]
+          jq -er --arg mode "$MODE" --argjson fast "$FAST" '
+            to_entries | map(.key as $id |
+              (if $mode == "full" or $id == "scope" or ($fast | index($id)) then "success" else "skipped" end) as $want |
+              select(.value.result != $want) | "\(.key): \(.value.result), expected \($want)") |
+            if length == 0 then "All checks matched scope: " + $mode else error(join("\n")) end
+          ' <<< "$NEEDS_JSON"

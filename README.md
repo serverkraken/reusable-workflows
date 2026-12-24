@@ -43,7 +43,7 @@ Der Katalog testet sich selbst (Self-CI mit Fixtures, Integrationstests und näc
 ## Features
 
 - **Ein-Zeilen-Adoption:** Jede CI-Fähigkeit ist ein `uses:`-Aufruf; Onboarding neuer Repos ist komplett automatisiert (siehe unten).
-- **End-to-End-Release-Pipeline:** release-please liest Conventional Commits, taggt `vX.Y.Z`, baut Multi-Arch-Images, signiert (Cosign keyless via OIDC), attestiert SLSA-Provenance, hängt ein SPDX-SBOM ans Release und scannt das publizierte Image mit Trivy.
+- **End-to-End-Release-Pipeline:** release-please liest Conventional Commits, taggt `vX.Y.Z`, baut Multi-Arch-Images, signiert (Cosign keyless via OIDC), attestiert SLSA-Provenance, hängt ein SPDX-SBOM ans Release und scannt den Digest mit Trivy. Bei aktiviertem Scan setzt der Orchestrator die endgültigen Image-Tags erst nach Freigabe.
 - **Native Multi-Arch-Builds:** amd64 und arm64 werden auf nativen Self-hosted Runnern parallel gebaut (kein QEMU), per Digest gepusht und zu einer Manifest-Liste zusammengeführt.
 - **Sprach-Atome mit Coverage-Gate:** Go, Python, Rust und Flutter je mit Lint- und Test-Atom; die Test-Atome erzwingen eine Mindest-Coverage (Default 80 %, pro Repo überschreibbar).
 - **Security als Standard:** Trivy-Filesystem-Scan auf jedem PR, Trivy-Image-Scan bei jedem Release, gitleaks-Secret-Scan, kube-linter und kubeconform für Kubernetes-Manifeste — auf öffentlichen Repos inklusive SARIF-Upload in den Code-Scanning-Tab (auf privaten Repos übersprungen, da dort kostenpflichtiges GitHub Code Security nötig wäre; Findings landen stattdessen im Step-Summary und als Artifact).
@@ -239,6 +239,12 @@ go test ./...
 # Integrationstests lokal (eingeschränkt — kein OIDC/GHCR/self-hosted)
 act pull_request -W .github/workflows/integration.yml --container-architecture linux/amd64
 ```
+
+Bei einem Entwurf laufen Validate, die Go-Prüfungen des Katalogs, Engine-Parität,
+Secret- und Dateisystem-Scans. Die beiden schweren Pflichtprüfungen bleiben
+bis zur Bereit-Markierung ausstehend. Die vollständige Regression läuft auf
+`main`. Einzelheiten zur Prüfung des Release-Commits stehen im
+[Betriebshandbuch](docs/operations.md#catalog-release-gate).
 
 Die Self-CI besteht aus vier Schichten: `validate` (actionlint + yamllint + Konventions-Gates), `self-ci` (jedes Inspektions-Atom gegen Fixtures), `integration` (Build-/Release-Atome end-to-end) und `failure-paths-nightly` (die designten Rot-Fälle, nächtlich, damit der PR-Check grün bleibt). Commits folgen [Conventional Commits](https://www.conventionalcommits.org/); alle Actions sind auf SHA-Digests gepinnt (Renovate pflegt die Pins). Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 
