@@ -1796,6 +1796,20 @@ die vollständige Freigabe wieder offen sein. Vorhandene App-Bindungen und
 bestehende Checks beim Ergänzen erhalten. Ein übersprungener Actions-Job kann
 keinen offenen Freigabestatus ersetzen.
 
+Ein Abschlussjob mit einem unbedingten `always()` kann noch nach dem Abbruch
+in der Warteschlange bleiben und die nächste Revision derselben PR-Gruppe
+aufhalten. Deshalb laufen die Berichtsjobs auch nach einem Fehler, aber
+nur solange der Workflow nicht abgebrochen wurde. Bei abgebrochenen
+Voraussetzungen trägt der Abschluss einen eigenen Namen mit `/ cancelled`.
+So kann ein übersprungener Abschluss den erforderlichen Namen mit
+`/ summary` nicht erfüllen. Aufräumjobs behalten ihre bisherigen Bedingungen.
+
+Die Prüf-Atome unterscheiden auf PRs zusätzlich zum Auftrag den Workflow und
+die PR-Nummer. Für andere Ereignisse erhalten sie pro Lauf eine eigene
+Gruppe. So verdrängt bei drei schnellen Pushes auf main der dritte Lauf
+keinen noch wartenden zweiten. Die Sperren für Veröffentlichungen und
+Änderungen an gemeinsamem Zustand richten sich weiterhin nach dem Ziel.
+
 Für einen Laufzeitvergleich `scripts/ci-timing.py` mit `--phase draft`,
 `--scope full-v1` und `--cohort before` oder `--cohort after` aufrufen. Die
 Phase bezieht sich auf den Auslösezeitpunkt. Für jede Gruppe die einzelnen

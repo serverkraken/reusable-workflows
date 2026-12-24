@@ -37,9 +37,9 @@ jobs:
     secrets: inherit
 
   summary:
-    name: "ci / summary"
+    name: "${{ contains(needs.*.result, 'cancelled') && 'ci / cancelled' || 'ci / summary' }}"
     needs: [secscan, lint-rust-root, test-rust-root]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

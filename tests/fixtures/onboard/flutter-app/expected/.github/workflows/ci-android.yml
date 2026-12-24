@@ -68,9 +68,9 @@ jobs:
     secrets: inherit
 
   summary:
-    name: "${{ github.event.pull_request.draft && 'ci-android / draft' || 'ci-android / summary' }}"
+    name: "${{ contains(needs.*.result, 'cancelled') && 'ci-android / cancelled' || github.event.pull_request.draft && 'ci-android / draft' || 'ci-android / summary' }}"
     needs: [scope, build-flutter-root]
-    if: always()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

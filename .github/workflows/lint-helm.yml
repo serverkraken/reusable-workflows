@@ -70,7 +70,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lint-helm-${{ github.workflow }}-${{ github.ref }}-${{ inputs.working_directory }}-${{ inputs.charts_dir }}
+  group: lint-helm-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}-${{ inputs.working_directory }}-${{ inputs.charts_dir }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

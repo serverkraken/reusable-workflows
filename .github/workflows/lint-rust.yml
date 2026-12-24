@@ -54,7 +54,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lint-rust-${{ github.workflow }}-${{ github.ref }}-${{ inputs.working_directory }}
+  group: lint-rust-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}-${{ inputs.working_directory }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
