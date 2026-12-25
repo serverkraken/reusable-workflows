@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.8.0](https://github.com/serverkraken/reusable-workflows/compare/v5.7.2...v5.8.0) (2026-12-25)
+
+
+### Features
+
+* **ci:** Release-Commits absichern und Image-Prüfungen nach Umfang staffeln ([#520](https://github.com/serverkraken/reusable-workflows/issues/520)) ([0a116bd](https://github.com/serverkraken/reusable-workflows/commit/0a116bd0409b5c286a795cf4e4d5029b8326e691))
+
 ## [5.7.2](https://github.com/serverkraken/reusable-workflows/compare/v5.7.1...v5.7.2) (2026-12-24)
 
 
