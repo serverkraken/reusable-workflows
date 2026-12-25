@@ -192,3 +192,73 @@ STUB
   [ "$status" -ne 0 ]
   [ "$(wc -l < trace)" -eq 2 ]
 }
+
+@test "push B cannot publish A and late verified A remains admissible" {
+  setup_release_candidate
+  git init -q "$RUNNER_TEMP/model"
+  cd "$RUNNER_TEMP/model"
+  git -c user.email=test@example.com -c user.name=test commit -qm A --allow-empty
+  MERGE=$(git rev-parse HEAD)
+  git -c user.email=test@example.com -c user.name=test commit -qm B --allow-empty
+  for sha in HEAD HEAD^; do
+    EXPECTED=$(git rev-parse "$sha")
+    jq --arg sha "$EXPECTED" '.workflow_run.head_sha=$sha' "$RUNNER_TEMP/valid" > "$GITHUB_EVENT_PATH"
+    : > "$GITHUB_OUTPUT"
+    bash "$RUNNER_TEMP/check"
+    if [[ "$sha" == HEAD ]]; then
+      [ "$(cat "$GITHUB_OUTPUT")" = skip=true ]
+    else
+      [ "$(cat "$GITHUB_OUTPUT")" = maintain=false ]
+    fi
+  done
+  echo '{}' > .release-please-manifest.json
+  git add .release-please-manifest.json
+  git -c user.email=test@example.com -c user.name=test commit -qm C
+  run bash "$RUNNER_TEMP/check"
+  [ "$status" -ne 0 ]
+}
+
+@test "nightly validates the actual label and stack diagnostics with positive controls" {
+  for step in probe-labels probe-stack; do
+    python3 "$extract" .github/workflows/failure-paths-nightly.yml "$step" > "$BATS_TEST_TMPDIR/$step"
+  done
+  for dir in .github scripts tests; do ln -s "$PWD/$dir" "$BATS_TEST_TMPDIR/$dir"; done
+  cd "$BATS_TEST_TMPDIR"
+  bash probe-labels
+  GITHUB_SHA=fixture GITHUB_OUTPUT="$PWD/out" bash probe-stack
+}
+
+@test "SDK publishing uses the verified workflow_run commit and rejects PRs and foreign pushes" {
+  setup_release_candidate
+  for atom in npm-publish python-wheel; do
+    python3 "$extract" ".github/workflows/$atom.yml" source > "$RUNNER_TEMP/source"
+    : > "$GITHUB_OUTPUT"
+    cp "$RUNNER_TEMP/valid" "$GITHUB_EVENT_PATH"
+    bash "$RUNNER_TEMP/source"
+    [ "$(cat "$GITHUB_OUTPUT")" = "sha=$EXPECTED" ]
+    for expr in '.event="pull_request"' '.head_branch="other"' '.head_repository.full_name="foreign/repo"' '.conclusion="failure"'; do
+      jq ".workflow_run |= ($expr)" "$RUNNER_TEMP/valid" > "$GITHUB_EVENT_PATH"
+      run bash "$RUNNER_TEMP/source"
+      [ "$status" -ne 0 ]
+    done
+  done
+}
+
+@test "release tag must resolve to the checked merge even after a subsequent commit" {
+  python3 "$extract" .github/workflows/semantic-release.yml verify-tags > "$BATS_TEST_TMPDIR/verify"
+  cd "$BATS_TEST_TMPDIR"
+  git init -q upstream
+  git -C upstream -c user.email=test@example.com -c user.name=test commit -qm A --allow-empty
+  git -C upstream tag v1.0.0
+  git -C upstream -c user.email=test@example.com -c user.name=test commit -qm B --allow-empty
+  git -C upstream tag v1.0.1
+  git clone -q --no-tags upstream downstream
+  cd downstream
+  export EXPECTED RELEASES='{".":{"tag_name":"v1.0.0"}}'
+  EXPECTED=$(git rev-parse HEAD^)
+  bash ../verify
+  run env RELEASES='{".":{"tag_name":"v1.0.1"}}' bash ../verify
+  [ "$status" -ne 0 ]
+  run env RELEASES='{}' bash ../verify
+  [ "$status" -ne 0 ]
+}

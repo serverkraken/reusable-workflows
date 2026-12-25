@@ -311,6 +311,7 @@ jobs:
       HAS_SOPS_AGE_KEY: ${{ secrets.sops_age_key != '' }}
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
+      image_tag: ${{ steps.resolve.outputs.image_tag }}
       prefix: ${{ steps.resolve.outputs.prefix }}
       version: ${{ steps.manifest.outputs.version }}
       workload_kind: ${{ steps.manifest.outputs.workload_kind }}
@@ -390,6 +391,7 @@ jobs:
         env:
           GAME: ${{ inputs.game }}
           INPUT_TAG: ${{ inputs.tag }}
+          MANIFEST: ${{ inputs.manifest }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_PREFIX: ${{ inputs.image_prefix }}
           REPOSITORY: ${{ github.repository }}
@@ -400,6 +402,12 @@ jobs:
             exit 1
           fi
           tag="${INPUT_TAG:-$REF_NAME}"
+          # The fixture package still requires SemVer. Its two preview images
+          # are consumed by digest and must never claim a release tag.
+          image_tag="$tag"
+          if [[ "$REPOSITORY" == serverkraken/reusable-workflows && "$MANIFEST" == tests/fixtures/arena-package/* ]]; then
+            image_tag="fixture-$tag"
+          fi
           prefix="${INPUT_PREFIX:-$REPOSITORY}"
           prefix="${prefix,,}"
           # Die Tag-Form prueft package-manifest.sh im naechsten Schritt.
@@ -409,6 +417,7 @@ jobs:
           fi
           {
             echo "tag=$tag"
+            echo "image_tag=$image_tag"
             echo "prefix=$prefix"
           } >> "$GITHUB_OUTPUT"
 
@@ -441,7 +450,7 @@ jobs:
   # Die beiden Images entstehen ohne Signatur und ohne Attestation: beides macht
   # package.yml selbst, mit einer Identitaet (ein SAN fuer alle drei Digests).
   # `catalog_ref` bindet auch den geschachtelten Build an den Katalog-Commit von
-  # package.yml; ohne ihn lueden dessen Jobs ihre Actions vom beweglichen `v5`.
+  # package.yml. Beide Images nutzen damit dieselbe Revision wie das Paket.
   # Jobblock ohne OIDC-Recht: docker-build prueft bei sign/attest dort ein Token.
   build-game:
     name: build game image
@@ -457,7 +466,7 @@ jobs:
       dockerhub_username: ${{ secrets.dockerhub_username }}
       dockerhub_token: ${{ secrets.dockerhub_token }}
     with:
-      tag: ${{ needs.plan.outputs.tag }}
+      tag: ${{ needs.plan.outputs.image_tag }}
       # Explicit fixture tags need no shared latest alias.
       prerelease: ${{ github.repository == 'serverkraken/reusable-workflows' && startsWith(inputs.manifest, 'tests/fixtures/arena-package/') }}
       catalog_ref: ${{ needs.guard.outputs.catalog_sha }}
@@ -486,7 +495,7 @@ jobs:
       dockerhub_username: ${{ secrets.dockerhub_username }}
       dockerhub_token: ${{ secrets.dockerhub_token }}
     with:
-      tag: ${{ needs.plan.outputs.tag }}
+      tag: ${{ needs.plan.outputs.image_tag }}
       # Explicit fixture tags need no shared latest alias.
       prerelease: ${{ github.repository == 'serverkraken/reusable-workflows' && startsWith(inputs.manifest, 'tests/fixtures/arena-package/') }}
       catalog_ref: ${{ needs.guard.outputs.catalog_sha }}

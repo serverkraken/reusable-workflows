@@ -3,7 +3,7 @@
 # Die vier Schritte `catalog-ref` aus docker-build.yml (Jobs version, build, merge,
 # post-comment), als gezogene run-Rumpf. Die Eingabe `catalog_ref` bindet den
 # Katalog-Checkout an einen Commit; package.yml setzt sie, damit der geschachtelte
-# Build keinen Code von einem beweglichen Tag ausfuehrt. Leer bleibt alles wie vorher.
+# Build keinen Code von einem beweglichen Tag ausfuehrt. Leer gilt der Workflow-Commit.
 
 setup() {
   BATS_TEST_DIRNAME="$(cd "$(dirname "$BATS_TEST_FILENAME")" && pwd)"
@@ -25,7 +25,7 @@ teardown() {
 
 # $1 = Rumpf-Nummer, $2 = IS_SELF_CI, $3 = INPUT_CATALOG_REF
 run_body() {
-  IS_SELF_CI="$2" SELF_SHA="$SELF" INPUT_CATALOG_REF="$3" GITHUB_OUTPUT="$WORK/out" \
+  WORKFLOW_SHA="$SELF" INPUT_CATALOG_REF="$3" GITHUB_OUTPUT="$WORK/out" \
     bash "$WORK/body$1.sh"
 }
 
@@ -36,7 +36,7 @@ run_body() {
   [ "$status" -ne 0 ]
 }
 
-@test "catalog_ref wins over the floating major and over the self-ci sha" {
+@test "catalog_ref overrides the called workflow SHA" {
   for n in 0 1 2 3; do
     : > "$WORK/out"
     run run_body "$n" false "$SHA"
@@ -49,12 +49,12 @@ run_body() {
   done
 }
 
-@test "an empty catalog_ref keeps the behaviour of before" {
+@test "an empty catalog_ref uses the called workflow SHA everywhere" {
   for n in 0 1 2 3; do
     : > "$WORK/out"
     run run_body "$n" false ""
     [ "$status" -eq 0 ]
-    [ "$(cat "$WORK/out")" = "ref=v5" ]
+    [ "$(cat "$WORK/out")" = "ref=$SELF" ]
     : > "$WORK/out"
     run run_body "$n" true ""
     [ "$status" -eq 0 ]

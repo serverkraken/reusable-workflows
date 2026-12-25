@@ -118,6 +118,7 @@ jobs:
 | `semantic-release.yml`       | release-please + wandernde Major-/Minor-Tags; optional Tags für Go-Untermodule (`submodule_tag_prefixes`) |
 | `docker-build.yml`           | Multi-Arch-Build + Cosign + Attestation + SBOM                 |
 | `docker-promote.yml`         | Geprüfte Image-Digests mit Versions-Tag und latest versehen |
+| `image-ci.yml`               | Umfang für Image-PRs prüfen und gescannte Digests gemeinsam melden |
 | `docker-build-multi.yml`     | Matrix über mehrere Dockerfiles pro Repo                       |
 | `goreleaser.yml`             | goreleaser-Wrapper für CLI-Binary-Releases                     |
 | `helm-publish.yml`           | helm lint + package + OCI-Push nach GHCR                       |
@@ -162,20 +163,13 @@ Der Katalog folgt [Semantic Versioning](https://semver.org/), getrieben von [rel
 | `@v5.0`   | immer das neueste 5.0.x   | `v5`                         |
 | `@v5.0.0` | unveränderlich            | `v5`                         |
 
-**Ein Pin friert die Workflow-Datei ein, nicht alles, was sie ausführt.** 26 Atome
-checken zur Laufzeit den Katalog aus, um Composite-Actions und Skripte unter
-`actions/` und `scripts/` zu laden — und zwar am **schwebenden Major-Tag**, nicht
-an der Version, mit der sie aufgerufen wurden. Ein Aufruf von `@v5.0.0` führt
-also die Workflow-Datei aus 5.0.0 aus, lädt dabei aber die Skripte, auf die `v5`
-gerade zeigt.
-
-Das ist so gewollt: Adopter bekommen Sicherheitsfixes an den Skripten, ohne neu
-pinnen zu müssen, und die Composite-Actions bleiben untereinander zu ihrem Major
-kohärent. Wer eine wirklich unveränderliche Lieferkette braucht — jede
-ausgeführte Zeile an eine Revision gebunden —, bekommt sie mit diesem Pin
-**nicht**; das wäre eine eigene Entscheidung (technisch über
-`github.job_workflow_sha` möglich) mit dem umgekehrten Nachteil, dass ein
-gepinnter Adopter auch fehlerhafte Skripte behält, bis er selbst nachzieht.
+**Katalog-Pin für Workflows und interne Actions.** Bei einem Checkout des
+Katalogs für Composite Actions und Skripte gilt der Commit des aufgerufenen
+Workflows (`job.workflow_sha`). Damit bleiben auch bei einem erneuten Lauf
+Workflow und Hilfsskripte auf demselben Stand. Ein expliziter `catalog_ref`
+in `docker-build` muss eine vollständige Commit-SHA sein. Wer einen Commit
+pinnt, übernimmt Korrekturen durch Aktualisieren dieses Pins. Ältere
+Katalogversionen bis einschließlich v5.7.2 können intern noch `v5` nachladen.
 
 **Breaking Changes** (jede Änderung an der Input-/Output-/Secret-Form eines Atoms) bumpen den Major. Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -1,0 +1,90 @@
+#!/usr/bin/env bats
+
+setup() {
+  export RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
+  for step in select report; do
+    python3 tests/shell/lib/extract-run-body.py .github/workflows/image-ci.yml "$step" > "$RUNNER_TEMP/$step"
+  done
+  cd "$RUNNER_TEMP"
+  export PAIRS='{"first":"scan1","second":"scan2"}' EXTRA='["smoke"]' REQUIRED='["scope","lint"]'
+  export GITHUB_EVENT_NAME=pull_request DRAFT=false PHASE=finish METADATA=true ELIGIBLE=true
+  export BRANCH=main GITHUB_REPOSITORY=org/repo RESULTS
+  RESULTS=$(jq -cn '
+    def image($name): ("sha256:" + ("a"*64)) as $d |
+      {outputs:{digest:$d,digest_ref:("ghcr.io/org/" + $name + "@" + $d),signed:"true"}};
+    {scope:{outputs:{scope:"full"}},lint:{},smoke:{},first:image("first"),second:image("second"),
+     scan1:{outputs:{findings_count:"0"}},scan2:{outputs:{findings_count:"0"}}} | .[].result="success"')
+}
+
+@test "one report includes both verified digests and rejects incomplete or failed results" {
+  bash report
+  for image in first second; do grep -F "ghcr.io/org/$image@sha256:" images.md; done
+  for expr in 'del(.scan2)' '.second.result="failure"' '.smoke.result="cancelled"' '.scan2.outputs.findings_count="1"' \
+      '.lint.result="skipped"' '.first.outputs.digest_ref="ghcr.io/org/test:latest"' 'del(.first.outputs.digest)' \
+      '.first.outputs.digest="sha256:" + ("b"*64)' '.scope.outputs.scope="unknown"'; do
+    run env RESULTS="$(jq "$expr" <<< "$RESULTS")" bash report
+    [ "$status" -ne 0 ]
+  done
+}
+
+@test "draft and metadata scopes require every heavy job to be skipped, never on push" {
+  for scope in draft metadata; do
+    DRAFT=false
+    if [[ "$scope" == draft ]]; then DRAFT=true; fi
+    short=$(jq --arg scope "$scope" '.scope.outputs.scope=$scope |
+        (.first,.second,.scan1,.scan2,.smoke).result="skipped"' <<< "$RESULTS")
+    RESULTS="$short" bash report
+    run env GITHUB_EVENT_NAME=push RESULTS="$short" bash report
+    [ "$status" -ne 0 ]
+    run env RESULTS="$(jq '.smoke.result="failure"' <<< "$short")" bash report
+    [ "$status" -ne 0 ]
+  done
+  run env METADATA=false RESULTS="$short" bash report
+  [ "$status" -ne 0 ]
+}
+
+commit_fixture() {
+  git add CHANGELOG.md .release-please-manifest.json
+  git -c user.email=test@example.com -c user.name=test commit -qm fixture
+}
+
+@test "only a complete two-file bump with verified parent CI may reuse image checks" {
+  git init -q
+  printf '# Changelog\n\n## Previous\n' > CHANGELOG.md
+  echo '{".":"1.0.0"}' > .release-please-manifest.json
+  commit_fixture
+  export BASE
+  BASE=$(git rev-parse HEAD)
+  printf '# Changelog\n\n## [1.0.1](https://github.com/org/repo/compare/v1.0.0...v1.0.1) (2026-01-01)\n\n## Previous\n' > CHANGELOG.md
+  echo '{".":"1.0.1"}' > .release-please-manifest.json
+  commit_fixture
+  cat > gh <<'GH'
+#!/usr/bin/env bash
+if [[ "$*" == *'/jobs?'* ]]; then
+  jq -n --arg status "${STATUS:-success}" '{total_count:5,jobs:(
+    ["image-summary / image-ci","first / merge manifest list","second / merge manifest list",
+    "scan1 / scan","scan2 / scan"] | map({name:.,conclusion:"success"}) | .[4].conclusion=$status)}'
+else
+  jq -n --arg sha "$BASE" '{total_count:1,workflow_runs:[{id:1,head_sha:$sha,head_branch:"main",event:"push",
+    path:".github/workflows/ci.yml",head_repository:{full_name:"org/repo"},status:"completed",conclusion:"success"}]}'
+fi
+GH
+  chmod +x gh
+  export PATH="$PWD:$PATH"
+  python3 -I select
+  [ "$(cat out)" = scope=metadata ]
+  for var in STATUS=skipped STATUS=failure ELIGIBLE=false GITHUB_EVENT_NAME=push; do
+    : > out
+    env "$var" python3 -I select
+    [ "$(cat out)" = scope=full ]
+  done
+  : > out
+  DRAFT=true python3 -I select
+  [ "$(cat out)" = scope=draft ]
+  : > out
+  touch Dockerfile
+  git add Dockerfile
+  git -c user.email=test@example.com -c user.name=test commit -qm mixed --amend
+  python3 -I select
+  [ "$(cat out)" = scope=full ]
+}

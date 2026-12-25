@@ -28,7 +28,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "${{ needs.build-tools.outputs.image_ref }}"
+      image_ref: "${{ needs.build-tools.outputs.digest_ref }}"
       platforms: linux/amd64,linux/arm64
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
@@ -58,7 +58,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "${{ needs.build-tools-debug.outputs.image_ref }}"
+      image_ref: "${{ needs.build-tools-debug.outputs.digest_ref }}"
       platforms: linux/amd64,linux/arm64
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
@@ -88,7 +88,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "${{ needs.build-images-api.outputs.image_ref }}"
+      image_ref: "${{ needs.build-images-api.outputs.digest_ref }}"
       platforms: linux/amd64,linux/arm64
       severity: "CRITICAL"
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
@@ -119,7 +119,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "${{ needs.build-images-worker.outputs.image_ref }}"
+      image_ref: "${{ needs.build-images-worker.outputs.digest_ref }}"
       scanners: "vuln,secret"
       platforms: "linux/amd64"
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}

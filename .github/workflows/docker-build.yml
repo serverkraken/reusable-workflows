@@ -47,6 +47,14 @@ on:
         required: false
         type: string
         default: ''
+      daily_apt_refresh:
+        description: 'Append APT_REFRESH with the UTC build date once for all architectures.'
+        type: boolean
+        default: false
+      post_comment:
+        description: 'Post a build-only PR note. Disable when image-ci reports the whole set.'
+        type: boolean
+        default: true
       sign:
         required: false
         type: boolean
@@ -85,8 +93,7 @@ on:
       catalog_ref:
         description: >-
           Commit (40 hex digits) of the catalog from which the jobs check out
-          their composite actions. Empty = as before: the caller's SHA in the
-          catalog's own CI, the floating major tag `v5` everywhere else. Set by
+          their composite actions. Empty uses the called workflow SHA. Set by
           atoms that pin their own catalog commit (package.yml), so the nested
           build runs no code from a moving tag. Anything but 40 hex digits
           fails the job.
@@ -125,6 +132,12 @@ on:
       image_ref:
         description: 'Pushed image reference with tag.'
         value: ${{ jobs.merge.outputs.image_ref }}
+      signed:
+        description: 'True when the signing step succeeded.'
+        value: ${{ jobs.sign.outputs.signed }}
+      digest_ref:
+        description: 'Immutable image reference for scans, tests and PR reports.'
+        value: ${{ jobs.merge.outputs.digest_ref }}
       digest:
         description: 'Manifest list digest (sha256:...).'
         value: ${{ jobs.merge.outputs.digest }}
@@ -198,6 +211,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      day: ${{ steps.resolve.outputs.day }}
       tag: ${{ steps.resolve.outputs.tag }}
       publish_tag: ${{ steps.resolve.outputs.publish_tag }}
       moving_tag: ${{ steps.resolve.outputs.moving_tag }}
@@ -290,25 +304,18 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v5. See trivy-fs.yml for rationale.
         id: catalog-ref
         env:
-          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
-          SELF_SHA: ${{ github.sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
           INPUT_CATALOG_REF: ${{ inputs.catalog_ref }}
         run: |
-          if [[ -n "$INPUT_CATALOG_REF" ]]; then
-            if [[ ! "$INPUT_CATALOG_REF" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::catalog_ref must be a 40 digit commit hash" >&2
-              exit 1
-            fi
-            echo "ref=$INPUT_CATALOG_REF" >> "$GITHUB_OUTPUT"
-          elif [[ "$IS_SELF_CI" == "true" ]]; then
-            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
-          else
-            # renovate-marker: catalog-major-ref
-            echo "ref=v5" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          ref="${INPUT_CATALOG_REF:-$WORKFLOW_SHA}"
+          if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::catalog_ref must be a 40 digit commit hash" >&2
+            exit 1
           fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Checkout catalog for composite actions
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -339,13 +346,39 @@ jobs:
           DEFER: ${{ inputs.defer_publication }}
           INPUT_IMAGE: ${{ inputs.image_name }}
           DEFAULT_IMAGE: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
           PRE_TAG: ${{ steps.prerelease_tag.outputs.tag_with_sha }}
           PRE_MOVING: ${{ steps.prerelease_tag.outputs.moving_tag }}
           IS_PRE: ${{ inputs.prerelease }}
         run: |
+          set -euo pipefail
           TAG="${INPUT_TAG:-}"
-          if [[ -z "$TAG" ]] && [[ "$IS_PRE" == "true" ]]; then
-            TAG="$PRE_TAG"
+          if [[ "$IS_PRE" == true ]]; then
+            if [[ -z "$TAG" ]]; then
+              # Keep the public sanitizer compatible. Namespace aliases here,
+              # before either the signed or unsigned path can push a tag.
+              if [[ -n "$PR_NUMBER" ]]; then
+                [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+                alias="pr-$PR_NUMBER"
+              else
+                suffix=$(printf %s "$BRANCH" | sha256sum | cut -c1-16)
+                alias="preview-$PRE_MOVING-$suffix"
+              fi
+              if [[ "$DEFAULT_IMAGE" == serverkraken/reusable-workflows ]]; then
+                alias="$alias-$GITHUB_RUN_ID"
+              fi
+              TAG="$alias-${PRE_TAG##*-}"
+              PRE_MOVING="$alias"
+            elif [[ "$TAG" == latest || "$TAG" =~ ^v?[0-9]+([.][0-9]+){0,2}$ ||
+                    "$TAG" =~ ^(sk-scan-|pr-[0-9]+($|-)|preview-|sha256-) ]]; then
+              echo "::error::Reserved prerelease tag"
+              exit 1
+            fi
+          fi
+          if [[ -n "$TAG" && ! "$TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Invalid image tag"
+            exit 1
           fi
           if [[ -z "$TAG" ]]; then
             echo "::error::tag input is empty and prerelease=false; cannot resolve tag"
@@ -364,6 +397,7 @@ jobs:
           # 48952643029). Einmal hier berechnet, Build und Merge lesen es nur.
           ART="${IMG//\//-}-${TAG//[^A-Za-z0-9._-]/-}"
           {
+            echo "day=$(date -u +%F)"
             echo "tag=$TAG"
             echo "publish_tag=$PUBLISH_TAG"
             echo "moving_tag=$PRE_MOVING"
@@ -500,25 +534,18 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v5.
         id: catalog-ref
         env:
-          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
-          SELF_SHA: ${{ github.sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
           INPUT_CATALOG_REF: ${{ inputs.catalog_ref }}
         run: |
-          if [[ -n "$INPUT_CATALOG_REF" ]]; then
-            if [[ ! "$INPUT_CATALOG_REF" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::catalog_ref must be a 40 digit commit hash" >&2
-              exit 1
-            fi
-            echo "ref=$INPUT_CATALOG_REF" >> "$GITHUB_OUTPUT"
-          elif [[ "$IS_SELF_CI" == "true" ]]; then
-            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
-          else
-            # renovate-marker: catalog-major-ref
-            echo "ref=v5" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          ref="${INPUT_CATALOG_REF:-$WORKFLOW_SHA}"
+          if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::catalog_ref must be a 40 digit commit hash" >&2
+            exit 1
           fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Checkout catalog for composite actions
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -612,7 +639,9 @@ jobs:
           context: ${{ steps.paths.outputs.context }}
           file: ${{ steps.paths.outputs.dockerfile }}
           platforms: ${{ matrix.platform }}
-          build-args: ${{ inputs.build_args }}
+          build-args: |
+            ${{ inputs.build_args }}
+            ${{ inputs.daily_apt_refresh && format('APT_REFRESH={0}', needs.version.outputs.day) || '' }}
           # Feste Secret-ID: der Adopter waehlt die Repos, nicht den Namen.
           secrets: ${{ inputs.build_secret_repos != '' && format('github_token={0}', steps.build-secret-token.outputs.token) || '' }}
           outputs: type=image,name=ghcr.io/${{ needs.version.outputs.image_name }},push-by-digest=true,name-canonical=true,push=true
@@ -667,6 +696,7 @@ jobs:
       packages: write
     outputs:
       image_ref: ${{ steps.compose.outputs.image_ref }}
+      digest_ref: ${{ steps.compose.outputs.digest_ref }}
       moving_ref: ${{ steps.compose.outputs.moving_ref }}
       digest: ${{ steps.merge_step.outputs.digest }}
       # Fuer `sign`: der gebaute Commit.
@@ -738,25 +768,18 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v5. See trivy-fs.yml for rationale.
         id: catalog-ref
         env:
-          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
-          SELF_SHA: ${{ github.sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
           INPUT_CATALOG_REF: ${{ inputs.catalog_ref }}
         run: |
-          if [[ -n "$INPUT_CATALOG_REF" ]]; then
-            if [[ ! "$INPUT_CATALOG_REF" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::catalog_ref must be a 40 digit commit hash" >&2
-              exit 1
-            fi
-            echo "ref=$INPUT_CATALOG_REF" >> "$GITHUB_OUTPUT"
-          elif [[ "$IS_SELF_CI" == "true" ]]; then
-            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
-          else
-            # renovate-marker: catalog-major-ref
-            echo "ref=v5" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          ref="${INPUT_CATALOG_REF:-$WORKFLOW_SHA}"
+          if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::catalog_ref must be a 40 digit commit hash" >&2
+            exit 1
           fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Checkout catalog for composite actions
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -881,6 +904,7 @@ jobs:
           TAG: ${{ needs.version.outputs.publish_tag }}
           MOVING: ${{ needs.version.outputs.moving_tag }}
         run: |
+          echo "digest_ref=$IMG@$DIGEST" >> "$GITHUB_OUTPUT"
           if [[ "$DEFER" == true ]]; then
             echo "image_ref=$IMG@$DIGEST" >> "$GITHUB_OUTPUT"
           else
@@ -921,7 +945,10 @@ jobs:
               args+=(-t "$IMG:latest")
             fi
           fi
-          if [[ -n "$MOVING" ]]; then args+=(-t "$IMG:$MOVING"); fi
+          if [[ -n "$MOVING" ]]; then
+            [[ "$IS_PRE" == true && "$MOVING" =~ ^(pr-[0-9]+|preview-[a-z0-9-]+)(-[0-9]+)?$ ]]
+            args+=(-t "$IMG:$MOVING")
+          fi
           if [[ "${#args[@]}" -gt 0 ]]; then
             docker buildx imagetools create "${args[@]}" "$IMG@$DIGEST"
           fi
@@ -995,6 +1022,8 @@ jobs:
         format('-{0}-{1}-{2}', github.run_id, needs.version.outputs.image_name, needs.version.outputs.tag) || '' }}
       queue: max
     name: sign and publish moving tags
+    outputs:
+      signed: ${{ steps.signature.outcome == 'success' }}
     if: inputs.sign || inputs.attest
     needs: [version, merge]
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
@@ -1041,6 +1070,7 @@ jobs:
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
 
       - name: Sign image
+        id: signature
         if: inputs.sign
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
@@ -1131,8 +1161,11 @@ jobs:
         run: *publish-moving
 
   post-comment:
-    if: inputs.prerelease && github.event_name == 'pull_request'
-    needs: [version, merge]
+    if: >-
+      !cancelled() && inputs.post_comment && inputs.prerelease && github.event_name == 'pull_request' &&
+      needs.merge.result == 'success' &&
+      (needs.sign.result == 'success' || (!inputs.sign && !inputs.attest && needs.sign.result == 'skipped'))
+    needs: [version, merge, sign]
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
     timeout-minutes: ${{ inputs.timeout_minutes_merge }}
     permissions:
@@ -1172,25 +1205,18 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # Input catalog_ref (commit): wins. Else Self-CI: caller's SHA. Cross-repo: floating v5.
         id: catalog-ref
         env:
-          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
-          SELF_SHA: ${{ github.sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
           INPUT_CATALOG_REF: ${{ inputs.catalog_ref }}
         run: |
-          if [[ -n "$INPUT_CATALOG_REF" ]]; then
-            if [[ ! "$INPUT_CATALOG_REF" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::catalog_ref must be a 40 digit commit hash" >&2
-              exit 1
-            fi
-            echo "ref=$INPUT_CATALOG_REF" >> "$GITHUB_OUTPUT"
-          elif [[ "$IS_SELF_CI" == "true" ]]; then
-            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
-          else
-            # renovate-marker: catalog-major-ref
-            echo "ref=v5" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          ref="${INPUT_CATALOG_REF:-$WORKFLOW_SHA}"
+          if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::catalog_ref must be a 40 digit commit hash" >&2
+            exit 1
           fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: serverkraken/reusable-workflows
@@ -1200,5 +1226,6 @@ jobs:
       - name: Post PR comment
         uses: ./.catalog/actions/post-prerelease-comment
         with:
-          image_ref: ghcr.io/${{ needs.version.outputs.image_name }}:${{ needs.version.outputs.tag }}
+          image_ref: ${{ needs.merge.outputs.digest_ref }}
+          commit_sha: ${{ github.event.pull_request.head.sha }}
           pr_number: ${{ github.event.pull_request.number }}

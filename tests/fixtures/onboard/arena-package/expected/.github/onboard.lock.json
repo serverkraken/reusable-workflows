@@ -7,7 +7,7 @@
   },
   "files": {
     ".github/workflows/ci.yml": "sha256:682742b8f71f9ba98b92e63a157e733e2b445f6afc6c6c4ec135868a92b99318",
-    ".github/workflows/release.yml": "sha256:5d0bca3452459f7afaf91290307133a88e02f79b1c3c60a6076fd8ac7248157a",
+    ".github/workflows/release.yml": "sha256:82069421d325d0664318d671cde6581712de49f74c67452e700cf2186fabf824",
     ".github/workflows/prerelease.yml": "sha256:6168c2ca745ecf357a665273f0628a825cd336b2c7da54beaa22e7a767134e35",
     "release-please-config.json": "sha256:212838d67a1e55fee203df227ec7d35e4a2d067450f6d0452c588f27f31645b4",
     ".release-please-manifest.json": "sha256:b9c66e0126774ab9fa34536f15972438356e7035724a2c0f0ca3b125967e6399",
