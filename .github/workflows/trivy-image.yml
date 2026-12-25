@@ -50,7 +50,7 @@ on:
         type: string
         default: '["self-hosted","Linux"]'
       timeout_minutes:
-        description: 'Job timeout in minutes.'
+        description: 'Total job timeout in minutes. Also sets the Trivy image scan deadline.'
         required: false
         type: number
         default: 20
@@ -173,9 +173,12 @@ jobs:
           SEVERITY: ${{ inputs.severity }}
           IGNORE_UNFIXED: ${{ inputs.ignore_unfixed }}
           PLATFORMS: ${{ inputs.platforms }}
+          TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         run: |
           set -euo pipefail
-          args=(--scanners "$SCANNERS" --severity "$SEVERITY" --exit-code 0)
+          # GitHub enforces one shared deadline across setup, all platforms and retries.
+          # Avoid an earlier, independent timeout inside Trivy on large images.
+          args=(--timeout "${TIMEOUT_MINUTES}m" --scanners "$SCANNERS" --severity "$SEVERITY" --exit-code 0)
           [[ "$IGNORE_UNFIXED" == true ]] && args+=(--ignore-unfixed)
           while IFS= read -r line; do
             [[ -z "$line" ]] || args+=(--skip-dirs "$line" --skip-files "$line")
