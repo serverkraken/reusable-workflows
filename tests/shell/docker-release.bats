@@ -189,3 +189,19 @@ STUB
   bash "$RUNNER_TEMP/plan"
   grep -F 'ghcr.io/test/one@' "$RUNNER_TEMP/promote.tsv"
 }
+
+@test "package fixtures retain SemVer metadata but build only isolated preview tags" {
+  python3 tests/shell/lib/extract-run-body.py .github/workflows/package.yml resolve > "$RUNNER_TEMP/package"
+  python3 tests/shell/lib/extract-run-body.py .github/workflows/docker-build.yml resolve > "$RUNNER_TEMP/resolve"
+  export REPOSITORY=serverkraken/reusable-workflows MANIFEST=tests/fixtures/arena-package/package.yaml
+  export INPUT_PREFIX=serverkraken/reusable-workflows/test-package-key GAME=example INPUT_TAG=v0.0.12345
+  bash "$RUNNER_TEMP/package"
+  grep -qx 'tag=v0.0.12345' "$GITHUB_OUTPUT"
+  grep -qx 'image_tag=fixture-v0.0.12345' "$GITHUB_OUTPUT"
+  [ "$(grep -Fc 'tag: ${{ needs.plan.outputs.image_tag }}' .github/workflows/package.yml)" = 2 ]
+  DEFAULT_IMAGE="$INPUT_PREFIX/game" INPUT_IMAGE='' IS_PRE=true PRE_MOVING='' INPUT_TAG=fixture-v0.0.12345 bash "$RUNNER_TEMP/resolve"
+  grep -qx 'publish_tag=fixture-v0.0.12345' "$GITHUB_OUTPUT"
+  : > "$GITHUB_OUTPUT"
+  REPOSITORY=org/game bash "$RUNNER_TEMP/package"
+  grep -qx 'image_tag=v0.0.12345' "$GITHUB_OUTPUT"
+}
