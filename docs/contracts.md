@@ -1172,6 +1172,9 @@ keines ist.
 
 A transient read failure on an immutable sha256 reference permits one retry per
 platform. Tags, conversion errors and vulnerability decisions are never retried.
+Each Trivy invocation receives the configured timeout. The GitHub job still
+enforces a single total budget for setup, all platforms, retries and reporting.
+An analysis timeout fails the scan and does not trigger a retry.
 
 | Kind    | Name              | Type    | Required | Default                      | Description |
 |---------|-------------------|---------|----------|------------------------------|-------------|
