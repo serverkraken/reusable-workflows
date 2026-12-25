@@ -1,0 +1,243 @@
+# Summary convention: docs/conventions/step-summary.md
+# Stable interface for PR image builds. Never run repository code with write permissions.
+name: image-ci
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: string
+        default: '["self-hosted","Linux","low-performance"]'
+      timeout_minutes:
+        type: number
+        default: 5
+      phase:
+        type: string
+        required: true
+        description: 'select, finish or comment (external gate).'
+      pairs:
+        type: string
+        required: true
+        description: 'JSON map of build IDs to scan IDs.'
+      results:
+        type: string
+        default: '{}'
+      required:
+        type: string
+        default: '[]'
+      extra:
+        type: string
+        default: '[]'
+      metadata:
+        type: boolean
+        default: false
+    outputs:
+      scope:
+        value: ${{ jobs.gate.outputs.scope }}
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+  pull-requests: write
+
+jobs:
+  gate:
+    name: image-ci
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    outputs:
+      scope: ${{ steps.select.outputs.scope }}
+    steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          trimmed="${RUNS_ON//[[:space:]]/}"
+          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
+            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
+            exit 1
+          fi
+      - name: Mark this revision pending
+        if: inputs.phase == 'select' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f context=image-ci \
+            -f state=pending -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: >-
+          inputs.phase == 'select' && inputs.metadata && github.event_name == 'pull_request' &&
+          !github.event.pull_request.draft && startsWith(github.head_ref, 'release-please--') &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        id: checkout
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select the smallest verified scope
+        id: select
+        if: inputs.phase == 'select'
+        shell: python3 -I {0}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          ELIGIBLE: ${{ steps.checkout.outcome == 'success' }}
+          GH_TOKEN: ${{ github.token }}
+          PAIRS: ${{ inputs.pairs }}
+        run: |
+          import json, os, re, subprocess
+          from urllib.parse import urlencode
+
+          def read(*args):
+              return subprocess.check_output(args)
+
+          def version(raw):
+              pattern = rb'\s*\{\s*"\."\s*:\s*"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"\s*\}\s*'
+              return tuple(map(int, re.fullmatch(pattern, raw).groups()))
+
+          def verified_metadata():
+              base, repo, branch = (os.environ[k] for k in ("BASE", "GITHUB_REPOSITORY", "BRANCH"))
+              if not re.fullmatch("[0-9a-f]{40}", base) or read("git", "rev-parse", "HEAD^1").decode().strip() != base:
+                  return False
+              manifest, changelog = ".release-please-manifest.json", "CHANGELOG.md"
+              if read("git", "diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--") != b"M\0.release-please-manifest.json\0M\0CHANGELOG.md\0":
+                  return False
+              for ref in (base, "HEAD"):
+                  modes = read("git", "ls-tree", ref, "--", manifest, changelog).splitlines()
+                  if len(modes) != 2 or not all(row.startswith(b"100644 blob ") for row in modes):
+                      return False
+              old, new = (version(read("git", "show", f"{ref}:{manifest}")) for ref in (base, "HEAD"))
+              x, y, z = old
+              if new not in ((x, y, z+1), (x, y+1, 0), (x+1, 0, 0)):
+                  return False
+              before, after = (".".join(map(str, v)) for v in (old, new))
+              previous, current = (read("git", "show", f"{ref}:{changelog}").decode() for ref in (base, "HEAD"))
+              header = "# Changelog\n\n"
+              expected = f"## [{after}](https://github.com/{repo}/compare/v{before}...v{after}) ("
+              if not (previous.startswith(header + "## ") and current.startswith(header + expected)
+                      and current.endswith(previous[len(header):])):
+                  return False
+              query = urlencode(dict(event="push", branch=branch, head_sha=base))
+              runs = json.loads(read("gh", "api", f"repos/{repo}/actions/workflows/ci.yml/runs?{query}"))
+              if runs["total_count"] != 1:
+                  return False
+              run, = runs["workflow_runs"]
+              if not (run["head_sha"] == base and run["head_branch"] == branch and run["event"] == "push"
+                      and run["path"] == ".github/workflows/ci.yml" and run["head_repository"]["full_name"] == repo
+                      and run["status"] == "completed" and run["conclusion"] == "success"):
+                  return False
+              jobs = json.loads(read("gh", "api", f"repos/{repo}/actions/runs/{int(run['id'])}/jobs?per_page=100"))
+              pairs = json.loads(os.environ["PAIRS"])
+              names = ["image-summary / image-ci"]
+              for build, scan in pairs.items():
+                  names.extend([build + " / merge manifest list", scan + " / scan"])
+              return bool(pairs) and jobs["total_count"] == len(jobs["jobs"]) and all(
+                  [j["conclusion"] for j in jobs["jobs"] if j["name"] == name] == ["success"]
+                  for name in names)
+
+          scope = "full"
+          if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+              if os.environ["DRAFT"] == "true":
+                  scope = "draft"
+              elif os.environ["ELIGIBLE"] == "true":
+                  try:
+                      if verified_metadata():
+                          scope = "metadata"
+                  except (AttributeError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+                      print("Metadata not verified. Running the full suite.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("scope=" + scope, file=out)
+
+      - name: Verify the complete job set and collect immutable image references
+        id: report
+        if: inputs.phase != 'select'
+        env:
+          PAIRS: ${{ inputs.pairs }}
+          RESULTS: ${{ inputs.results }}
+          REQUIRED: ${{ inputs.required }}
+          EXTRA: ${{ inputs.extra }}
+          PHASE: ${{ inputs.phase }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          METADATA: ${{ inputs.metadata }}
+        run: |
+          set -euo pipefail
+          [[ "$PHASE" == finish || "$PHASE" == comment ]]
+          jq -er --argjson pairs "$PAIRS" --argjson light "$REQUIRED" --argjson extra "$EXTRA" \
+            --arg phase "$PHASE" --arg draft "$DRAFT" --arg event "$GITHUB_EVENT_NAME" --arg meta "$METADATA" '
+            . as $jobs |
+            (if $phase == "finish" then .scope.outputs.scope else "full" end) as $scope |
+            (($pairs | keys) + [$pairs[]] + $extra) as $heavy |
+            ($light + $heavy) as $expected |
+            if ($pairs | type != "object" or length == 0) or
+               ($light | type != "array") or ($extra | type != "array") or
+               ($expected | sort) != ($jobs | keys) or
+               ($phase == "finish" and ($light | index("scope") == null)) or
+               any($light[]; $jobs[.].result != "success")
+            then error("incomplete or failed CI dependencies") else . end |
+            if $event == "pull_request" and $draft == "true" then
+              if $scope != "draft" then error("draft scope mismatch") else . end
+            elif $scope != "full" and ($event != "pull_request" or $scope != "metadata" or $meta != "true")
+            then error("unexpected CI scope") else . end |
+            if $scope != "full" then
+              if all($heavy[]; $jobs[.].result == "skipped") then $scope else error("unexpected image jobs") end
+            elif any($heavy[]; $jobs[.].result != "success") then error("failed image checks")
+            else $pairs | to_entries[] |
+              $jobs[.key].outputs as $build | $jobs[.value].outputs as $scan |
+              if (($build.digest_ref // "") | test("^ghcr[.]io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$")) and
+                 (($build.digest // "") | test("^sha256:[a-f0-9]{64}$")) and
+                 ($build.digest_ref | endswith("@" + $build.digest)) and
+                 ($scan.findings_count == "0")
+              then "• `" + $build.digest_ref + "` · " +
+                   (if $build.signed == "true" then "signed" else "unsigned" end) + " · Trivy passed"
+              else error("missing digest, scan result or outstanding findings") end
+            end' <<< "$RESULTS" > "$RUNNER_TEMP/images.md"
+
+      - name: Publish one PR report after all checks
+        if: >-
+          inputs.phase != 'select' && github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+          (inputs.phase == 'comment' || fromJSON(inputs.results).scope.outputs.scope == 'full')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/pulls/$PR" | jq -e --arg sha "$SHA" '.head.sha == $sha and .draft == false and .state == "open"' >/dev/null
+          marker='<!-- prerelease-image-comment -->'
+          id=$(gh api --paginate --slurp "$api/issues/$PR/comments?per_page=100" | jq -r --arg marker "$marker" '
+            [ .[][] | select(.user.login == "github-actions[bot]" and (.body | contains($marker))) ][0].id // empty')
+          endpoint="$api/issues/$PR/comments"
+          method=POST
+          if [[ -n "$id" ]]; then endpoint="$api/issues/comments/$id"; method=PATCH; fi
+          body=$(printf '%s\n**Verified images for %s**\n\n%s' "$marker" "$SHA" "$(cat "$RUNNER_TEMP/images.md")")
+          gh api --silent --method "$method" "$endpoint" -f body="$body"
+
+      - name: Close the PR status only after the selected checks
+        if: always() && !cancelled() && inputs.phase == 'finish' && github.event_name == 'pull_request' && !github.event.pull_request.draft
+        env:
+          SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ job.status }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f context=image-ci \
+            -f state="$STATE" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Summary
+        if: always()
+        env:
+          PHASE: ${{ inputs.phase }}
+          SCOPE: ${{ steps.select.outputs.scope }}
+          STATE: ${{ job.status }}
+        run: |
+          {
+            echo "## image-ci"
+            echo "Phase $PHASE · $SCOPE · $STATE"
+            if [[ -s "$RUNNER_TEMP/images.md" ]]; then cat "$RUNNER_TEMP/images.md"; fi
+          } >> "$GITHUB_STEP_SUMMARY"

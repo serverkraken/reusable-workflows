@@ -62,16 +62,17 @@ jobs:
              elif $jobs["release-please"].result != "success" then error("release-please failed")
              else (($jobs["release-please"].outputs.paths_released // "[]") | fromjson)
              end) as $released |
+            if ($released | type != "array" or any(.[]; type != "string" or length == 0))
+            then error("invalid release paths") else . end |
             [$builds | to_entries[] |
               .key as $id | .value as $path |
               $jobs[$id] as $build |
               (if $single then "trivy-image" else ($scans[$id] // ($id | sub("^docker-build"; "scan"))) end) as $scan_id |
               if $id == $scan_id then error("scan job must be distinct from build") else . end |
               $jobs[$scan_id] as $scan |
-              if $build.result == "skipped" and $scan.result == "skipped" and
-                 ($released | index($path) == null) and
-                 ($path != "." or $jobs["release-please"].outputs.release_created != "true")
-              then empty
+              if ($released | index($path) == null)
+              then if $build.result == "skipped" and $scan.result == "skipped" then empty
+                   else error("unexpected build or scan outside release scope: " + $id) end
               elif $build.result != "success" or $scan.result != "success" then error("missing successful build or scan for " + $id)
               else $build.outputs |
                 if (.digest | test("^sha256:[a-f0-9]{64}$")) and

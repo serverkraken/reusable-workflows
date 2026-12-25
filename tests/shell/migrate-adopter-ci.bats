@@ -122,3 +122,19 @@ YAML
   [ "$(yq '.jobs.promote.needs[-1]' "$release")" = scan ]
   [ "$(yq '.jobs.chart.needs[-1]' "$release")" = promote ]
 }
+
+@test "upgrade the previous v5 release guard without weakening origin, branch or result" {
+  python3 "$tool" . > plan
+  git apply plan
+  cp "$release" expected
+  sed -i.bak 's/github.event.workflow_run.head_branch == github.event.repository.default_branch/github.event.workflow_run.head_sha == github.sha/' "$release"
+  python3 "$tool" . > upgrade
+  [ -s upgrade ]
+  git apply upgrade
+  cmp "$release" expected
+  for condition in 'head_repository.full_name' 'conclusion' 'workflow_run.event'; do
+    sed "/$condition/d" "$release.bak" > "$release"
+    run python3 "$tool" .
+    [ "$status" -ne 0 ]
+  done
+}

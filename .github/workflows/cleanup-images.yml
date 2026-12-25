@@ -49,6 +49,7 @@ jobs:
       # gueltiges JSON und kommt hier an.
       # Hintergrund und der gemessene Lauf: tests/conventions/check-runs-on-guard.py
       - name: Reject an empty runs_on
+        id: labels
         # Fest auf den Workspace: der Waechter laeuft VOR dem Checkout, und ein
         # Job-Ebene `defaults.run.working-directory` (goreleaser.yml) zeigt auf
         # ein Verzeichnis, das es dann noch nicht gibt. Ohne diese Zeile
@@ -160,11 +161,12 @@ jobs:
           # nachdem die uebrigen IDs feststehen.
           # Ein Muster für alle Signatur-/Bundle-Stellen dieses Schritts.
           FB_RE='^sha256-(?<h>[0-9a-f]{64})(\.(sig|att|sbom))?$'
-          BASE_IDS=$(jq -r --arg cutoff "$CUTOFF" --arg fb "$FB_RE" '
+          STABLE_RE='^v?[0-9]+[.][0-9]+[.][0-9]+$'
+          BASE_IDS=$(jq -r --arg stable "$STABLE_RE" --arg cutoff "$CUTOFF" --arg fb "$FB_RE" '
                 .[] |
                 select(.metadata.container.tags // [] | length > 0) |
                 select(
-                  (.metadata.container.tags | map(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | any) | not
+                  (.metadata.container.tags | any(. == "latest" or test($stable))) | not
                 ) |
                 select(
                   (.metadata.container.tags | map(test($fb)) | any) | not
@@ -190,14 +192,16 @@ jobs:
           # costs an outage.
           # Keine Fallback-Ausnahme hier: ein sha256-Signatur-Tag liegt nie auf dem
           # Digest eines Release-Images, nur auf Signatur- oder Referrer-Manifesten.
-          STABLE_IDS=$(jq -r --argjson keep "$KEEP" '
-                [ .[]
-                  | select(.metadata.container.tags // [] | length > 0)
-                  | select(.metadata.container.tags | map(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | any)
+          # A backfill can be newer than the highest version. Rank each
+          # digest once by its highest numeric version and always keep latest.
+          STABLE_IDS=$(jq -r --argjson keep "$KEEP" --arg stable "$STABLE_RE" '
+                [ .[] | .rank = ([.metadata.container.tags[]? | select(test($stable))
+                    | ltrimstr("v") | split(".") | map(tonumber)] | max)
+                  | select(.rank != null)
                 ]
-                | sort_by(.created_at) | reverse
-                | .[$keep:]
-                | .[].id
+                | sort_by(.rank, .created_at) | reverse
+                | .[$keep:][] | select(.metadata.container.tags | index("latest") == null)
+                | .id
               ' "$versions" \
             | paste -sd, -)
           echo "Stable versions over the keep threshold: ${STABLE_IDS:-<none>}"
@@ -245,6 +249,7 @@ jobs:
                 ($doomed | split(",") | map(select(length > 0))) as $gone
                 | . as $all
                 | .[]
+                | select((.metadata.container.tags // []) | index("latest") == null)
                 | select((.metadata.container.tags // []) | map(test($fb)) | any)
                 | [ (.metadata.container.tags // [])[] | select(test($fb)) | capture($fb).h ] as $hs
                 | [ $hs[] | . as $h

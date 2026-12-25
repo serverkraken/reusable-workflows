@@ -144,7 +144,23 @@ def migrate(path, source, release, branch):
                 for j in jobs.values()
                 if atom(j) == "docker-build.yml"
             ):
-                return source
+                old = "github.event.workflow_run.head_sha == github.sha"
+                if old not in source:
+                    return source
+                job = jobs["release-please"]
+                require(atom(job) == "semantic-release.yml" and job["uses"].endswith("@v5"),
+                        "update the immutable release pin first")
+                require(old in job.get("if", "") and source.count(old) == 1
+                        and "github.event.workflow_run.head_repository.full_name == github.repository" in job["if"]
+                        and "github.event.workflow_run.event == 'push'" in job["if"]
+                        and "github.event.workflow_run.conclusion == 'success'" in job["if"]
+                        and w["on"]["workflow_run"]["branches"] == [branch],
+                        "review custom release guard")
+                require(all(j.get("with", {}).get("ref") for j in jobs.values()
+                            if atom(j) == "docker-build.yml"), "missing release ref")
+                updated = source.replace(old, "github.event.workflow_run.head_branch == github.event.repository.default_branch")
+                require("github.sha" not in updated, "review downstream use of github.sha")
+                return updated
             raise ValueError("partially migrated release")
         require(atom(jobs["release-please"]) == "semantic-release.yml")
         require(w["on"]["push"]["branches"] == [branch])
@@ -163,7 +179,7 @@ def migrate(path, source, release, branch):
             guard = """(github.event_name == 'workflow_run' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
-       github.event.workflow_run.head_sha == github.sha &&
+       github.event.workflow_run.head_branch == github.event.repository.default_branch &&
        github.event.workflow_run.conclusion == 'success')"""
             if "workflow_dispatch" not in w["on"]:
                 require("if" not in j, "custom release guard")
@@ -189,7 +205,7 @@ def migrate(path, source, release, branch):
         if atom(j) != "trivy-image.yml" or not builds:
             continue
         matched = re.fullmatch(
-            r"\$\{\{\s*needs\.([\w-]+)\.outputs\.image_ref\s*\}\}",
+            r"\$\{\{\s*needs\.([\w-]+)\.outputs\.(?:image_ref|digest_ref)\s*\}\}",
             j["with"]["image_ref"],
         )
         require(matched and matched[1] in builds)
@@ -368,7 +384,7 @@ def migrate(path, source, release, branch):
             )
         )
         require(
-            "github.event.workflow_run.head_sha == github.sha"
+            "github.event.workflow_run.head_branch == github.event.repository.default_branch"
             in w2["jobs"]["release-please"]["if"]
         )
         require(atom(w2["jobs"]["promote"]) == "docker-promote.yml")

@@ -114,3 +114,34 @@ STUB
     jq -e '.runs[0].tool.driver.name=="Trivy"' "trivy-fs-sarif-$slug"
   done
 }
+
+@test "only retry a transient pull once for the exact same digest and discard partial output" {
+  export PLATFORMS=linux/amd64 IMAGE="ghcr.io/org/app@sha256:$(printf 'a%.0s' {1..64})"
+  mv trivy actual
+  printf '#!/usr/bin/env bash\nexit 0\n' > sleep
+  cat > trivy <<'STUB'
+#!/usr/bin/env bash
+if [[ $1 == image ]]; then
+  echo "${!#}" >> attempts
+  if [[ ! -e attempted || -n "$ALWAYS" ]]; then
+    touch attempted trivy-image-linux-amd64.json
+    echo "$CAUSE" >&2
+    exit 21
+  fi
+  [[ ! -e trivy-image-linux-amd64.json ]] || exit 8
+fi
+exec actual "$@"
+STUB
+  chmod +x trivy sleep
+  export CAUSE='stream error: PROTOCOL_ERROR received from peer'
+  bash image.sh
+  [ "$(grep -cFx "$IMAGE" attempts)" = 2 ]
+  for mode in 'ALWAYS=1' 'IMAGE=ghcr.io/org/app:tag' 'CAUSE=unauthorized' 'CAUSE=unknown error'; do
+    rm -f attempted attempts
+    run env "$mode" bash image.sh
+    [ "$status" = 21 ]
+    expected=1
+    if [[ $mode == ALWAYS* ]]; then expected=2; fi
+    [ "$(wc -l < attempts)" -eq "$expected" ]
+  done
+}

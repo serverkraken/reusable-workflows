@@ -28,7 +28,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "${{ needs.build-repo.outputs.image_ref }}"
+      image_ref: "${{ needs.build-repo.outputs.digest_ref }}"
       platforms: linux/amd64,linux/arm64
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
@@ -58,7 +58,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "${{ needs.build-repo-dev.outputs.image_ref }}"
+      image_ref: "${{ needs.build-repo-dev.outputs.digest_ref }}"
       platforms: linux/amd64,linux/arm64
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
@@ -88,7 +88,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "${{ needs.build-repo-worker.outputs.image_ref }}"
+      image_ref: "${{ needs.build-repo-worker.outputs.digest_ref }}"
       platforms: linux/amd64,linux/arm64
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}

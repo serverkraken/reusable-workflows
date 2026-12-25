@@ -249,3 +249,21 @@ kept() {
   if_line="$(grep -A10 'name: Delete signature' "$wf" | grep -m1 'if:')"
   [[ "$if_line" == *"if: steps.stale.outputs.fallback_ids != ''" ]]
 }
+
+@test "numeric retention ignores backfill time and always protects latest including fallback aliases" {
+  fixture \
+    "$(ver 1 "sha256:$(hex a)" '["2.10.0"]' 45)" \
+    "$(ver 2 "sha256:$(hex b)" '["v2.9.0"]' 20)" \
+    "$(ver 3 "sha256:$(hex c)" '["v2.0.0","latest"]' 40)"
+  KEEP=1 run_body
+  [ "$(output_of stable_ids)" = 2 ]
+  [ -z "$(output_of ids)" ]
+  : > "$WORK/out"
+  fixture "$(ver 4 "sha256:$(hex d)" "[\"latest\",\"sha256-$(hex a).sig\"]" 40)"
+  run_body
+  kept 4
+  : > "$WORK/out"
+  fixture "$(ver 5 "sha256:$(hex e)" '["latest","sk-scan-x"]' 40)"
+  run_body
+  kept 5
+}

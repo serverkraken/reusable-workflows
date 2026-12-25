@@ -183,8 +183,22 @@ jobs:
           # Name des Artefakts: eindeutig je Aufruf im selben Lauf.
           echo "artifact=npm-publish-${WORKDIR//[^A-Za-z0-9]/_}" >> "$GITHUB_OUTPUT"
 
+      - name: Bind a delayed release to the verified push
+        id: source
+        if: github.event_name == 'workflow_run'
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          sha=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" '
+            .workflow_run | select(.event == "push" and .head_repository.full_name == $repo and
+              .head_branch == $branch and .status == "completed" and .conclusion == "success")
+            | .head_sha | select(test("^[a-f0-9]{40}$"))' "$GITHUB_EVENT_PATH")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
+          ref: ${{ steps.source.outputs.sha || github.sha }}
           persist-credentials: false
 
       # Das Verzeichnis muss im Checkout liegen und auch nach Aufloesung von

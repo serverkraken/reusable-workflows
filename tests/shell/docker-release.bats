@@ -148,3 +148,44 @@ STUB
   [ "$status" -ne 0 ]
   [ ! -s "$RUNNER_TEMP/calls" ]
 }
+
+@test "out-of-scope successful builds never enter the promotion plan" {
+  for paths in '["one"]' '[]' '"one"' 'null'; do
+    changed=$(jq -c --arg paths "$paths" '.["release-please"].outputs.paths_released=$paths' <<< "$RESULTS")
+    run env RESULTS="$changed" bash "$RUNNER_TEMP/plan"
+    [ "$status" -ne 0 ]
+    [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+  done
+}
+
+@test "automatic previews isolate PRs, sanitized collisions and reserved aliases" {
+  python3 tests/shell/lib/extract-run-body.py .github/workflows/docker-build.yml resolve > "$RUNNER_TEMP/resolve"
+  export DEFAULT_IMAGE=org/app INPUT_IMAGE='' IS_PRE=true PR_NUMBER='' INPUT_TAG='' DEFER=false
+  for BRANCH in latest feat/foo feat-foo; do
+    export BRANCH PRE_TAG PRE_MOVING
+    tags=$(bash actions/compute-prerelease-tag/sanitize.sh "$BRANCH" 1234567)
+    PRE_TAG=$(sed -n 's/^tag_with_sha=//p' <<< "$tags")
+    PRE_MOVING=$(sed -n 's/^moving_tag=//p' <<< "$tags")
+    bash "$RUNNER_TEMP/resolve"
+  done
+  [ "$(sed -n '/^moving_tag=preview-/p' "$GITHUB_OUTPUT" | sort -u | wc -l)" -eq 3 ]
+  PR_NUMBER=42 bash "$RUNNER_TEMP/resolve"
+  grep -qx 'moving_tag=pr-42' "$GITHUB_OUTPUT"
+  grep -qx 'tag=pr-42-1234567' "$GITHUB_OUTPUT"
+  for reserved in latest v2 1.2 v1.2.3 1.2.3 sk-scan-test pr-42 preview-foo; do
+    run env INPUT_TAG="$reserved" bash "$RUNNER_TEMP/resolve"
+    [ "$status" -ne 0 ]
+  done
+  INPUT_TAG=nightly PRE_MOVING='' bash "$RUNNER_TEMP/resolve"
+}
+
+@test "an explicitly empty release list cannot be bypassed by release_created" {
+  export COMPONENTS='{"docker-build-one":"."}'
+  RESULTS=$(jq -c '.["release-please"].outputs={release_created:"true",paths_released:"[]"}' <<< "$RESULTS")
+  run bash "$RUNNER_TEMP/plan"
+  [ "$status" -ne 0 ]
+  [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+  RESULTS=$(jq -c '.["release-please"].outputs.paths_released="[\".\"]"' <<< "$RESULTS")
+  bash "$RUNNER_TEMP/plan"
+  grep -F 'ghcr.io/test/one@' "$RUNNER_TEMP/promote.tsv"
+}

@@ -38,7 +38,7 @@ def verify(jobs, defaults, require_all=True):
         if atom(scan) != SCAN or not builds:
             continue
         ref = scan.get("with", {}).get("image_ref", "")
-        match = re.fullmatch(r"\$\{\{\s*needs\.([\w-]+)\.outputs\.image_ref\s*\}\}", ref)
+        match = re.fullmatch(r"\$\{\{\s*needs\.([\w-]+)\.outputs\.(?:image_ref|digest_ref)\s*\}\}", ref)
         needs = scan.get("needs", [])
         if isinstance(needs, str):
             needs = [needs]

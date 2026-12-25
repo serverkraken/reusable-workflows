@@ -126,7 +126,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "{{ printf "${{ needs.build%s%s.outputs.image_ref }}" $suffix $imgSuffix }}"
+      image_ref: "{{ printf "${{ needs.build%s%s.outputs.digest_ref }}" $suffix $imgSuffix }}"
     {{- if (index $df "scanners") }}
       scanners: "{{ index $df "scanners" }}"
     {{- end }}
