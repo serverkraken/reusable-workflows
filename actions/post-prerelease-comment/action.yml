@@ -27,19 +27,31 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Key the build note by repository path, independently of tag or digest
+      id: marker
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image_ref }}
+      run: |
+        set -euo pipefail
+        path="${IMAGE%@*}"
+        if [[ "${path##*/}" == *:* ]]; then path="${path%:*}"; fi
+        printf 'key=%s\n' "$(printf %s "$path" | sha256sum | cut -c1-24)" >> "$GITHUB_OUTPUT"
+
     - name: Find existing comment
       id: find
       uses: peter-evans/find-comment@b30e6a3c0ed37e7c023ccd3f1db5c6c0b0c23aad # v4
       with:
         issue-number: ${{ inputs.pr_number }}
         comment-author: 'github-actions[bot]'
-        body-includes: '<!-- prerelease-image-comment -->'
+        body-includes: '<!-- prerelease-build-${{ steps.marker.outputs.key }} -->'
         token: ${{ inputs.github_token }}
 
     - name: Compose body
       id: body
       shell: bash
       env:
+        MARKER: ${{ steps.marker.outputs.key }}
         IMAGE_REF: ${{ inputs.image_ref }}
         TRIVY_STATUS: ${{ inputs.trivy_status }}
         COMMIT_SHA: ${{ inputs.commit_sha }}
@@ -53,8 +65,8 @@ runs:
           SHORT_SHA=$(printf '%s' "$IMAGE_REF" | rev | cut -d- -f1 | rev | cut -c1-7)
         fi
         BODY=$(cat <<EOF
-        <!-- prerelease-image-comment -->
-        **Prerelease image ready**
+        <!-- prerelease-build-$MARKER -->
+        **Image built** — see the workflow for the scan result.
 
         \`\`\`
         docker pull $IMAGE_REF

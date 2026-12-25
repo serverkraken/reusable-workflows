@@ -62,7 +62,7 @@ collide on the same key and the workflow fails rather than guessing.
 |---------|------------------------|--------|----------|-----------------------------|-------------|
 | input   | `package_name`         | string | no       | `''`                                  | GHCR package name. Empty → the workflow falls back to `${{ github.event.repository.name }}`. |
 | input   | `keep_stable_versions` | number | no       | `10`                        | Min count of semver (`v*.*.*`) versions to keep |
-| input   | `prerelease_age_days`  | number | no       | `14`                        | Delete non-semver tags older than N days |
+| input   | `prerelease_age_days`  | number | no       | `14`                        | Delete non-semver tags older than N days. Never delete a version carrying latest. Stable tags with or without v rank by numeric version |
 | input   | `runs_on`              | string | no       | `'["self-hosted","Linux"]'` | JSON-encoded runner labels |
 | input | `timeout_minutes` | number | no | `15` | Job timeout in minutes (since v4.33.0). |
 
@@ -130,7 +130,7 @@ with:
 | Kind    | Name            | Type    | Required | Default                                        | Description |
 |---------|-----------------|---------|----------|------------------------------------------------|-------------|
 | input   | `tag`           | string  | no       | `''`                                           | Image tag; empty → auto-compute when `prerelease=true` |
-| input   | `prerelease`    | boolean | no       | `false`                                        | Skip `:latest`, auto-compute tag if `tag` is empty |
+| input   | `prerelease`    | boolean | no       | `false`                                        | Reserve latest, version and internal tags. Automatic aliases are `pr-<number>` or `preview-<slug>-<branch hash>`, with the short SHA appended to the build tag |
 | input   | `image_name`    | string  | no       | `''`                                           | Image name (owner/repo). Empty → the workflow falls back to `${{ github.repository }}`. |
 | input   | `defer_publication` | boolean | no | `false` | Stage a non-prerelease image under a run-specific tag. Return its immutable digest reference and withhold the release tag and latest until promotion. |
 | input   | `dockerfile`    | string  | no       | `'./Dockerfile'`                               | Path to Dockerfile inside the checked-out repository, relative to its root |
@@ -146,7 +146,11 @@ with:
 | input   | `timeout_minutes_build` | number | no | `60` | Timeout per per-arch build job (since v4.33.0). |
 | input   | `timeout_minutes_merge` | number | no | `60` | Timeout for version, merge and post-comment jobs (since v4.33.0). |
 | input   | `ref`           | string  | no       | `''`                                           | Git ref (tag/branch/SHA) to check out before building. Release callers whose run creates the bump commit and tag (release-please) should pass the released tag; empty keeps the default event-SHA checkout. |
-| input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs, von dem die Jobs ihre Composite Actions auschecken. Leer = wie bisher: die SHA des Aufrufers in der Katalog-CI, sonst der bewegliche Major `v5`. `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
+| input | `post_comment` | boolean | no | `true` | Per-image build notification after signing. Disable when using image-ci. |
+| input | `daily_apt_refresh` | boolean | no | `false` | Append APT_REFRESH with the same UTC date for every architecture. |
+| output | `digest_ref` | string | — | — | Immutable GHCR reference for scans, smoke tests and reports, including previews. |
+| output | `signed` | string | — | — | `true` when the signature step succeeded, false or empty when unsigned. |
+| input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs, von dem die Jobs ihre Composite Actions auschecken. Leer bedeutet den Commit des aufgerufenen Workflows (`job.workflow_sha`). `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
 | input   | `build_secret_repos` | string | no    | `''`                                           | Bare names of private org repositories (comma/newline-separated) the Dockerfile may read during the build. The build job mints a second App token restricted to `contents:read` on exactly these repos, right before the build, and passes it as BuildKit secret `github_token` (`RUN --mount=type=secret,id=github_token`). Never in a layer or the cache; revoked at job end. **Trust boundary:** any `RUN` that mounts it can print it — opting in trusts the Dockerfile with read access to those repos. Since v4.x. |
 | output  | `image_ref`     | string  | —        | —                                              | `ghcr.io/<image_name>:<tag>` or `ghcr.io/<image_name>@<digest>` when publication is deferred |
 | output  | `moving_ref`    | string  | —        | —                                              | `ghcr.io/<image_name>:<moving_tag>`, or empty when the run published no moving tag. Pushed only after signing (job `sign`), so it always resolves to the same digest as `image_ref` |
@@ -385,6 +389,28 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ---
 
+### `image-ci.yml`
+
+Select PR image scope and report the entire set of checked digests once.
+The caller grants contents/actions read and pull-requests/statuses write.
+Trigger on opened, synchronize, reopened, ready_for_review and converted_to_draft.
+Call `select` as `scope`, then `finish` as `image-summary` with
+`always() && !cancelled()` and every listed job as a direct dependency.
+The context `image-ci` stays pending on drafts. Configure it as a required
+status to enforce this gate. Main always requires the complete job set.
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `phase` | string | yes | — | `select`, `finish` or `comment` for a caller with an independent gate. |
+| input | `pairs` | string | yes | — | Nonempty JSON map of build IDs to unique scan IDs. Pass the same map to both phases. |
+| input | `required` | string | no | `'[]'` | JSON array of always-required job IDs, including scope for finish. |
+| input | `extra` | string | no | `'[]'` | JSON array of other full-scope jobs such as smoke tests. |
+| input | `results` | string | no | `'{}'` | JSON from toJSON(needs) in finish or comment. |
+| input | `metadata` | boolean | no | `false` | Opt in only when the images do not consume CHANGELOG.md or .release-please-manifest.json. Requires a verified two-file release bump and successful full base CI. |
+| input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | Runner labels as JSON. |
+| input | `timeout_minutes` | number | no | `5` | Job timeout. |
+| output | `scope` | string | — | — | `full`, `draft` or `metadata` during selection. Empty for other phases. |
+
 ### `lint-helm.yml`
 
 | Kind  | Name                | Type    | Required | Default                     | Description |
@@ -473,6 +499,8 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ### `npm-publish.yml`
 
+For `workflow_run` releases, build from the exact successful same-repository push to the default branch.
+
 Baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **ausschließlich** nach GitHub Packages (`https://npm.pkg.github.com`). Eine andere Registry, `access: public` (in `package.json` oder in der wirksamen npm-Konfiguration), eine andere Registry in `publishConfig` oder in einer `.npmrc` und ein `repository`, das nicht das aufrufende Repo ist, machen den Job rot, bevor etwas hochgeladen wird. Zwei Jobs: `build` (`contents: read`, führt den Build des Aufrufers aus) und `publish` (`packages: write`, checkt nichts aus, führt keinen Code des Aufrufers aus, prüft Tarball und Manifest erneut; läuft nur ohne `dry_run`). Aufrufer brauchen `permissions: { contents: read, packages: write }` (GitHub prüft sie für die ganze Datei); Secrets sind nicht nötig (das Token ist der `github.token` des Laufs).
 
 | Kind | Name | Type | Required | Default | Description |
@@ -493,6 +521,8 @@ Baut ein npm-Paket des aufrufenden Repos und veröffentlicht es **ausschließlic
 ---
 
 ### `python-wheel.yml`
+
+For `workflow_run` releases, build from the exact successful same-repository push to the default branch.
 
 Baut ein Python-Paket des aufrufenden Repos mit `uv build --wheel` und hängt das Wheel als Asset an ein **bestehendes** GitHub-Release. Kein PyPI. Zwei Jobs: `build` (`contents: read`, führt den Build des Aufrufers aus) und `upload` (`contents: write`, führt keinen Code des Aufrufers aus, läuft nur mit `tag_name` und ohne `dry_run`). GitHub prüft die Rechte des Aufrufers für die ganze Datei, auch bei übersprungenem Job: Aufrufer gewähren `permissions: { contents: write }`. Secrets sind nicht nötig.
 
@@ -649,6 +679,10 @@ category, and two artifacts of the same name are equally ambiguous.
 ---
 
 ### `semantic-release.yml`
+
+A successful same-repository push to the default branch may finish late.
+Only its exact merged release PR is eligible. A different push waits for
+that commit. Changed release configuration or a moved tag blocks promotion.
 
 | Kind    | Name                            | Type    | Required | Default                                   | Description |
 |---------|---------------------------------|---------|----------|-------------------------------------------|-------------|
@@ -1135,6 +1169,9 @@ keines ist.
 ---
 
 ### `trivy-image.yml`
+
+A transient read failure on an immutable sha256 reference permits one retry per
+platform. Tags, conversion errors and vulnerability decisions are never retried.
 
 | Kind    | Name              | Type    | Required | Default                      | Description |
 |---------|-------------------|---------|----------|------------------------------|-------------|

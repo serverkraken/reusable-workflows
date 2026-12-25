@@ -1641,7 +1641,7 @@ _render_bad_profile() {  # <profil-inhalt>
   grep -qF 'dockerfile: "services/worker/Dockerfile"' "$wf"
 
   # 3. Der scan-Job muss auf SEINEN Build zeigen, nicht auf einen fremden.
-  grep -qF 'needs.build-services-worker.outputs.image_ref' "$wf"
+  grep -qF 'needs.build-services-worker.outputs.digest_ref' "$wf"
 
   # 4. Und das Ergebnis muss gueltig bleiben.
   if command -v actionlint >/dev/null 2>&1; then

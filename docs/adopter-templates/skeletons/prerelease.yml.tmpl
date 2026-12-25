@@ -141,7 +141,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "{{ printf "${{ needs.build%s%s.outputs.image_ref }}" $suffix $imgSuffix }}"
+      image_ref: "{{ printf "${{ needs.build%s%s.outputs.digest_ref }}" $suffix $imgSuffix }}"
     {{- /* Emitted only when the manifest sets them — see release.yml.tmpl. */}}
     {{- if (index $df "scanners") }}
       scanners: "{{ index $df "scanners" }}"

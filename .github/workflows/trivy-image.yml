@@ -139,20 +139,17 @@ jobs:
           owner: serverkraken
           repositories: reusable-workflows
       - name: Resolve catalog ref
-        # See trivy-fs.yml for rationale. Self-CI: caller's SHA. Cross-repo: floating v5.
         id: catalog-ref
         env:
-          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
-          SELF_SHA: ${{ github.sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
-          if [[ "$IS_SELF_CI" == "true" ]]; then
-            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
-            echo "Self-CI: catalog ref = $SELF_SHA"
-          else
-            # renovate-marker: catalog-major-ref
-            echo "ref=v5" >> "$GITHUB_OUTPUT"
-            echo "Cross-repo: catalog ref = v5 (floating)"
+          set -euo pipefail
+          ref="$WORKFLOW_SHA"
+          if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::job.workflow_sha must be a 40 digit commit hash" >&2
+            exit 1
           fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Checkout catalog for composite actions
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -188,8 +185,25 @@ jobs:
             local plat="$1" slug="$2" flag=()
             [[ -n "$plat" ]] && flag=(--platform "$plat")
             echo "Scanning $IMAGE for $slug"
-            time trivy image "${args[@]}" "${flag[@]}" --format json \
-              --output "trivy-image-${slug}.json" "$IMAGE"
+            local report="trivy-image-$slug.json" log="trivy-sarif/$slug.log" status attempt
+            for attempt in 1 2; do
+              rm -f -- "$report"
+              if trivy image "${args[@]}" "${flag[@]}" --format json --output "$report" "$IMAGE" 2>"$log"; then
+                cat "$log" >&2
+                break
+              else
+                status=$?
+              fi
+              cat "$log" >&2
+              # Never retry tags, findings, conversion failures or auth errors.
+              if [[ "$attempt" != 1 || ! "$IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] ||
+                 ! grep -Eiq 'PROTOCOL_ERROR received from peer|connection reset by peer|TLS handshake timeout|i/o timeout|unexpected EOF' "$log" ||
+                 grep -Eiq 'unauthorized|forbidden|denied|authentication required' "$log"; then
+                return "$status"
+              fi
+              echo "::warning::Transient transport error for $slug. Retrying the same digest once."
+              sleep 2
+            done
             time trivy convert --format sarif --output "trivy-sarif/trivy-image-${slug}.sarif" \
               "trivy-image-${slug}.json"
           }

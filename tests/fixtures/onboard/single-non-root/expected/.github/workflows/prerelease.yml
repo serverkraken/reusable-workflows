@@ -29,7 +29,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
-      image_ref: "${{ needs.build-svc.outputs.image_ref }}"
+      image_ref: "${{ needs.build-svc.outputs.digest_ref }}"
       platforms: linux/amd64,linux/arm64
       severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}

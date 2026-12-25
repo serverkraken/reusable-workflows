@@ -186,15 +186,15 @@ jobs:
       - name: Resolve catalog ref
         id: catalog-ref
         env:
-          IS_SELF_CI: ${{ github.repository == 'serverkraken/reusable-workflows' }}
-          SELF_SHA: ${{ github.sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
-          if [[ "$IS_SELF_CI" == "true" ]]; then
-            echo "ref=$SELF_SHA" >> "$GITHUB_OUTPUT"
-          else
-            # renovate-marker: catalog-major-ref
-            echo "ref=v5" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          ref="$WORKFLOW_SHA"
+          if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::job.workflow_sha must be a 40 digit commit hash" >&2
+            exit 1
           fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Checkout catalog for composite actions
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:

@@ -235,6 +235,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ github.event.workflow_run.head_sha }}
+          MANIFEST: ${{ inputs.release_please_manifest }}
+          CONFIG: ${{ inputs.release_please_config }}
           BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
@@ -268,17 +270,31 @@ jobs:
             candidate=$pr
           done <<<"$numbers"
           if [[ "$pending" == 0 ]]; then
+            if [[ "$EXPECTED" != "$(git rev-parse HEAD)" ]]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "Ignoring stale maintenance event"
+              exit 0
+            fi
             echo "maintain=true" >> "$GITHUB_OUTPUT"
             echo "No merged candidate. Maintaining the release PR only."
             exit 0
           fi
-          jq -e --arg sha "$EXPECTED" --arg repo "$GITHUB_REPOSITORY" '
-            .merge_commit_sha == $sha and .head.repo.full_name == $repo' <<<"$candidate" >/dev/null
+          merge=$(jq -er --arg repo "$GITHUB_REPOSITORY" '
+            select(.head.repo.full_name == $repo) | .merge_commit_sha |
+            select(test("^[a-f0-9]{40}$"))' <<<"$candidate")
+          if [[ "$merge" != "$EXPECTED" ]]; then
+            echo "Waiting for verified CI of release PR #$pending at $merge"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Never interpret a delayed candidate using newer release metadata.
+          git diff --quiet "$EXPECTED" HEAD -- "${MANIFEST:-.release-please-manifest.json}" "${CONFIG:-release-please-config.json}"
           echo "Verified release PR #$pending at $EXPECTED"
           echo "maintain=false" >> "$GITHUB_OUTPUT"
 
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         id: release
+        if: steps.candidate.outputs.skip != 'true'
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: ${{ inputs.release_please_config }}
@@ -318,6 +334,24 @@ jobs:
             echo "paths_released=$paths"
             echo "releases=$releases"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Verify published references before any downstream promotion
+        id: verify-tags
+        if: steps.candidate.outputs.maintain == 'false'
+        env:
+          EXPECTED: ${{ github.event.workflow_run.head_sha }}
+          RELEASES: ${{ steps.paths.outputs.releases }}
+        run: |
+          set -euo pipefail
+          tags=$(jq -er 'if length == 0 then error("missing release") else [.[] | .tag_name] | join("\n") end' <<< "$RELEASES")
+          while IFS= read -r tag; do
+            git check-ref-format "refs/tags/$tag"
+            git fetch --no-tags origin "refs/tags/$tag"
+            if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$EXPECTED" ]]; then
+              echo "::error::Release tag $tag does not match the verified commit"
+              exit 1
+            fi
+          done <<< "$tags"
 
       - name: Move floating major/minor tags
         id: float
