@@ -5,6 +5,7 @@ setup() {
   cd "$WORK"
   export PATH="$WORK:$PATH" SEVERITY=CRITICAL SCANNERS=secret IGNORE_UNFIXED=true
   export IMAGE=ghcr.io/test/fixture:v1 PLATFORMS=linux/amd64,linux/arm64
+  export TIMEOUT_MINUTES=17
   export PATHS=$'private dir\n\nignored/*' FILES='a *.txt'
   mkdir -p ignored .catalog
   touch ignored/expanded
@@ -62,6 +63,19 @@ PY
     run env FAIL=true bash "$kind.sh"
     [ "$status" -eq 29 ]
   done
+}
+
+@test "image scan passes the configured job timeout to Trivy on every platform" {
+  local file="$ROOT/.github/workflows/trivy-image.yml" timeout
+  timeout=$(yq -r '.jobs.scan.timeout-minutes' "$file")
+  [ "$timeout" = '${{ inputs.timeout_minutes }}' ]
+  [ "$(yq -r '.jobs.scan.steps[] | select(.id == "scan") | .env.TIMEOUT_MINUTES' "$file")" = "$timeout" ]
+  bash image.sh
+  python3 - <<'PY'
+from pathlib import Path
+args = Path("image.args").read_text().splitlines()
+assert [args[i+1] for i, v in enumerate(args) if v == "--timeout"] == ["17m", "17m"]
+PY
 }
 
 @test "Trivy installer verifies the matching release and architecture before extraction" {
@@ -136,7 +150,7 @@ STUB
   export CAUSE='stream error: PROTOCOL_ERROR received from peer'
   bash image.sh
   [ "$(grep -cFx "$IMAGE" attempts)" = 2 ]
-  for mode in 'ALWAYS=1' 'IMAGE=ghcr.io/org/app:tag' 'CAUSE=unauthorized' 'CAUSE=unknown error'; do
+  for mode in 'ALWAYS=1' 'IMAGE=ghcr.io/org/app:tag' 'CAUSE=unauthorized' 'CAUSE=analysis: context deadline exceeded' 'CAUSE=unknown error'; do
     rm -f attempted attempts
     run env "$mode" bash image.sh
     [ "$status" = 21 ]
