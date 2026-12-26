@@ -31,8 +31,34 @@ def atom(job):
     return job.get("uses", "").split("@")[0].split("/")[-1]
 
 
+def verify_promotions(jobs, builds):
+    staged = {name for name, spec in builds.items()
+              if str(spec.get("with", {}).get("defer_publication", "")).lower() == "true"}
+    covered = set()
+    for name, job in jobs.items():
+        args = job.get("with", {})
+        if atom(job) != "docker-promote.yml" or "batch_tag" in args:
+            continue
+        needs = job.get("needs", [])
+        mapping = json.loads(args.get("components", "{}"))
+        scans = json.loads(args.get("scan_jobs", "{}"))
+        if set(scans) - set(mapping):
+            raise ValueError(f"{name}: unknown scan mapping")
+        for build in mapping or {"docker-build": "."}:
+            scan = scans.get(build, re.sub("^docker-build", "scan", build) if mapping else "trivy-image")
+            step = jobs.get(scan, {})
+            if (build not in builds or build in covered or build not in needs or scan not in needs or
+                    atom(step) != SCAN or f"needs.{build}.outputs." not in step.get("with", {}).get("image_ref", "")):
+                raise ValueError(f"{name}: inconsistent promotion pair {build} -> {scan}")
+            covered.add(build)
+    if staged - covered:
+        raise ValueError(f"unmapped staged builds: {sorted(staged - covered)}")
+
+
 def verify(jobs, defaults, require_all=True):
     builds = {k: v for k, v in jobs.items() if atom(v) == BUILD}
+    if require_all:
+        verify_promotions(jobs, builds)
     seen = set()
     for name, scan in jobs.items():
         if atom(scan) != SCAN or not builds:

@@ -28,6 +28,7 @@ jobs:
     uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5
     with:
       release_pr_only: ${{ github.event_name != 'workflow_run' }}
+      image_scan_severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
     secrets: inherit
 
   docker-build-svc:

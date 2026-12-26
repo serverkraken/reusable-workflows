@@ -25,6 +25,10 @@ on:
         description: 'Leave floating tags unchanged until the caller verifies its uploaded release assets.'
         type: boolean
         default: false
+      image_scan_severity:
+        type: string
+        default: ''
+        description: Validate the release image scan threshold before any release side effect.
       release_pr_only:
         description: 'Allow release-please to maintain its PR without creating a GitHub release.'
         type: boolean
@@ -132,6 +136,17 @@ jobs:
       # Die Liste der Untermodul-Praefixe pruefen, BEVOR ein Release entsteht:
       # ein Fehler hier darf nicht erst nach Release und Tag auffallen. Der
       # Wert kommt nie per `${{ }}` in den Skripttext, sondern ueber `env:`.
+      - name: Validate the release scan policy
+        id: policy
+        env:
+          SEVERITY: ${{ inputs.image_scan_severity }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$SEVERITY" && ( ",$SEVERITY," != *,HIGH,* || ",$SEVERITY," != *,CRITICAL,* ) ]]; then
+            echo "::error::Image publication requires blocking HIGH and CRITICAL scans"
+            exit 1
+          fi
+
       - name: Validate submodule_tag_prefixes
         working-directory: ${{ github.workspace }}
         env:

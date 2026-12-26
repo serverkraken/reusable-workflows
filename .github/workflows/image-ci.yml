@@ -36,6 +36,9 @@ on:
     outputs:
       selected:
         value: ${{ jobs.gate.outputs.selected }}
+      base_run:
+        description: Verified base workflow run ID for metadata-only PRs.
+        value: ${{ jobs.gate.outputs.base_run }}
       scope:
         value: ${{ jobs.gate.outputs.scope }}
 
@@ -53,6 +56,7 @@ jobs:
     outputs:
       selected: ${{ steps.impact.outputs.selected }}
       scope: ${{ steps.select.outputs.scope }}
+      base_run: ${{ steps.select.outputs.base_run }}
     steps:
       - name: Reject an empty runs_on
         working-directory: ${{ github.workspace }}
@@ -143,9 +147,13 @@ jobs:
               names = ["image-summary / image-ci"]
               for build, scan in pairs.items():
                   names.extend([build + " / merge manifest list", scan + " / scan"])
-              return bool(pairs) and jobs["total_count"] == len(jobs["jobs"]) and all(
+              passed = bool(pairs) and jobs["total_count"] == len(jobs["jobs"]) and all(
                   [j["conclusion"] for j in jobs["jobs"] if j["name"] == name] == ["success"]
                   for name in names)
+              if passed:
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                      print("base_run=" + str(int(run["id"])), file=out)
+              return passed
 
           scope = "full"
           if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
@@ -184,6 +192,7 @@ jobs:
         if: inputs.phase != 'select'
         env:
           PAIRS: ${{ inputs.pairs }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           RESULTS: ${{ inputs.results }}
           REQUIRED: ${{ inputs.required }}
           EXTRA: ${{ inputs.extra }}
@@ -194,6 +203,7 @@ jobs:
           set -euo pipefail
           [[ "$PHASE" == finish || "$PHASE" == comment ]]
           jq -er --argjson pairs "$PAIRS" --argjson light "$REQUIRED" --argjson extra "$EXTRA" \
+            --arg commit "$GITHUB_SHA" --arg head "${PR_HEAD:-}" \
             --arg phase "$PHASE" --arg draft "$DRAFT" --arg event "$GITHUB_EVENT_NAME" --arg meta "$METADATA" '
             . as $jobs |
             (if $phase == "finish" then .scope.outputs.scope else "full" end) as $scope |
@@ -218,6 +228,10 @@ jobs:
                  ($event!="pull_request" and ($chosen|sort)!=($pairs|keys)) or
                  any($extra[]; $jobs[.].result != "success")
               then error("invalid selection or failed integration") else . end |
+              ([$chosen[] | $jobs[.].outputs.source_sha] | unique) as $sources |
+              if ($sources | length) != 1 or
+                 ($sources[0] != $commit and ($event != "pull_request" or $sources[0] != $head))
+              then error("image sources differ from the checked revision") else . end |
               $pairs | to_entries[] |
               .key as $id |
               if ($chosen | index($id)) == null then
@@ -238,33 +252,48 @@ jobs:
               then "• `" + $build.digest_ref + "` · " +
                    (if $build.signed == "true" then "signed" else "unsigned" end) + " · Trivy passed · built " + $build.source_sha
               else error("missing digest, scan result or outstanding findings") end
-            end' <<< "$RESULTS" > "$RUNNER_TEMP/images.md"
+            end' <<< "$RESULTS" > "$RUNNER_TEMP/images.tmp"
+          mv "$RUNNER_TEMP/images.tmp" "$RUNNER_TEMP/images.md"
 
       - name: Publish one PR report after all checks
+        id: publish
         if: >-
-          always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-          (inputs.phase == 'select' || inputs.phase == 'comment' || fromJSON(inputs.results).scope.outputs.scope == 'full')
+          !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
           PHASE: ${{ inputs.phase }}
           REPORT: ${{ steps.report.outcome }}
+          SELECT_STATE: ${{ job.status }}
+          RESULTS: ${{ inputs.results }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY"
-          gh api "$api/pulls/$PR" | jq -e --arg sha "$SHA" '.head.sha == $sha and .state == "open"' >/dev/null
           marker='<!-- prerelease-image-comment -->'
           id=$(gh api --paginate --slurp "$api/issues/$PR/comments?per_page=100" | jq -r --arg marker "$marker" '
             [ .[][] | select(.user.login == "github-actions[bot]" and (.body | contains($marker))) ][0].id // empty')
           endpoint="$api/issues/$PR/comments"
           method=POST
           if [[ -n "$id" ]]; then endpoint="$api/issues/comments/$id"; method=PATCH; fi
-          if [[ "$PHASE" == select ]]; then
+          scope=$(jq -r '.scope.outputs.scope // empty' <<< "$RESULTS")
+          if [[ "$PHASE" == select && "$SELECT_STATE" == success ]]; then
             [[ -n "$id" ]] || exit 0
-            REPORT="pending or deferred (run $GITHUB_RUN_ID)"
+            echo "Image verification pending or deferred (run $GITHUB_RUN_ID)" > "$RUNNER_TEMP/images.md"
+          elif [[ "$PHASE" == select || ( "$PHASE" == finish && -z "$scope" ) ]]; then
+            echo "Image selection failed (run $GITHUB_RUN_ID)" > "$RUNNER_TEMP/images.md"
+          elif [[ "$REPORT" != success ]]; then
+            echo "Image verification: $REPORT (run $GITHUB_RUN_ID)" > "$RUNNER_TEMP/images.md"
+          elif [[ "$scope" == metadata ]]; then
+            [[ -n "$id" ]] || exit 0
+            base=$(jq -er '.scope.outputs.base_run | select(test("^[0-9]+$"))' <<< "$RESULTS")
+            echo "Metadata only. Reused [verified base checks]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$base)." > "$RUNNER_TEMP/images.md"
+          elif [[ "$scope" == draft ]]; then
+            exit 0
           fi
-          if [[ "$REPORT" != success ]]; then echo "Image verification: $REPORT" > "$RUNNER_TEMP/images.md"; fi
+          current=$(gh api "$api/pulls/$PR")
+          jq -e --arg sha "$SHA" '.head.sha == $sha and .state == "open"' <<< "$current" >/dev/null || exit 0
           body=$(printf '%s\n**PR head %s**\n\n%s' "$marker" "$SHA" "$(cat "$RUNNER_TEMP/images.md")")
           gh api --silent --method "$method" "$endpoint" -f body="$body"
 

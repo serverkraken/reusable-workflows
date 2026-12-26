@@ -255,7 +255,7 @@ jobs:
           # Count the MERGED report, not the per-platform files. It still covers
           # every architecture — a finding present only on arm64 fails the gate —
           # but a finding present on both is one finding, not two.
-          COUNT=$(jq '[.Results[]? | (.Vulnerabilities // []) + (.Secrets // []) + (.Misconfigurations // []) | length] | add // 0' trivy-image.json)
+          COUNT=$(jq '[.Results[]? | (.Vulnerabilities // []) + (.Secrets // []) + (.Misconfigurations // []) + (.Licenses // []) | length] | add // 0' trivy-image.json)
           echo "findings_count=$COUNT" >> "$GITHUB_OUTPUT"
 
       - name: Upload SARIF to code-scanning
@@ -307,14 +307,17 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           FINDINGS_REPORT: ${{ github.workspace }}/.catalog/scripts/trivy-findings-report.sh
         run: |
+          if [[ -f .catalog/scripts/trivy-module-warnings.sh ]]; then
+            bash .catalog/scripts/trivy-module-warnings.sh trivy-sarif/*.log
+          fi
           ALERTS_URL="${ALERTS_BASE}?query=is%3Aopen+tool%3ATrivy"
           [[ -n "$PR_NUMBER" ]] && ALERTS_URL="${ALERTS_URL}+pr%3A${PR_NUMBER}"
           trivy_version=$(trivy --version 2>/dev/null | awk '/^Version:/ {print $2}' || echo unknown)
           if [[ -f "$REPORT" ]]; then
-            crit=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [])[] | select(.Severity=="CRITICAL")] | length' "$REPORT")
-            high=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [])[] | select(.Severity=="HIGH")] | length' "$REPORT")
-            med=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [])[] | select(.Severity=="MEDIUM")] | length' "$REPORT")
-            low=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [])[] | select(.Severity=="LOW")] | length' "$REPORT")
+            crit=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [], .Licenses // [])[] | select(.Severity=="CRITICAL")] | length' "$REPORT")
+            high=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [], .Licenses // [])[] | select(.Severity=="HIGH")] | length' "$REPORT")
+            med=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [], .Licenses // [])[] | select(.Severity=="MEDIUM")] | length' "$REPORT")
+            low=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [], .Licenses // [])[] | select(.Severity=="LOW")] | length' "$REPORT")
           else
             crit=0; high=0; med=0; low=0
           fi

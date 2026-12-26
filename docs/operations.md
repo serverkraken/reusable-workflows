@@ -235,6 +235,19 @@ These are the maxima the atoms ever request; if you tighten any of them, the cor
 ---
 
 ## 7. Drift Audit
+Der Bericht vergleicht die statisch erkennbaren Paketnamen aller Image-Builds
+mit den Cleanup-Aufrufen im Hauptzweig. Er weist fehlende Ziele und reine
+Vorschauen separat aus. Dynamisch zusammengesetzte Namen benötigen eine
+manuelle Zuordnung. Vor der ersten Bereinigung eines Pakets mit
+`dry_run: true` die geschützten Digests und Löschkandidaten prüfen.
+Die Vorschau selbst löscht keine Versionen.
+
+Bei festen SHA-Referenzen zeigt die letzte Spalte die aufgerufenen Atome,
+deren Workflow sich seit der verwendeten Revision bis zum veröffentlichten
+Major-Tag geändert hat. Bei Änderungen gemeinsamer Skripte oder Actions
+erscheinen vorsorglich alle so gepinnten Atome des Repos. Ein fehlender
+Vergleichsstand führt zu einem sichtbaren Fehler.
+
 
 Weekly central audit that flags adopters whose rendered onboarding files have either fallen behind the current catalog major or been hand-edited away from what we'd render today.
 
@@ -786,9 +799,9 @@ components:                      # optional; absent → auto-detect as today
         context: .                           # optional, repo-relative; default = component path
         platforms: linux/amd64,linux/arm64   # optional; default = atom default
         scanners: vuln,secret                # optional; default = trivy-image default
-        severity: CRITICAL                   # optional; default = SK_TRIVY_SEVERITY or HIGH,CRITICAL
+        severity: HIGH,CRITICAL              # minimum for release images
         upload_sarif: false                  # optional; default = trivy-image default
-        fail_on_findings: false              # optional; default = trivy-image default (true)
+        fail_on_findings: true               # required for release images
         release: true                        # optional; default by file name
   - path: images/postfix
     image: serverkraken/mailstack/postfix    # shorthand when `path` holds exactly one Dockerfile
@@ -880,23 +893,13 @@ Semantics:
   `kubernetes` Ansible collection, whose bundled example manifests produce 41
   unfixable HIGH `misconfig` findings (KSV-0014, KSV-0118); `scanners:
   vuln,secret` is what keeps that image scannable at all.
-- **`severity` / `fail_on_findings` configure the GATE**, not the scan. The
-  distinction matters: `scanners` decides what is looked for, these two decide
-  which findings count and whether they stop the release. Same per-Dockerfile
-  scope, same component shorthand, same emitted-only-when-set rule as above.
-  `severity` must be a comma-separated subset of `UNKNOWN`, `LOW`, `MEDIUM`,
-  `HIGH`, `CRITICAL`, uppercase and without repeats — trivy accepts nothing
-  else, and a threshold that silently differs from what the manifest reads
-  would be worse than a render-time error.
-
-  A manifest `severity` **wins over the repo-wide `SK_TRIVY_SEVERITY` var**:
-  it was written for that one image, and a repo-wide value overriding it would
-  defeat the reason it exists. Images without it keep rendering the var
-  expression unchanged.
-
-  Advisory scans remain available for diagnostics. A release promotion requires
-  a blocking scan covering HIGH and CRITICAL vulnerabilities and secrets on all
-  built platforms. Existing exceptions never carry over to another release.
+- **Release-Scans** müssen blockierend sein. Für jedes zur Veröffentlichung
+  bestimmte Image müssen mindestens HIGH und CRITICAL sowie die Scanner
+  vuln und secret aktiv sein. Die gemeinsame Vorlage lehnt unvereinbare
+  Manifestwerte beim Rendern ab. Für dynamische Vorgaben prüft der
+  Release-Workflow den Schweregrad vor der Veröffentlichung.
+  Die explizite Vorgabe je Image hat Vorrang vor SK_TRIVY_SEVERITY.
+  Reine Berichtsläufe ohne Freigabe dürfen weiterhin informativ sein.
 - **`build_args`** accepts a comma-separated list of distinct names per
   component or Dockerfile. `VERSION` uses the release tag or `v0.0.0` for
   checks. `GIT_SHA` uses the tested commit. `APT_REFRESH`, `APK_REFRESH` and

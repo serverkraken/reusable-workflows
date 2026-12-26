@@ -24,8 +24,8 @@ components:
     # Bewusst an einer ANDEREN Komponente als scanners/upload_sarif, damit die
     # Vorgabewerte (`vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL'`) an den uebrigen
     # Images weiter mitgeprueft werden.
-    severity: CRITICAL
-    fail_on_findings: false
+    severity: MEDIUM,HIGH,CRITICAL
+    fail_on_findings: true
   - path: images/worker
     image: acme/multi/worker
     build_args: APT_REFRESH

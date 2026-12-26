@@ -19,7 +19,7 @@ runs:
       shell: bash
       env:
         # renovate: datasource=github-releases depName=aquasecurity/trivy
-        TRIVY_VERSION: '0.70.0'
+        TRIVY_VERSION: '0.77.0'
         REQUESTED_TRIVY_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
@@ -37,9 +37,10 @@ runs:
         cd "$TMP"
         asset="trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz"
         case "$TRIVY_VERSION/$TRIVY_ARCH" in
-          0.70.0/64bit) digest=8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9 ;;
-          0.70.0/ARM64) digest=2f6bb988b553a1bbac6bdd1ce890f5e412439564e17522b88a4541b4f364fc8d ;;
+          0.77.0/64bit) digest=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 ;;
+          0.77.0/ARM64) digest=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 ;;
           *)
+            [[ -n "$REQUESTED_TRIVY_VERSION" ]] || { echo "::error::Missing pinned Trivy checksum"; exit 1; }
             # Overrides must identify exactly one upstream asset for this tag.
             digest=$(curl -fsSL "https://api.github.com/repos/aquasecurity/trivy/releases/tags/v$TRIVY_VERSION" |
               jq -er --arg file "$asset" --arg tag "v$TRIVY_VERSION" '
