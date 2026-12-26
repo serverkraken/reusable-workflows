@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.8.1](https://github.com/serverkraken/reusable-workflows/compare/v5.8.0...v5.8.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **trivy:** Zeitlimit des Image-Jobs an den Scanner weitergeben ([#523](https://github.com/serverkraken/reusable-workflows/issues/523)) ([e34cfc9](https://github.com/serverkraken/reusable-workflows/commit/e34cfc9af93de3bad921f9589a877a4104539a1b))
+
 ## [5.8.0](https://github.com/serverkraken/reusable-workflows/compare/v5.7.2...v5.8.0) (2026-12-25)
 
 
