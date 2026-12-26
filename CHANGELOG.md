@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.10.0](https://github.com/serverkraken/reusable-workflows/compare/v5.9.3...v5.10.0) (2026-12-26)
+
+
+### Features
+
+* Image-Prüfungen beschleunigen und Freigaben vollständig absichern ([#533](https://github.com/serverkraken/reusable-workflows/issues/533)) ([efc3a5a](https://github.com/serverkraken/reusable-workflows/commit/efc3a5af58d4a7ca273cc067f373968c37a37cb3))
+
 ## [5.9.3](https://github.com/serverkraken/reusable-workflows/compare/v5.9.2...v5.9.3) (2026-12-26)
 
 
