@@ -15,7 +15,7 @@ setup() {
   RESULTS=$(jq -nc '
     def build($n): ("sha256:" + ("a"*64)) as $d |
       {result:"success", outputs:{image_ref:("ghcr.io/test/" + $n + "@" + $d), tag:"v1.0.0", digest:$d,built_platforms:"linux/amd64,linux/arm64"}};
-    {"release-please":{result:"success",outputs:{paths_released:"[\"one\",\"two\"]"}},
+    {"release-please":{result:"success",outputs:{releases:({one:{version:"1.0.0"},two:{version:"1.0.0"}}|tojson),paths_released:"[\"one\",\"two\"]"}},
      "docker-build-one":build("one"),"docker-build-two":build("two"),
      "scan-one":{result:"success"},"scan-two":{result:"success"}} |
     reduce ["one","two"][] as $id (.;
@@ -185,7 +185,7 @@ STUB
 
 @test "an explicitly empty release list cannot be bypassed by release_created" {
   export COMPONENTS='{"docker-build-one":"."}'
-  RESULTS=$(jq -c '.["release-please"].outputs={release_created:"true",paths_released:"[]"}' <<< "$RESULTS")
+  RESULTS=$(jq -c 'del(.["docker-build-two"],.["scan-two"]) | .["release-please"].outputs={release_created:"true",tag_name:"v1.0.0",paths_released:"[]"}' <<< "$RESULTS")
   run bash "$RUNNER_TEMP/plan"
   [ "$status" -ne 0 ]
   [ ! -s "$RUNNER_TEMP/promote.tsv" ]
@@ -221,4 +221,40 @@ STUB
   run env SCAN_JOBS='{"docker-build-two":"scan-one"}' bash "$RUNNER_TEMP/plan"
   [ "$status" -ne 0 ]
   [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+}
+
+@test "every staged build is mapped and its tag belongs to the released path" {
+  run env COMPONENTS='{"docker-build-one":"one"}' RESULTS="$(jq '.["scan-two"].result="failure"' <<< "$RESULTS")" bash "$RUNNER_TEMP/plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unmapped"* ]]
+  for mutation in '.["docker-build-one"].outputs.tag="v9.9.9"' 'del(.["release-please"].outputs.releases)'; do
+    run env RESULTS="$(jq "$mutation" <<< "$RESULTS")" bash "$RUNNER_TEMP/plan"
+    [ "$status" -ne 0 ]
+    [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+  done
+  RESULTS=$(jq '.["release-please"].outputs.paths_released="[\"one\",\"chart\"]"' <<< "$RESULTS")
+  COMPONENTS='{"docker-build-one":"one","docker-build-two":"one"}' bash "$RUNNER_TEMP/plan"
+  [ "$(wc -l < "$RUNNER_TEMP/promote.tsv")" -eq 2 ]
+}
+
+@test "manual single-image recovery checks the independent expected tag" {
+  export COMPONENTS='{}'
+  RESULTS=$(jq '{"docker-build":.["docker-build-one"],"trivy-image":.["scan-one"]}' <<< "$RESULTS")
+  run env EXPECTED_TAG=v1.0.1 bash "$RUNNER_TEMP/plan"
+  [ "$status" -ne 0 ]
+  EXPECTED_TAG=v1.0.0 bash "$RUNNER_TEMP/plan"
+  [ "$(wc -l < "$RUNNER_TEMP/promote.tsv")" -eq 1 ]
+}
+
+@test "promotion reports the actual scan policy violation without writing" {
+  for reason in advisory severity scanners; do
+    run env RESULTS="$(jq --arg reason "$reason" '.["scan-one"].outputs += {policy_passed:"false",policy_reason:$reason}' <<< "$RESULTS")" bash "$RUNNER_TEMP/plan"
+    [ "$status" -ne 0 ]
+    [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+    case "$reason" in
+      advisory) [[ "$output" == *"fail_on_findings=true"* ]] ;;
+      severity) [[ "$output" == *"HIGH and CRITICAL"* ]] ;;
+      scanners) [[ "$output" == *"vuln and secret"* ]] ;;
+    esac
+  done
 }

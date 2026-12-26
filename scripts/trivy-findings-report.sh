@@ -10,7 +10,7 @@
 #   MAX_ANNOTATIONS  cap for annotations (default 10 — GitHub shows at most 10 error
 #                    annotations per step anyway)
 #
-# Covers Vulnerabilities, Secrets and Misconfigurations. Findings are sorted
+# Covers Vulnerabilities, Secrets, Licenses and Misconfigurations. Findings are sorted
 # CRITICAL > HIGH > MEDIUM > LOW > UNKNOWN, stable within a severity.
 # Secret `Match` values are deliberately never emitted.
 
@@ -31,7 +31,7 @@ fi
 MAX_ROWS="${MAX_ROWS:-50}"
 MAX_ANNOTATIONS="${MAX_ANNOTATIONS:-10}"
 
-# Normalise all three finding kinds into one flat, sorted list of objects:
+# Normalise all finding kinds into one flat, sorted list of objects:
 #   {sev, kind, id, target, line, pkg, installed, fixed, title, file}
 # `file` is the Target when it looks like a path Trivy can attribute to a
 # file (secrets and misconfigs always are; vulns from `trivy fs` are too,
@@ -66,6 +66,15 @@ NORMALISE='
           pkg: null, installed: null, fixed: null,
           title: (.Title | clean),
           file: $r.Target
+        }
+      ),
+      (
+        ($r.Licenses // [])[] | {
+          sev: (.Severity // "UNKNOWN"), kind: "license",
+          id: ((.Name // "unknown") | clean), target: ($r.Target // ""),
+          line: null, pkg: .PkgName, installed: null, fixed: null,
+          title: ([.Category, .PkgName, .FilePath] | map(select(. != null)) | join(" ") | clean),
+          file: null
         }
       ),
       (

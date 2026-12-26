@@ -75,11 +75,11 @@ on:
         value: ${{ jobs.scan.outputs.findings_count }}
     secrets:
       release_please_app_client_id:
-        required: true
-        description: 'GitHub App Client ID with contents:read on the catalog repo.'
+        required: false
+        description: 'Deprecated, accepted for compatibility and unused.'
       release_please_app_private_key:
-        required: true
-        description: 'PEM private key for the GitHub App.'
+        required: false
+        description: 'Deprecated, accepted for compatibility and unused.'
 
 permissions:
   contents: read
@@ -94,7 +94,7 @@ concurrency:
 
 jobs:
   scan:
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-24.04"]' || inputs.runs_on) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     outputs:
       findings_count: ${{ steps.count.outputs.findings_count }}
@@ -112,7 +112,7 @@ jobs:
         # zu pruefen — gemessen an Lauf 33062297620.
         working-directory: ${{ github.workspace }}
         env:
-          RUNS_ON: ${{ inputs.runs_on }}
+          RUNS_ON: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-24.04"]' || inputs.runs_on }}
         run: |
           set -euo pipefail
           trimmed="${RUNS_ON//[[:space:]]/}"
@@ -124,14 +124,8 @@ jobs:
 
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - name: Mint catalog-scoped App token
-        id: catalog-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
         with:
-          client-id: ${{ secrets.release_please_app_client_id }}
-          private-key: ${{ secrets.release_please_app_private_key }}
-          owner: serverkraken
-          repositories: reusable-workflows
+          persist-credentials: false
       - name: Resolve catalog ref
         id: catalog-ref
         env:
@@ -149,7 +143,7 @@ jobs:
         with:
           repository: serverkraken/reusable-workflows
           ref: ${{ steps.catalog-ref.outputs.ref }}
-          token: ${{ steps.catalog-token.outputs.token }}
+          persist-credentials: false
           path: .catalog
 
       - name: Install Trivy
@@ -182,13 +176,13 @@ jobs:
             echo "::error::scan_path must point to a directory inside the checkout"
             exit 1
           }
-          time trivy fs "${args[@]}" --format json --output trivy-fs.json "$root"
+          time trivy fs "${args[@]}" --format json --output trivy-fs.json "$root" 2>&1 | tee "$RUNNER_TEMP/trivy-fs.log" >&2
           time trivy convert --format sarif --output trivy-fs.sarif trivy-fs.json
 
       - name: Count findings
         id: count
         run: |
-          COUNT=$(jq '[.Results[]? | (.Vulnerabilities // []) + (.Secrets // []) + (.Misconfigurations // []) | length] | add // 0' trivy-fs.json)
+          COUNT=$(jq '[.Results[]? | (.Vulnerabilities // []) + (.Secrets // []) + (.Misconfigurations // []) + (.Licenses // []) | length] | add // 0' trivy-fs.json)
           echo "findings_count=$COUNT" >> "$GITHUB_OUTPUT"
           echo "Found $COUNT severity-matching findings"
 
@@ -217,7 +211,10 @@ jobs:
         # off. The report still ships as artifact + step summary.
         # Fork-PR guard: on push/schedule/dispatch there is no
         # pull_request context, which used to skip the upload entirely.
-        if: inputs.upload_sarif && github.event.repository.private != true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: >-
+          inputs.upload_sarif && github.event.repository.private != true &&
+          !(github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository ||
+          github.event.pull_request.user.login == 'dependabot[bot]'))
         uses: github/codeql-action/upload-sarif@7211b7c8077ea37d8641b6271f6a365a22a5fbfa # v4
         with:
           sarif_file: trivy-fs.sarif
@@ -244,14 +241,17 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           FINDINGS_REPORT: ${{ github.workspace }}/.catalog/scripts/trivy-findings-report.sh
         run: |
+          if [[ -f .catalog/scripts/trivy-module-warnings.sh ]]; then
+            bash .catalog/scripts/trivy-module-warnings.sh "$RUNNER_TEMP/trivy-fs.log"
+          fi
           ALERTS_URL="${ALERTS_BASE}?query=is%3Aopen+tool%3ATrivy"
           [[ -n "$PR_NUMBER" ]] && ALERTS_URL="${ALERTS_URL}+pr%3A${PR_NUMBER}"
           trivy_version=$(trivy --version 2>/dev/null | awk '/^Version:/ {print $2}' || echo unknown)
           if [[ -f "$REPORT" ]]; then
-            crit=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [])[] | select(.Severity=="CRITICAL")] | length' "$REPORT")
-            high=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [])[] | select(.Severity=="HIGH")] | length' "$REPORT")
-            med=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [])[] | select(.Severity=="MEDIUM")] | length' "$REPORT")
-            low=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [])[] | select(.Severity=="LOW")] | length' "$REPORT")
+            crit=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [], .Licenses // [])[] | select(.Severity=="CRITICAL")] | length' "$REPORT")
+            high=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [], .Licenses // [])[] | select(.Severity=="HIGH")] | length' "$REPORT")
+            med=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [], .Licenses // [])[] | select(.Severity=="MEDIUM")] | length' "$REPORT")
+            low=$(jq '[.Results[]? | (.Vulnerabilities // [], .Secrets // [], .Misconfigurations // [], .Licenses // [])[] | select(.Severity=="LOW")] | length' "$REPORT")
           else
             crit=0; high=0; med=0; low=0
           fi

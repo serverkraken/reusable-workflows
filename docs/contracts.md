@@ -60,6 +60,7 @@ collide on the same key and the workflow fails rather than guessing.
 
 | Kind    | Name                   | Type   | Required | Default                     | Description |
 |---------|------------------------|--------|----------|-----------------------------|-------------|
+| input | `dry_run` | boolean | no | `false` | Preview protected tagged digests and candidates. No deletions. |
 | input   | `package_name`         | string | no       | `''`                                  | GHCR package name. Empty → the workflow falls back to `${{ github.event.repository.name }}`. |
 | input   | `keep_stable_versions` | number | no       | `10`                        | Min count of semver (`v*.*.*`) versions to keep |
 | input   | `prerelease_age_days`  | number | no       | `14`                        | Delete non-semver tags older than N days. Never delete a version carrying latest. Stable tags with or without v rank by numeric version |
@@ -182,6 +183,7 @@ A call with `sign: false` and `attest: false` may omit `id-token: write`; every 
 
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
+| input | `expected_tag` | string | no | `''` | Independently resolved image tag for single-image recovery. Component releases use the release metadata. |
 | input | `batch_tag` | string | no | `''` | For staged matrix releases, require this exact version tag and an image array in results. |
 | input | `batch_platforms` | string | no | `''` | Requested platforms for the entire batch. Required with batch_tag. |
 | input | `scan_jobs` | string | no | `'{}'` | Build job to scan job map for custom names. |
@@ -190,7 +192,10 @@ A call with `sign: false` and `attest: false` may omit `id-token: write`; every 
 | input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | JSON runner labels for the registry operation |
 | input | `timeout_minutes` | number | no | `10` | Promotion job timeout |
 
-Use the same catalog revision for all three jobs. Missing evidence, advisory scans and mismatched platform or digest outputs block promotion.
+Use the same catalog revision for all three jobs. Include every deferred build and
+its scan in the promotion dependencies. For component releases pass the complete
+release-please outputs including releases and paths_released. Manual single-image
+recovery can pass expected_tag from the independent release resolver. Missing evidence, advisory scans and mismatched platform or digest outputs block promotion.
 Each released component needs a successful build and scan before any
 version or latest alias changes. Unreleased pairs must both be skipped.
 The scan reads the signed manifest by digest. Promotion copies that digest
@@ -397,6 +402,10 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ### `image-check.yml`
 
+Single-image calls with standard platforms skip selection and validate the
+specification in each platform job. Multi-image calls share one selection
+result. The same required gate checks both paths.
+
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
 | input | `images` | string | **yes** | — | Non-empty JSON array. Each entry has a unique `name`, optional `dockerfile`, `context`, `platforms`, newline-separated `build_args`, `arguments` (catalog-generated build arguments) and `paths`. |
@@ -423,6 +432,9 @@ The caller grants contents/actions read and pull-requests/statuses write.
 Trigger on opened, synchronize, reopened, ready_for_review and converted_to_draft.
 Call `select` as `scope`, then `finish` as `image-summary` with
 `always() && !cancelled()` and every listed job as a direct dependency.
+All selected images must share one checkout SHA. Pushes require the triggering
+commit. PRs may verify the merge checkout or their head, consistently across images.
+When selection reuses a verified base run, finish closes the existing PR report.
 The context `image-ci` stays pending on drafts. Configure it as a required
 status to enforce this gate. Main always requires the complete job set.
 
@@ -438,6 +450,7 @@ status to enforce this gate. Main always requires the complete job set.
 | input | `metadata` | boolean | no | `false` | Opt in only when the images do not consume CHANGELOG.md or .release-please-manifest.json. Requires a verified two-file release bump and successful full base CI. |
 | input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | Runner labels as JSON. |
 | input | `timeout_minutes` | number | no | `5` | Job timeout. |
+| output | `base_run` | string | — | — | Verified push run ID for a metadata-only PR. |
 | output | `scope` | string | — | — | `full`, `draft` or `metadata` during selection. Empty for other phases. |
 
 ### `lint-helm.yml`
@@ -466,8 +479,8 @@ status to enforce this gate. Main always requires the complete job set.
 | input | `timeout_minutes` | number | no | `15` | Job timeout in minutes (since v4.33.0). |
 | input  | `working_directory`             | string | no       | `'.'`                       | Component sub-path. |
 | input  | `python_version`                | string | no       | `''`                        | Python version. Empty → read from `<working_directory>/pyproject.toml`. |
-| secret | `release_please_app_client_id`  | —      | **yes**  | —                           | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |
-| secret | `release_please_app_private_key`| —      | **yes**  | —                           | App private key for the catalog-checkout token (since v2.0.0) |
+| secret | `release_please_app_client_id`  | —      | no | — | Deprecated, unused. Public catalog checkout follows the workflow SHA. |
+| secret | `release_please_app_private_key`| —      | no | — | Deprecated, unused. Public catalog checkout follows the workflow SHA. |
 
 ---
 
@@ -719,6 +732,7 @@ that commit. Changed release configuration or a moved tag blocks promotion.
 | input   | `runs_on`                       | string  | no       | `'["self-hosted","Linux","low-performance"]'` | JSON-encoded runner labels |
 | input | `timeout_minutes` | number | no | `15` | Job timeout in minutes (since v4.33.0). |
 | input | `defer_floating_tags` | boolean | no | `false` | Do not move major and minor tags. The caller promotes them after its artifact checks. |
+| input | `image_scan_severity` | string | no | `''` | Validate HIGH and CRITICAL coverage before releasing an image. Empty for other releases. |
 | input | `release_pr_only` | boolean | no | `false` | Maintain the release PR without creating releases or tags. |
 | input   | `release_please_config`         | string  | no       | `'release-please-config.json'`            | Path to release-please config |
 | input   | `release_please_manifest`       | string  | no       | `'.release-please-manifest.json'`         | Path to release-please manifest |
@@ -849,8 +863,8 @@ Runs `flutter test --coverage` and enforces a line-coverage threshold.
 | input | `timing_report` | boolean | no | `false` | Write slowest setup, call and teardown phases, test count and participating xdist workers to the step summary. |
 | input  | `timeout_minutes`               | number | no       | `30`                        | Job timeout in minutes. |
 | output | `coverage_pct`                  | string | —        | —                           | Measured line coverage, or `N/A` when no report was produced. |
-| secret | `release_please_app_client_id`  | —      | **yes**  | —                           | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |
-| secret | `release_please_app_private_key`| —      | **yes**  | —                           | App private key for the catalog-checkout token (since v2.0.0) |
+| secret | `release_please_app_client_id`  | —      | no | — | Deprecated, unused. Public catalog checkout follows the workflow SHA. |
+| secret | `release_please_app_private_key`| —      | no | — | Deprecated, unused. Public catalog checkout follows the workflow SHA. |
 
 ---
 
@@ -1193,8 +1207,8 @@ keines ist.
 | input   | `runs_on`         | string  | no       | `'["self-hosted","Linux"]'`  | JSON-encoded runner labels |
 | input | `timeout_minutes` | number | no | `20` | Job timeout in minutes (since v4.33.0). |
 | output  | `findings_count`  | string  | —        | —                            | Number of severity-matching findings |
-| secret  | `release_please_app_client_id`  | — | **yes** | — | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |
-| secret  | `release_please_app_private_key`| — | **yes** | — | App private key for the catalog-checkout token (since v2.0.0) |
+| secret  | `release_please_app_client_id`  | — | no | — | Deprecated, unused. Public catalog checkout follows the workflow SHA. |
+| secret  | `release_please_app_private_key`| — | no | — | Deprecated, unused. Public catalog checkout follows the workflow SHA. |
 
 ---
 
@@ -1221,6 +1235,7 @@ An analysis timeout fails the scan and does not trigger a retry.
 | input | `timeout_minutes` | number | no | `20` | Job timeout in minutes (since v4.33.0). |
 | output | `scanned_ref` | string | — | — | Explicitly scanned digest reference. |
 | output | `scanned_platforms` | string | — | — | Completed platforms, canonical sorted CSV. |
+| output | `policy_reason` | string | — | — | Scan verdict code (passed, advisory, severity, scanners, excluded-paths, findings or missing-digest-or-platform). Does not replace the required policy check. |
 | output | `policy_passed` | string | — | — | True only for a blocking clean digest scan covering vulnerabilities and secrets at HIGH and CRITICAL without excluded paths. |
 | output  | `findings_count`  | string  | —        | —                            | Number of severity-matching findings |
 | secret  | `release_please_app_client_id`  | — | **yes** | — | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |
@@ -1283,7 +1298,7 @@ and `contents: read`.
 | input   | `attest`                        | boolean | no       | `true`                                          | Pass-through to docker-build (SLSA build provenance attestation) |
 | input   | `sbom`                          | boolean | no       | `true`                                          | Pass-through to docker-build (SPDX-JSON SBOM via Syft) |
 | input   | `trivy_severity`                | string  | no       | `'HIGH,CRITICAL'`                               | Pass-through to trivy-image |
-| input   | `trivy_fail_on_findings`        | boolean | no       | `true`                                          | Pass-through to trivy-image; set false to report findings without failing the release |
+| input   | `trivy_fail_on_findings`        | boolean | no       | `true`                                          | A scanned image release requires a blocking scan. False fails preflight for these releases |
 | input   | `image_name`                    | string  | no       | `''`                                            | Pass-through to docker-build (default: caller repo) |
 | input   | `runs_on_amd64`                 | string  | no       | `'["self-hosted","Linux","X64","performance"]'` | Pass-through to docker-build (amd64 build job) |
 | input   | `runs_on_arm64`                 | string  | no       | `'["self-hosted","Linux","ARM64"]'`             | Pass-through to docker-build (arm64 build job) |

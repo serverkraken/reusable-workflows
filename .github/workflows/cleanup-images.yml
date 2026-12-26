@@ -9,6 +9,10 @@ on:
         required: false
         type: string
         default: ''
+      dry_run:
+        type: boolean
+        default: false
+        description: Report protected versions and candidates without deleting any package version.
       keep_stable_versions:
         description: 'Min count of v* (semver) versions to keep.'
         required: false
@@ -82,6 +86,7 @@ jobs:
         id: stale
         env:
           PKG: ${{ steps.pkg.outputs.name }}
+          PREVIEW: ${{ inputs.dry_run }}
           DAYS: ${{ inputs.prerelease_age_days }}
           KEEP: ${{ inputs.keep_stable_versions }}
           OWNER: ${{ github.repository_owner }}
@@ -250,6 +255,20 @@ jobs:
             fi
           fi
 
+          if [[ "${PREVIEW:-false}" == true ]]; then
+            {
+              echo "### Retention preview for $PKG"
+              echo "Stable releases kept for rollback: $KEEP. Untagged manifests are protected."
+              echo "| Decision | Version ID | Digest | Tags |"
+              echo "|---|---|---|---|"
+              jq -r --arg doomed "$BASE_IDS,$STABLE_IDS,$FALLBACK_IDS" '
+                ($doomed | split(",")) as $ids | .[] |
+                select((.metadata.container.tags // []) | length > 0) |
+                (.id|tostring) as $id |
+                (if ($ids | index($id)) then "candidate" else "protected" end) as $selection |
+                "| \($selection) | \($id) | \(.name) | \(.metadata.container.tags|join(", ")) |"' "$versions"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "Matching version IDs: ${BASE_IDS:-<none>}"
           echo "Signature/fallback tag version IDs: ${FALLBACK_IDS:-<none>}"
           {
@@ -259,7 +278,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Delete stale prerelease versions
-        if: steps.stale.outputs.ids != ''
+        if: inputs.dry_run == false && steps.stale.outputs.ids != ''
         uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
         with:
           # package-name + package-type are required by the action.yml schema
@@ -273,7 +292,7 @@ jobs:
         # Deletes explicit ids computed above. Skips when nothing qualifies —
         # which also covers the unpublished-package case, since the probe then
         # emits an empty list.
-        if: steps.stale.outputs.stable_ids != ''
+        if: inputs.dry_run == false && steps.stale.outputs.stable_ids != ''
         uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
         with:
           package-name: ${{ steps.pkg.outputs.name }}
@@ -284,7 +303,7 @@ jobs:
         # Letzter Loeschschritt: ein sha256-Signatur-Tag faellt erst, wenn sein
         # Subjekt in den vorherigen Schritten geloescht wurde oder gar nicht mehr
         # existiert. Scheitert ein Schritt davor, laeuft dieser nicht.
-        if: steps.stale.outputs.fallback_ids != ''
+        if: inputs.dry_run == false && steps.stale.outputs.fallback_ids != ''
         uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
         with:
           package-name: ${{ steps.pkg.outputs.name }}
@@ -298,6 +317,7 @@ jobs:
           PRE_AGE: ${{ inputs.prerelease_age_days }}
           STALE_IDS: ${{ steps.stale.outputs.ids }}
           FALLBACK_IDS: ${{ steps.stale.outputs.fallback_ids }}
+          PREVIEW: ${{ inputs.dry_run }}
           PKG_EXISTS: ${{ steps.stale.outputs.exists }}
         run: |
           if [[ "${PKG_EXISTS:-}" != "true" ]]; then
@@ -329,11 +349,17 @@ jobs:
             echo "## cleanup-images"
             echo ""
             echo "**Tool:** GitHub Packages API"
-            echo "**Result:** ✓ cleaned"
+            if [[ "$PREVIEW" == true ]]; then
+              echo "**Result** · preview only, no deletions"
+            else
+              echo "**Result** · cleanup completed"
+            fi
             echo ""
             echo "**Package:** \`${PACKAGE}\`"
             echo ""
-            echo "| Rule | Kept | Deleted |"
+            column=Deleted
+            [[ "$PREVIEW" != true ]] || column=Candidates
+            echo "| Rule | Kept | $column |"
             echo "|---|---|---|"
             echo "| Stable (keep last ${KEEP_STABLE}) | ${KEEP_STABLE} (min) | ? |"
             echo "| Prerelease (older than ${PRE_AGE} days) | ? | ${pre_deleted} |"

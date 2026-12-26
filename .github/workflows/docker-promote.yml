@@ -2,6 +2,10 @@ name: docker-promote
 on:
   workflow_call:
     inputs:
+      expected_tag:
+        type: string
+        default: ''
+        description: Independently resolved image tag for single-image recovery.
       batch_tag:
         type: string
         default: ''
@@ -61,15 +65,24 @@ jobs:
           RESULTS: ${{ inputs.results }}
           SCAN_JOBS: ${{ inputs.scan_jobs }}
           COMPONENTS: ${{ inputs.components }}
+          EXPECTED_TAG: ${{ inputs.expected_tag }}
         run: |
           set -euo pipefail
-          jq -er --argjson components "$COMPONENTS" --argjson scans "$SCAN_JOBS" '
+          jq -er --argjson components "$COMPONENTS" --argjson scans "$SCAN_JOBS" --arg expected "${EXPECTED_TAG:-}" '
             . as $jobs |
             ($components == {}) as $single |
             (if $single then {"docker-build":"."} else $components end) as $builds |
             ([$builds | keys[] | if $single then "trivy-image" else ($scans[.] // sub("^docker-build"; "scan")) end]) as $ids |
             if ($ids | length) != ($ids | unique | length) or any($ids[]; . as $id | $builds | has($id))
             then error("scan jobs must be unique and separate from builds") else . end |
+            ($jobs["release-please"].outputs // $jobs["semantic-release"].outputs // {}) as $release |
+            (($release.releases // "{}") | fromjson) as $versions |
+            if (($scans|keys) - ($builds|keys) | length) != 0 or
+               any($jobs | to_entries[]; . as $row |
+                   (($builds|keys) + $ids | index($row.key)) == null and
+                   (($row.key | test("^(docker-build|scan)(-|$)")) or
+                    (($row.value.outputs // {}) | has("built_platforms") or has("policy_passed"))))
+            then error("unmapped build or scan dependency") else . end |
             (if $single then ["."]
              elif $jobs["release-please"].result != "success" then error("release-please failed")
              else (($jobs["release-please"].outputs.paths_released // "[]") | fromjson)
@@ -86,10 +99,28 @@ jobs:
               then if $build.result == "skipped" and $scan.result == "skipped" then empty
                    else error("unexpected build or scan outside release scope: " + $id) end
               elif $build.result != "success" or $scan.result != "success" then error("missing successful build or scan for " + $id)
+              elif $scan.outputs.policy_passed != "true" and $scan.outputs.policy_reason == "advisory"
+              then error("report-only scan for " + $id + " requires fail_on_findings=true for publication")
+              elif $scan.outputs.policy_passed != "true" and $scan.outputs.policy_reason == "severity"
+              then error("scan for " + $id + " must cover HIGH and CRITICAL")
+              elif $scan.outputs.policy_passed != "true" and $scan.outputs.policy_reason == "scanners"
+              then error("scan for " + $id + " must cover vuln and secret")
+              elif $scan.outputs.policy_passed != "true" or $scan.outputs.findings_count != "0"
+              then error("blocking scan required for " + $id + " (vuln,secret HIGH,CRITICAL, zero findings, no path exclusions)")
+              elif $build.outputs.built_platforms != $scan.outputs.scanned_platforms
+              then error("scan platform mismatch for " + $id)
               else $build.outputs |
-                if $scan.outputs.policy_passed == "true" and $scan.outputs.findings_count == "0" and
-                   .image_ref == $scan.outputs.scanned_ref and
-                   .built_platforms == $scan.outputs.scanned_platforms and
+                (if $single then (if $expected != "" then $expected else $release.tag_name end)
+                 elif $path == "." and ($release.tag_name // "") != "" and ($versions[$path].version // "") == ""
+                 then $release.tag_name
+                 elif ($versions[$path].version // "") != "" then "v" + $versions[$path].version
+                 else null end) as $wanted |
+                if ($wanted != null and .tag != $wanted and
+                    ($path != "." or .tag != $release.tag_name or $wanted != ("v" + ($release.tag_name|ltrimstr("v"))))) or
+                   ($wanted == null and ($single|not)) or
+                   ($versions[$path].sha != null and .source_sha != $versions[$path].sha)
+                then error("release version or source mismatch for " + $id) else . end |
+                if .image_ref == $scan.outputs.scanned_ref and
                    ((.built_platforms // "") | test("^linux/(amd64(,linux/arm64)?|arm64)$")) and
                    (.digest | test("^sha256:[a-f0-9]{64}$")) and
                    (.image_ref | test("^ghcr[.]io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$")) and

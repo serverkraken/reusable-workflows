@@ -17,8 +17,16 @@ permissions:
 
 jobs:
   select:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["ubuntu-24.04"]' || '["self-hosted","Linux","low-performance"]') }}
+    # A single image has no siblings to exclude. Revalidate it before building.
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (fromJSON(inputs.images)[1] || !fromJSON(inputs.images)[0].name ||
+      !contains(fromJSON('["linux/amd64,linux/arm64","linux/amd64","linux/arm64"]'),
+        fromJSON(inputs.images)[0].platforms || 'linux/amd64,linux/arm64'))
+    runs-on: >-
+      ${{ fromJSON(github.event_name == 'pull_request' &&
+      (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')
+      && '["ubuntu-24.04"]' || '["self-hosted","Linux","low-performance"]') }}
     # timeout-fixed: catalog checkout and paginated metadata only
     timeout-minutes: 5
     outputs:
@@ -39,11 +47,21 @@ jobs:
 
   verify:
     needs: select
-    if: needs.select.result == 'success' && needs.select.outputs.selected != '[]'
+    if: >-
+      !cancelled() && !github.event.pull_request.draft &&
+      (needs.select.result == 'skipped' || (needs.select.result == 'success' && needs.select.outputs.selected != '[]'))
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
-    runs-on: ${{ matrix.labels }}
+      matrix: >-
+        ${{ fromJSON(needs.select.outputs.matrix ||
+        (fromJSON(inputs.images)[0].platforms == 'linux/amd64' && '{"platform":["linux/amd64"]}') ||
+        (fromJSON(inputs.images)[0].platforms == 'linux/arm64' && '{"platform":["linux/arm64"]}') ||
+        '{"platform":["linux/amd64","linux/arm64"]}') }}
+    runs-on: >-
+      ${{ fromJSON((github.event_name == 'pull_request' &&
+      (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) &&
+      (matrix.platform == 'linux/arm64' && '["ubuntu-24.04-arm"]' || '["ubuntu-24.04"]') ||
+      (matrix.platform == 'linux/arm64' && '["self-hosted","Linux","ARM64"]' || '["self-hosted","Linux","X64","performance"]')) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -52,6 +70,13 @@ jobs:
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
           path: .catalog
+      - name: Validate the single-image platform
+        id: direct
+        if: needs.select.result == 'skipped'
+        env:
+          IMAGES: ${{ inputs.images }}
+          DIRECT_PLATFORM: ${{ matrix.platform }}
+        run: python3 .catalog/scripts/select-images.py
       - uses: ./.catalog/actions/install-trivy
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -62,11 +87,11 @@ jobs:
         id: build
         working-directory: source
         env:
-          CONTEXT: ${{ matrix.context }}
-          FILE: ${{ matrix.file }}
+          CONTEXT: ${{ matrix.context || fromJSON(steps.direct.outputs.spec || '{}').context }}
+          FILE: ${{ matrix.file || fromJSON(steps.direct.outputs.spec || '{}').file }}
           PLATFORM: ${{ matrix.platform }}
-          ARGUMENTS: ${{ matrix.args }}
-          NAME: ${{ matrix.name }}
+          ARGUMENTS: ${{ matrix.args || fromJSON(steps.direct.outputs.spec || '{}').args }}
+          NAME: ${{ matrix.name || fromJSON(steps.direct.outputs.spec || '{}').name }}
         run: |
           set -euo pipefail
           [[ "$(realpath -e "$CONTEXT")/" == "$PWD/"* && "$(realpath -e "$FILE")" == "$PWD/"* ]]
@@ -83,17 +108,20 @@ jobs:
         run: |
           trivy image --input "$RUNNER_TEMP/check.tar" --timeout "${TIMEOUT_MINUTES}m" \
             --scanners vuln,secret,misconfig \
-            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 2>&1 | tee "$RUNNER_TEMP/trivy-image.log" >&2
       - name: Summary
         if: always()
         env:
-          NAME: ${{ matrix.name }}
+          NAME: ${{ matrix.name || fromJSON(steps.direct.outputs.spec || '{}').name }}
           PLATFORM: ${{ matrix.platform }}
           BUILD: ${{ steps.build.outcome }}
           SCAN: ${{ steps.scan.outcome }}
           SOURCE: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [[ -f .catalog/scripts/trivy-module-warnings.sh ]]; then
+            bash .catalog/scripts/trivy-module-warnings.sh "$RUNNER_TEMP/trivy-image.log"
+          fi
           {
             echo "## image-check"
             echo "| Field | Value |"
@@ -111,7 +139,10 @@ jobs:
     # A queued always() job can hold the PR concurrency group after cancellation.
     # Ordinary failures must still reach the gate.
     if: "!cancelled()"
-    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["ubuntu-24.04"]' || '["self-hosted","Linux","low-performance"]') }}
+    runs-on: >-
+      ${{ fromJSON(github.event_name == 'pull_request' &&
+      (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')
+      && '["ubuntu-24.04"]' || '["self-hosted","Linux","low-performance"]') }}
     # timeout-fixed: validate the matrix outcome only
     timeout-minutes: 5
     steps:
@@ -122,13 +153,18 @@ jobs:
           SELECT: ${{ needs.select.result }}
           IMAGES: ${{ needs.select.outputs.selected }}
           VERIFY: ${{ needs.verify.result }}
+          DIRECT: ${{ needs.select.result == 'skipped' && inputs.images || '' }}
         run: |
           set -euo pipefail
           if [[ "$DRAFT" == true ]]; then
             [[ "$SELECT" == skipped && -z "$IMAGES" && "$VERIFY" == skipped ]]
             echo "Draft PR. Image builds and scans start on ready_for_review." >> "$GITHUB_STEP_SUMMARY"
           else
-            [[ "$SELECT" == success ]]
-            jq -e 'type=="array" and length>0' <<< "$IMAGES"
+            if [[ "$SELECT" == skipped ]]; then
+              jq -e 'type=="array" and length==1 and (.[0].name|type=="string" and length>0)' <<< "${DIRECT:-}"
+            else
+              [[ "$SELECT" == success ]]
+              jq -e 'type=="array" and length>0' <<< "$IMAGES"
+            fi
             [[ "$VERIFY" == success ]]
           fi

@@ -3,7 +3,7 @@
 #
 # CI gate enforcing docs/conventions/step-summary.md.
 #
-# For every workflow in .github/workflows/ (except the Self-CI allowlist),
+# For each reusable workflow that writes its own summary,
 # assert:
 #   1. The file writes to $GITHUB_STEP_SUMMARY at least once.
 #   2. The file contains an H2 heading matching its own basename
@@ -15,16 +15,7 @@
 
 set -euo pipefail
 
-SELF_CI_ALLOWLIST=(
-  "validate.yml"
-  "integration.yml"
-  "self-ci.yml"
-  "failure-paths-nightly.yml"
-  "release.yml"
-  "catalog-release.yml"
-)
-
-CONVENTION_DOC="docs/conventions/step-summary.md"
+ORCHESTRATORS=0
 FAILED=0
 CHECKED=0
 
@@ -33,20 +24,13 @@ for file in .github/workflows/*.yml .github/workflows/*.yaml; do
   basename=$(basename "$file")
   atom_name="${basename%.yml}"
 
-  # Skip Self-CI atoms.
-  skip=0
-  for entry in "${SELF_CI_ALLOWLIST[@]}"; do
-    if [[ "$basename" == "$entry" ]]; then
-      skip=1
-      break
-    fi
-  done
-  # Skip caller-*.yml test wrappers — they call atoms via `uses:` and the
-  # called atom writes the step summary. Wrapping it again would be noise.
-  if [[ "$basename" == caller-*.yml ]]; then
-    skip=1
+  # Only reusable workflows are public atoms. The release wrapper delegates
+  # all summaries to the individual release jobs.
+  if ! grep -Eq '^  workflow_call:' "$file"; then
+    continue
   fi
-  if [[ $skip -eq 1 ]]; then
+  if [[ "$basename" == release.yml ]]; then
+    ORCHESTRATORS=$((ORCHESTRATORS + 1))
     continue
   fi
 
@@ -94,4 +78,4 @@ if [[ $FAILED -ne 0 ]]; then
   exit 1
 fi
 
-echo "OK: $CHECKED atoms checked, all conformant."
+echo "OK: $CHECKED atom summaries checked, $ORCHESTRATORS release orchestrator(s) delegated."

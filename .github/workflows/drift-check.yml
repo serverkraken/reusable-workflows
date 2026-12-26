@@ -150,6 +150,8 @@ jobs:
           repository: serverkraken/reusable-workflows
           ref: ${{ github.workflow_sha }}
           path: catalog
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Download this run's CLI
         if: needs.enumerate.outputs.use_go_cli == 'true'
@@ -186,14 +188,19 @@ jobs:
           set -euo pipefail
           mkdir -p result
           safe="${TARGET//\//-}"
-          jq -n \
+          coverage=$(python3 catalog/scripts/adopter-coverage.py target "$TARGET" "$CURRENT") || {
+            STATUS=error
+            RENDER_ERROR="Cannot verify retention and catalog pins"
+            coverage='{"missing":[],"outdated":[],"preview":[]}'
+          }
+          jq -n --argjson coverage "$coverage" \
             --arg target "$TARGET" \
             --arg status "$STATUS" \
             --arg modified "$MODIFIED" \
             --arg lock_version "$LOCK_VERSION" \
             --arg render_error "$RENDER_ERROR" \
             --arg current "$CURRENT" \
-            '{target:$target, status:$status, modified:$modified, lock_version:$lock_version, render_error:$render_error, current:$current}' \
+            '{coverage:$coverage, target:$target, status:$status, modified:$modified, lock_version:$lock_version, render_error:$render_error, current:$current}' \
             > "result/$safe.json"
           echo "Per-target result:"
           cat "result/$safe.json"
@@ -311,8 +318,8 @@ jobs:
             if [[ ! -d results ]] || [[ -z "$(ls -A results 2>/dev/null)" ]]; then
               echo "No onboarded adopters found in \`docs/onboarding-status.md\`."
             else
-              echo "| Repo | Status | Catalog (lock → current) | Modified files | Render error |"
-              echo "|---|---|---|---|---|"
+              echo "| Repo | Status | Catalog (lock → current) | Modified files | Render error | Cleanup missing / preview | Pinned atoms to review |"
+              echo "|---|---|---|---|---|---|---|"
               for f in results/*.json; do
                 [[ -f "$f" ]] || continue
                 t=$(jq -r '.target' "$f")
@@ -340,7 +347,15 @@ jobs:
                   *) icon="⚑"; drifted=$((drifted + 1)) ;;
                 esac
                 targets_checked=$((targets_checked + 1))
-                echo "| $t | $icon $s | $ver | $mods | $re |"
+                missing=$(jq -r '(.coverage.missing // [])|join(", ")' "$f")
+                preview=$(jq -r '(.coverage.preview // [])|join(", ")' "$f")
+                pins=$(jq -r '(.coverage.outdated // [])|join(", ")' "$f")
+                if [[ -n "$missing$pins" && "$s" == clean ]]; then
+                  icon="~"
+                  s="coverage"
+                  drifted=$((drifted + 1))
+                fi
+                echo "| $t | $icon $s | $ver | $mods | $re | $missing / $preview | $pins |"
               done
             fi
 
