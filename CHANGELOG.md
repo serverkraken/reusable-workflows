@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.9.3](https://github.com/serverkraken/reusable-workflows/compare/v5.9.2...v5.9.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* HTTP/2-Protokollfehler beim Trivy-Download einmal wiederholen ([#531](https://github.com/serverkraken/reusable-workflows/issues/531)) ([bce34d0](https://github.com/serverkraken/reusable-workflows/commit/bce34d0d48c3e54cac131e6f260ec3a176b6329d))
+
 ## [5.9.2](https://github.com/serverkraken/reusable-workflows/compare/v5.9.1...v5.9.2) (2026-12-26)
 
 
