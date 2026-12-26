@@ -24,7 +24,7 @@ artifact_names() {
   run artifact_names
   [ "$status" -eq 0 ]
   [ "$(grep -c '^digests-' <<<"$output")" -eq 3 ]
-  [ "$(grep -c '^sbom-spdx-' <<<"$output")" -eq 1 ]
+  [ "$(grep -c '^sbom-spdx-' <<<"$output")" -eq 2 ]
 }
 
 @test "jeder Artefaktname kommt aus needs.version.outputs.digest_artifact (Image + Tag)" {

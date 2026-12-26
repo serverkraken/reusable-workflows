@@ -42,7 +42,7 @@ runs:
           *) echo "::error::Unsupported arch: $ARCH" >&2; exit 1 ;;
         esac
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
-        curl -fsSL "https://github.com/opentofu/opentofu/releases/download/v${VERSION}/tofu_${VERSION}_linux_${A}.zip" -o tofu.zip
+        bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/opentofu/opentofu/releases/download/v${VERSION}/tofu_${VERSION}_linux_${A}.zip" tofu.zip
         unzip -q tofu.zip tofu
         sudo install -m 0755 tofu /usr/local/bin/tofu
         tofu version
@@ -64,7 +64,7 @@ runs:
           *) echo "::error::Unsupported arch: $ARCH" >&2; exit 1 ;;
         esac
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
-        curl -fsSL "https://github.com/terraform-linters/tflint/releases/download/v${VERSION}/tflint_linux_${A}.zip" -o tflint.zip
+        bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/terraform-linters/tflint/releases/download/v${VERSION}/tflint_linux_${A}.zip" tflint.zip
         unzip -q tflint.zip tflint
         sudo install -m 0755 tflint /usr/local/bin/tflint
         tflint --version

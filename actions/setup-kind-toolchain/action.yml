@@ -35,10 +35,6 @@ runs:
       run: |
         set -euo pipefail
         VERSION="${REQUESTED:-$KIND_VERSION}"
-        if command -v kind >/dev/null && kind version | grep -qF "kind ${VERSION} "; then
-          echo "kind ${VERSION} already on PATH ($(command -v kind)) — skipping install"
-          exit 0
-        fi
         ARCH=$(uname -m)
         case "$ARCH" in
           x86_64) A=amd64 ;;
@@ -46,8 +42,7 @@ runs:
           *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
         esac
         BIN="$RUNNER_TEMP/kind-toolchain"; mkdir -p "$BIN"
-        curl -fsSL --retry 3 -o "$BIN/kind" \
-          "https://kind.sigs.k8s.io/dl/${VERSION}/kind-linux-${A}"
+        bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/kubernetes-sigs/kind/releases/download/${VERSION}/kind-linux-${A}" "$BIN/kind"
         chmod +x "$BIN/kind"
         echo "$BIN" >> "$GITHUB_PATH"
         "$BIN/kind" version
@@ -61,10 +56,6 @@ runs:
       run: |
         set -euo pipefail
         VERSION="${REQUESTED:-$KUBECTL_VERSION}"
-        if command -v kubectl >/dev/null && kubectl version --client 2>/dev/null | grep -qF "Client Version: ${VERSION}"; then
-          echo "kubectl ${VERSION} already on PATH ($(command -v kubectl)) — skipping install"
-          exit 0
-        fi
         ARCH=$(uname -m)
         case "$ARCH" in
           x86_64) A=amd64 ;;
@@ -72,8 +63,7 @@ runs:
           *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
         esac
         BIN="$RUNNER_TEMP/kind-toolchain"; mkdir -p "$BIN"
-        curl -fsSL --retry 3 -o "$BIN/kubectl" \
-          "https://dl.k8s.io/release/${VERSION}/bin/linux/${A}/kubectl"
+        bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://dl.k8s.io/release/${VERSION}/bin/linux/${A}/kubectl" "$BIN/kubectl"
         chmod +x "$BIN/kubectl"
         echo "$BIN" >> "$GITHUB_PATH"
         "$BIN/kubectl" version --client
@@ -87,10 +77,6 @@ runs:
       run: |
         set -euo pipefail
         VERSION="${REQUESTED:-$CILIUM_CLI_VERSION}"
-        if command -v cilium >/dev/null && cilium version --client 2>/dev/null | grep -qF "cilium-cli: ${VERSION} "; then
-          echo "cilium-cli ${VERSION} already on PATH ($(command -v cilium)) — skipping install"
-          exit 0
-        fi
         ARCH=$(uname -m)
         case "$ARCH" in
           x86_64) A=amd64 ;;
@@ -99,9 +85,8 @@ runs:
         esac
         BIN="$RUNNER_TEMP/kind-toolchain"; mkdir -p "$BIN"
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-        curl -fsSL --retry 3 \
-          "https://github.com/cilium/cilium-cli/releases/download/${VERSION}/cilium-linux-${A}.tar.gz" \
-          | tar xz -C "$TMP" cilium
+        bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/cilium/cilium-cli/releases/download/${VERSION}/cilium-linux-${A}.tar.gz" "$TMP/cilium.tar.gz"
+        tar xzf "$TMP/cilium.tar.gz" -C "$TMP" cilium
         install -m 0755 "$TMP/cilium" "$BIN/cilium"
         echo "$BIN" >> "$GITHUB_PATH"
         "$BIN/cilium" version --client

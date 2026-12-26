@@ -1,0 +1,126 @@
+name: image-check
+on:
+  workflow_call:
+    inputs:
+      images:
+        required: true
+        type: string
+        description: JSON array of image specifications and optional dependency paths.
+      timeout_minutes:
+        type: number
+        default: 60
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  select:
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["ubuntu-24.04"]' || '["self-hosted","Linux","low-performance"]') }}
+    # timeout-fixed: catalog checkout and paginated metadata only
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      selected: ${{ steps.plan.outputs.selected }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Select affected images
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES: ${{ inputs.images }}
+        run: python3 scripts/select-images.py
+
+  verify:
+    needs: select
+    if: needs.select.outputs.selected != '[]'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    runs-on: ${{ matrix.labels }}
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          path: .catalog
+      - uses: ./.catalog/actions/install-trivy
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          path: source
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
+      - name: Build locally without registry credentials
+        id: build
+        working-directory: source
+        env:
+          CONTEXT: ${{ matrix.context }}
+          FILE: ${{ matrix.file }}
+          PLATFORM: ${{ matrix.platform }}
+          ARGUMENTS: ${{ matrix.args }}
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          [[ "$(realpath -e "$CONTEXT")/" == "$PWD/"* && "$(realpath -e "$FILE")" == "$PWD/"* ]]
+          args=()
+          while IFS= read -r arg; do
+            [[ -z "$arg" ]] || args+=(--build-arg "$arg")
+          done <<< "$ARGUMENTS"
+          docker buildx build --pull --platform "$PLATFORM" --file "$FILE" "${args[@]}" \
+            --output "type=docker,dest=$RUNNER_TEMP/check.tar" -- "$CONTEXT"
+      - name: Scan the local artifact
+        id: scan
+        run: |
+          trivy image --input "$RUNNER_TEMP/check.tar" --scanners vuln,secret,misconfig \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+      - name: Summary
+        if: always()
+        env:
+          NAME: ${{ matrix.name }}
+          PLATFORM: ${{ matrix.platform }}
+          BUILD: ${{ steps.build.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          SOURCE: ${{ github.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          {
+            echo "## image-check"
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Image | $NAME · $PLATFORM |"
+            echo "| PR head | $HEAD |"
+            echo "| Source | $SOURCE |"
+            echo "| Build | $BUILD |"
+            echo "| Trivy | $SCAN |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  summary:
+    name: ${{ github.event.pull_request.draft && 'draft' || 'required' }}
+    needs: [select, verify]
+    if: always()
+    runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["ubuntu-24.04"]' || '["self-hosted","Linux","low-performance"]') }}
+    # timeout-fixed: validate the matrix outcome only
+    timeout-minutes: 5
+    steps:
+      - name: Require every selected platform
+        id: gate
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          SELECT: ${{ needs.select.result }}
+          IMAGES: ${{ needs.select.outputs.selected }}
+          VERIFY: ${{ needs.verify.result }}
+        run: |
+          set -euo pipefail
+          [[ "$SELECT" == success ]]
+          if [[ "$DRAFT" == true ]]; then
+            [[ "$IMAGES" == '[]' && "$VERIFY" == skipped ]]
+          else
+            jq -e 'type=="array" and length>0' <<< "$IMAGES"
+            [[ "$VERIFY" == success ]]
+          fi

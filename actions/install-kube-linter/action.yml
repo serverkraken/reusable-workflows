@@ -29,7 +29,7 @@ runs:
           *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
         esac
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
-        curl -fsSL "https://github.com/stackrox/kube-linter/releases/download/${VERSION}/${ASSET}" -o kl.tar.gz
+        bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/stackrox/kube-linter/releases/download/${VERSION}/${ASSET}" kl.tar.gz
         tar -xzf kl.tar.gz kube-linter
         sudo install -m 0755 kube-linter /usr/local/bin/kube-linter
         kube-linter version

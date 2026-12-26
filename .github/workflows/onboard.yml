@@ -102,6 +102,7 @@ concurrency:
   # Hardcoded prefix per CLAUDE-patterns "concurrency group" rule.
   group: onboard-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -240,6 +241,7 @@ jobs:
     concurrency:
       group: onboard-target-${{ matrix.target.target }}
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Begin summary
         if: always()
