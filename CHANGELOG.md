@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.9.0](https://github.com/serverkraken/reusable-workflows/compare/v5.8.1...v5.9.0) (2026-12-26)
+
+
+### Features
+
+* Image-Prüfungen an Quellstand und Digest binden und Freigaben absichern ([#525](https://github.com/serverkraken/reusable-workflows/issues/525)) ([2913cc4](https://github.com/serverkraken/reusable-workflows/commit/2913cc4c2604fdac821713faabde9b157a13f7b5))
+
 ## [5.8.1](https://github.com/serverkraken/reusable-workflows/compare/v5.8.0...v5.8.1) (2026-12-26)
 
 
