@@ -7,6 +7,7 @@ setup() {
   done
   cd "$RUNNER_TEMP"
   export PAIRS='{"first":"scan1","second":"scan2"}' EXTRA='["smoke"]' REQUIRED='["scope","lint"]'
+  export GITHUB_SHA=cccccccccccccccccccccccccccccccccccccccc
   export GITHUB_EVENT_NAME=pull_request DRAFT=false PHASE=finish METADATA=true ELIGIBLE=true
   export BRANCH=main GITHUB_REPOSITORY=org/repo RESULTS
   RESULTS=$(jq -cn '
@@ -74,7 +75,8 @@ GH
   chmod +x gh
   export PATH="$PWD:$PATH"
   python3 -I select
-  [ "$(cat out)" = scope=metadata ]
+  grep -qx base_run=1 out
+  grep -qx scope=metadata out
   for var in STATUS=skipped STATUS=failure ELIGIBLE=false GITHUB_EVENT_NAME=push; do
     : > out
     env "$var" python3 -I select
@@ -100,4 +102,49 @@ GH
   [ "$status" -ne 0 ]
   run env GITHUB_EVENT_NAME=push bash report
   [ "$status" -ne 0 ]
+}
+
+@test "both phases require one uniform source commit belonging to the current event" {
+  export PR_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  for PHASE in finish comment; do
+    export PHASE
+    for value in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$PR_HEAD"; do
+      head=$(jq --arg sha "$value" '.first.outputs.source_sha=$sha' <<< "$RESULTS")
+      run env RESULTS="$head" bash report
+      [ "$status" -ne 0 ]
+      head=$(jq --arg sha "$value" '.second.outputs.source_sha=$sha' <<< "$head")
+      run env GITHUB_EVENT_NAME=push RESULTS="$head" bash report
+      [ "$status" -ne 0 ]
+      run env RESULTS="$head" bash report
+      if [[ "$value" == "$PR_HEAD" ]]; then [ "$status" -eq 0 ]; else [ "$status" -ne 0 ]; fi
+    done
+    bash report
+  done
+}
+
+@test "an existing report closes on metadata, distinguishes selection failure and ignores stale revisions" {
+  python3 "$BATS_TEST_DIRNAME/lib/extract-run-body.py" "$BATS_TEST_DIRNAME/../../.github/workflows/image-ci.yml" publish > publish
+  cat > gh <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  *--method*) printf '%s\n' "$*" > sent ;;
+  *issues*) echo "${COMMENTS:-[]}" ;;
+  *) jq -n --arg sha "${CURRENT:-$SHA}" '{state:"open",head:{sha:$sha}}' ;;
+esac
+GH
+  chmod +x gh
+  export PATH="$PWD:$PATH" SHA="$GITHUB_SHA" GITHUB_SERVER_URL=https://github.com PR=14 GITHUB_RUN_ID=123
+  export SELECT_STATE=success REPORT=success RESULTS='{"scope":{"outputs":{"scope":"metadata","base_run":"99"}}}'
+  bash publish
+  [ ! -e sent ]
+  export COMMENTS='[[{"user":{"login":"github-actions[bot]"},"id":2,"body":"<!-- prerelease-image-comment -->"}]]'
+  CURRENT=stale bash publish
+  [ ! -e sent ]
+  PHASE=select bash publish
+  grep -q 'pending' sent
+  bash publish
+  grep -q 'PATCH.*issues/comments/2' sent
+  grep -q 'actions/runs/99' sent
+  PHASE=select SELECT_STATE=failure bash publish
+  grep -q 'selection failed' sent
 }

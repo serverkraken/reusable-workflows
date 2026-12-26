@@ -155,7 +155,8 @@ PY
 import sys, yaml
 with open(sys.argv[1]) as source:
     jobs = yaml.safe_load(source)["jobs"]
-assert jobs["select"]["if"] == "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+assert "github.event_name != 'pull_request' || !github.event.pull_request.draft" in jobs["select"]["if"]
+assert "!github.event.pull_request.draft" in jobs["verify"]["if"]
 assert jobs["verify"]["needs"] == "select"
 gate = jobs["summary"]
 assert set(gate["needs"]) == {"select", "verify"}
@@ -188,4 +189,107 @@ SH
     run env "$invalid" bash verify
     [ "$status" -ne 0 ]
   done
+}
+
+@test "single-image fast path uses the normal validated build spec and mandatory gate" {
+  export IMAGES='[{"name":"web","arguments":["VERSION"],"dockerfile":"web/Dockerfile","platforms":"linux/arm64"}]'
+  export DIRECT_PLATFORM=linux/arm64 GITHUB_OUTPUT=out
+  python3 "$ROOT/scripts/select-images.py"
+  sed 's/^spec=//' out | jq -e '.platform=="linux/arm64" and .file=="web/Dockerfile" and .args=="VERSION=v0.0.0"'
+  run env DIRECT_PLATFORM=linux/amd64 python3 "$ROOT/scripts/select-images.py"
+  [ "$status" -ne 0 ]
+  run env IMAGES='[{"name":"api"},{"name":"worker"}]' python3 "$ROOT/scripts/select-images.py"
+  [ "$status" -ne 0 ]
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" gate > gate
+  export DIRECT="$IMAGES" IMAGES='' DRAFT=false SELECT=skipped VERIFY=success
+  bash gate
+  run env VERIFY=skipped bash gate
+  [ "$status" -ne 0 ]
+}
+
+@test "public checks require neither App credentials nor write access for forks" {
+  python3 - "$ROOT" <<'PY'
+import sys,pathlib,yaml
+for atom in ['lint-python','test-python','trivy-fs']:
+    src=(pathlib.Path(sys.argv[1])/f'.github/workflows/{atom}.yml').read_text()
+    doc=yaml.load(src,Loader=yaml.BaseLoader)
+    assert all(v["required"]=="false" for v in doc["on"]["workflow_call"]["secrets"].values())
+    assert 'secrets.' not in src and 'create-github-app-token' not in src
+    for job in doc["jobs"].values():
+        assert all(t in job["runs-on"] for t in (".fork", "dependabot[bot]", "ubuntu-24.04"))
+        checkouts=[s for s in job["steps"] if s.get("uses","").startswith("actions/checkout@")]
+        assert len(checkouts)==2 and all(s["with"]["persist-credentials"]=="false" for s in checkouts)
+        for step in job['steps']:
+            if 'upload-sarif@' in step.get('uses',''):
+                assert "dependabot[bot]" in step["if"] and "head.repo.full_name" in step["if"]
+PY
+}
+
+@test "incompatible release scan thresholds stop before publication" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/semantic-release.yml" policy > check
+  SEVERITY=CRITICAL,HIGH bash check
+  SEVERITY='' bash check
+  for v in HIGH CRITICAL invalid NOTHIGH,CRITICAL; do
+    run env SEVERITY="$v" bash check
+    [ "$status" -ne 0 ]
+  done
+}
+
+@test "drift checks distinguish missing packages, preview-only cleanup and old SHA pins" {
+  python3 - "$ROOT" <<'PY'
+from pathlib import Path
+import runpy,sys
+mod=runpy.run_path(str(Path(sys.argv[1])/'scripts/adopter-coverage.py'))
+def job(name, **args):
+    return dict(uses=mod['PREFIX']+name+'.yml@'+'a'*40, **{'with': args})
+jobs={'b':job('docker-build', image_name='org/api'), 'c':job('docker-build',image_name='org/admin'),
+      'clean':job('cleanup-images',package_name='admin',dry_run=True)}
+out=mod['coverage']([dict(jobs=jobs)],'org/foo',lambda ref:{'docker-build.yml'})
+assert out==dict(missing=['api'],preview=['admin'],outdated=['docker-build'])
+PY
+}
+
+@test "only replaceable PR previews cancel, with serialized moving aliases and isolated selftests" {
+  python3 - "$ROOT" <<'PY'
+from pathlib import Path
+import sys,yaml
+def load(name):
+    return yaml.safe_load((Path(sys.argv[1])/f'.github/workflows/{name}.yml').read_text())
+build=load("docker-build")
+rules=build['concurrency']
+assert "inputs.prerelease && github.event_name == 'pull_request'" in rules['cancel-in-progress']
+assert "inputs.prerelease && !inputs.tag && github.event_name != 'pull_request'" in rules['group']
+assert "github.run_id" in rules['group']
+locks=[build['jobs'][job]['concurrency'] for job in ['merge','sign']]
+assert locks[0]==locks[1] and "needs.version.outputs.moving_tag" in locks[0]['group']
+jobs=load('integration')['jobs']
+for atom, prefix in [('version-badges','badges'),('chart-image-bump','bump')]:
+    job=jobs['test-'+atom+'-commit']
+    assert set(job['needs'])=={'scope','prepare-push-selftest'}
+    assert job['with']['ref']=='ci/selftest-'+prefix+'-${{ github.run_id }}'
+    lock=load(atom)['concurrency']
+    assert "github.repository == 'serverkraken/reusable-workflows'" in lock['group']
+    assert "inputs.ref == format('ci/selftest-"+prefix+"-{0}', github.run_id)" in lock['group']
+    assert lock['group'].endswith("|| format('repo-push-{0}', github.repository) }}")
+PY
+}
+
+@test "static promotion validation rejects an omitted direct dependency or component" {
+  python3 - "$ROOT" <<'PY'
+import sys,runpy,json,copy
+verify=runpy.run_path(sys.argv[1]+"/tests/conventions/check-scan-covers-build.py")["verify_promotions"]
+builds={k:{"with":{"defer_publication":True}} for k in ["docker-build-one","docker-build-two"]}
+jobs={**builds, "promote":{"uses":"./docker-promote.yml","needs":[*builds, "scan-one","scan-two"],
+                           "with":{"components":json.dumps({k:"." for k in builds})}}}
+for b in builds:
+    jobs[b.replace("docker-build","scan")]={"uses":"./trivy-image.yml","with":{"image_ref":"${{ needs."+b+".outputs.image_ref }}"}}
+verify(jobs,builds)
+for error in ("mapping","dependency"):
+    changed=copy.deepcopy(jobs)
+    if error=="mapping": changed["promote"]["with"]["components"]='{"docker-build-one":"."}'
+    else: changed["promote"]["needs"].remove("scan-two")
+    try: verify(changed,builds)
+    except ValueError: pass
+    else: raise AssertionError(error)
+PY
 }

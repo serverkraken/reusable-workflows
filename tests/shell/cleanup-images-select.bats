@@ -247,7 +247,7 @@ kept() {
   [ "$f" -gt "$s" ]
   # Der Schritt laeuft nur, wenn Fallback-IDs da sind, und nie mit always().
   if_line="$(grep -A10 'name: Delete signature' "$wf" | grep -m1 'if:')"
-  [[ "$if_line" == *"if: steps.stale.outputs.fallback_ids != ''" ]]
+  [[ "$if_line" == *"if: inputs.dry_run == false && steps.stale.outputs.fallback_ids != ''" ]]
 }
 
 @test "numeric retention ignores backfill time and always protects latest including fallback aliases" {
@@ -276,4 +276,21 @@ kept() {
   KEEP=0 run run_body
   [ "$status" -ne 0 ]
   [[ "$output" == *"ALL 2 tagged"* ]]
+}
+
+@test "preview shows protected rollback and signature digests and never enables a deletion" {
+  local a
+  a="$(hex a)"
+  fixture "$(ver 1 "sha256:$a" '["v1.0.0"]' 30)" "$(ver 2 "sha256:$(hex b)" "[\"sha256-$a.sig\"]" 30)" "$(ver 3 "sha256:$(hex c)" '["preview-old"]' 30)"
+  export PREVIEW=true GITHUB_STEP_SUMMARY="$WORK/summary"
+  run_body
+  grep -q 'protected | 1 |' "$WORK/summary"
+  grep -q 'protected | 2 |' "$WORK/summary"
+  grep -q 'candidate | 3 |' "$WORK/summary"
+  python3 - "$REPO_ROOT" <<'PY'
+import sys,yaml,pathlib
+steps=yaml.safe_load((pathlib.Path(sys.argv[1])/".github/workflows/cleanup-images.yml").read_text())["jobs"]["cleanup"]["steps"]
+deletes=[s for s in steps if "delete-package-versions@" in s.get("uses","")]
+assert len(deletes)==3 and all(s["if"].startswith("inputs.dry_run == false && ") for s in deletes)
+PY
 }

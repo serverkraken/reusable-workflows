@@ -188,8 +188,11 @@ concurrency:
   # In Self-CI (Katalog-PRs mit festem Fixture-Tag) zusaetzlich die Lauf-ID:
   # parallele PRs verdraengen sich sonst gegenseitig. Adopter behalten die
   # Gruppe unveraendert.
-  group: docker-build-${{ inputs.image_name || github.repository }}-${{ inputs.tag || github.ref }}${{ github.repository == 'serverkraken/reusable-workflows' && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ inputs.prerelease }}
+  group: >-
+    ${{ format('docker-build-{0}-{1}{2}', inputs.image_name || github.repository, inputs.tag || github.ref,
+    (github.repository == 'serverkraken/reusable-workflows' ||
+    (inputs.prerelease && !inputs.tag && github.event_name != 'pull_request')) && format('-{0}', github.run_id) || '') }}
+  cancel-in-progress: ${{ inputs.prerelease && github.event_name == 'pull_request' }}
 
 jobs:
   # `name:` fuer alle drei Jobs (Audit M-7).
@@ -711,8 +714,9 @@ jobs:
     # PR and staging work stays isolated, including the two jobs of one run.
     concurrency:
       group: >-
-        docker-publish-${{ github.repository }}${{ (inputs.prerelease || inputs.defer_publication) &&
-        format('-{0}-{1}-{2}', github.run_id, needs.version.outputs.image_name, needs.version.outputs.tag) || '' }}
+        docker-publish-${{ github.repository }}${{ needs.version.outputs.moving_tag &&
+        format('-preview-{0}-{1}', needs.version.outputs.image_name, needs.version.outputs.moving_tag) ||
+        ((inputs.prerelease || inputs.defer_publication) && format('-{0}-{1}', needs.version.outputs.image_name, needs.version.outputs.tag)) || '' }}
       queue: max
     name: merge manifest list
     needs: [version, build, id-token-check]
@@ -1048,6 +1052,14 @@ jobs:
           fi
           if [[ -n "$MOVING" ]]; then
             [[ "$IS_PRE" == true && "$MOVING" =~ ^(pr-[0-9]+|preview-[a-z0-9-]+)(-[0-9]+)?$ ]]
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/* ]]; then
+              head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}" --jq .object.sha)
+              [[ "$head" =~ ^[a-f0-9]{40}$ ]]
+              if [[ "$head" != "$GITHUB_SHA" ]]; then
+                echo "A newer push owns $MOVING. Preserving the commit-specific tag." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
             args+=(-t "$IMG:$MOVING")
           fi
           if [[ "${#args[@]}" -gt 0 ]]; then
@@ -1098,8 +1110,9 @@ jobs:
     # PR and staging work stays isolated, including the two jobs of one run.
     concurrency:
       group: >-
-        docker-publish-${{ github.repository }}${{ (inputs.prerelease || inputs.defer_publication) &&
-        format('-{0}-{1}-{2}', github.run_id, needs.version.outputs.image_name, needs.version.outputs.tag) || '' }}
+        docker-publish-${{ github.repository }}${{ needs.version.outputs.moving_tag &&
+        format('-preview-{0}-{1}', needs.version.outputs.image_name, needs.version.outputs.moving_tag) ||
+        ((inputs.prerelease || inputs.defer_publication) && format('-{0}-{1}', needs.version.outputs.image_name, needs.version.outputs.tag)) || '' }}
       queue: max
     name: sign and publish moving tags
     outputs:

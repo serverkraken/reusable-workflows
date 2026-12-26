@@ -28,9 +28,10 @@ import sys
 
 # Trivy groups findings into these arrays per Result. Each needs its own notion
 # of identity for dedup.
-FINDING_KEYS = ("Vulnerabilities", "Secrets", "Misconfigurations")
+FINDING_KEYS = ("Vulnerabilities", "Secrets", "Misconfigurations", "Licenses")
 
 IDENTITY_FIELDS = {
+    "Licenses": ("Name", "PkgName", "FilePath", "Category"),
     "Vulnerabilities": ("VulnerabilityID", "PkgID", "PkgName", "InstalledVersion"),
     "Secrets": ("RuleID", "Category", "Title", "StartLine", "EndLine"),
     # Location included on purpose. Keying a misconfiguration on the rule alone
@@ -71,12 +72,14 @@ def _where(finding: dict):
 # aus einem Fehlbericht einen unsichtbaren Fehlbericht.
 # Kein `kind[:-1]`: daraus wuerde "Vulnerabilitie".
 SINGULAR = {
+    "Licenses": "license",
     "Vulnerabilities": "vulnerability",
     "Secrets": "secret",
     "Misconfigurations": "misconfiguration",
 }
 
 MATERIAL_FIELDS = {
+    "Licenses": ("Severity",),
     "Vulnerabilities": ("Severity", "FixedVersion", "Status"),
     "Secrets": ("Severity",),
     "Misconfigurations": ("Severity", "Status", "Resolution"),
@@ -90,7 +93,7 @@ def _label(kind: str, finding: dict) -> str:
     # jemand im Log. `AVDID` ("AVD-DS-0002") bleibt der Rueckfall.
     # Die Reihenfolge ist kollisionsfrei: Schwachstellen tragen kein `ID`,
     # Secrets tragen `RuleID`.
-    for field in ("VulnerabilityID", "RuleID", "ID", "AVDID"):
+    for field in ("VulnerabilityID", "RuleID", "ID", "AVDID", "Name"):
         value = finding.get(field)
         if value:
             return str(value)

@@ -87,6 +87,14 @@ def matrix(images, reasons, fork):
 
 def main():
     images = json.loads(os.environ["IMAGES"])
+    if platform := os.environ.get("DIRECT_PLATFORM"):
+        if not isinstance(images, list) or len(images) != 1:
+            raise ValueError("Direct builds require exactly one image")
+        jobs = matrix(images, select(images, None, False), False)
+        job, = [j for j in jobs if j["platform"] == platform]
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            print("spec=" + json.dumps(job, separators=(",", ":")), file=out)
+        return
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     repo = os.environ["GITHUB_REPOSITORY"]
     pr = event.get("pull_request")

@@ -2,10 +2,7 @@
 # Reusable workflow: lint Python with ruff (check + format) + mypy.
 # Package manager (poetry/uv/pip) is auto-detected by setup-python-deps.
 #
-# Auth: callers MUST pass `secrets: inherit` so the catalog-scoped App
-# token can be minted. The catalog repo is private; the implicit
-# adopter-scoped `github.token` cannot clone it, so we mint a separate
-# token whose only permission is `contents:read` on reusable-workflows.
+# Public catalog checkout is pinned and needs no App credentials.
 # Summary convention: docs/conventions/step-summary.md
 name: lint-python
 on:
@@ -33,11 +30,11 @@ on:
         default: ''
     secrets:
       release_please_app_client_id:
-        required: true
-        description: 'GitHub App Client ID with contents:read on the catalog repo.'
+        required: false
+        description: 'Deprecated, accepted for compatibility and unused.'
       release_please_app_private_key:
-        required: true
-        description: 'PEM private key for the GitHub App.'
+        required: false
+        description: 'Deprecated, accepted for compatibility and unused.'
 
 permissions:
   contents: read
@@ -48,7 +45,7 @@ concurrency:
 
 jobs:
   lint:
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]') && '["ubuntu-24.04"]' || inputs.runs_on) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
@@ -64,7 +61,7 @@ jobs:
         # zu pruefen — gemessen an Lauf 33062297620.
         working-directory: ${{ github.workspace }}
         env:
-          RUNS_ON: ${{ inputs.runs_on }}
+          RUNS_ON: ${{ (github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]') && '["ubuntu-24.04"]' || inputs.runs_on }}
         run: |
           set -euo pipefail
           trimmed="${RUNS_ON//[[:space:]]/}"
@@ -77,14 +74,8 @@ jobs:
 
       - name: Checkout adopter repo
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - name: Mint catalog-scoped App token
-        id: catalog-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
         with:
-          client-id: ${{ secrets.release_please_app_client_id }}
-          private-key: ${{ secrets.release_please_app_private_key }}
-          owner: serverkraken
-          repositories: reusable-workflows
+          persist-credentials: false
       - name: Resolve catalog ref
         id: catalog-ref
         env:
@@ -102,7 +93,7 @@ jobs:
         with:
           repository: serverkraken/reusable-workflows
           ref: ${{ steps.catalog-ref.outputs.ref }}
-          token: ${{ steps.catalog-token.outputs.token }}
+          persist-credentials: false
           path: .catalog
       - id: setup
         uses: ./.catalog/actions/setup-python-deps

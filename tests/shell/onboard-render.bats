@@ -1993,3 +1993,15 @@ ci_job_block() {
   [[ "$output" == *"acme/my.image"* && "$output" == *"acme/my-image"* ]]
   [ ! -e "$TARGET/.github/workflows/prerelease.yml" ]
 }
+
+@test "release image preflight rejects advisory thresholds but permits report-only previews" {
+  seed_profile "containerfile-only"
+  for expr in '.severity="CRITICAL"' '.scanners="vuln"' '.fail_on_findings=false'; do
+    jq ".components[0].dockerfiles[0] |= ($expr)" "$TARGET/profile.json" > "$TARGET/invalid"
+    run "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/invalid" v5
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Release images require"* ]]
+    jq '.components[0].dockerfiles[0].release_eligible=false' "$TARGET/invalid" > "$TARGET/advisory"
+    "$RENDER" "$REPO_ROOT" "$TARGET" "$TARGET/advisory" v5
+  done
+}
