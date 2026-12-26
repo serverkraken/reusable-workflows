@@ -209,7 +209,7 @@ jobs:
               cat "$log" >&2
               # Never retry tags, findings, conversion failures or auth errors.
               if [[ "$attempt" != 1 || ! "$IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] ||
-                 ! grep -Eiq 'PROTOCOL_ERROR received from peer|connection reset by peer|TLS handshake timeout|i/o timeout|unexpected EOF' "$log" ||
+                 ! grep -Eiq 'PROTOCOL_ERROR;? received from peer|connection reset by peer|TLS handshake timeout|i/o timeout|unexpected EOF' "$log" ||
                  grep -Eiq 'unauthorized|forbidden|denied|authentication required' "$log"; then
                 return "$status"
               fi
