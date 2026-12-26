@@ -400,7 +400,7 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
 | input | `images` | string | **yes** | — | Non-empty JSON array. Each entry has a unique `name`, optional `dockerfile`, `context`, `platforms`, newline-separated `build_args`, `arguments` (catalog-generated build arguments) and `paths`. |
-| input | `timeout_minutes` | number | no | `60` | Deadline per native platform. |
+| input | `timeout_minutes` | number | no | `60` | Timeout for the entire job on each native platform. Trivy uses the same limit. Build and scan share the job budget. |
 
 Exact paths and directory prefixes ending in `/` describe
 exclusive inputs. Shared or unknown inputs, missing declarations, renames
