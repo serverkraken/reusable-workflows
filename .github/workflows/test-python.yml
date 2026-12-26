@@ -2,8 +2,7 @@
 # Reusable workflow: run pytest with coverage gate. Package manager
 # (poetry/uv/pip) is auto-detected by setup-python-deps.
 #
-# Auth: callers MUST pass `secrets: inherit` so the catalog-scoped App
-# token can be minted. See lint-python.yml for the full explanation.
+# Public catalog checkout is pinned and needs no App credentials.
 # Summary convention: docs/conventions/step-summary.md
 name: test-python
 on:
@@ -55,11 +54,11 @@ on:
         value: ${{ jobs.test.outputs.coverage_pct }}
     secrets:
       release_please_app_client_id:
-        required: true
-        description: 'GitHub App Client ID with contents:read on the catalog repo.'
+        required: false
+        description: 'Deprecated, accepted for compatibility and unused.'
       release_please_app_private_key:
-        required: true
-        description: 'PEM private key for the GitHub App.'
+        required: false
+        description: 'Deprecated, accepted for compatibility and unused.'
 
 permissions:
   contents: read
@@ -70,19 +69,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
-    # Die 30 bleiben die Vorgabe — wer nichts setzt, bekommt genau das
-    # Verhalten von vorher. Sie sind aber kein Naturgesetz: eine Suite gegen
-    # eine echte Datenbank (testcontainers) waechst mit jedem Feature, und
-    # auf einem gedrosselten Runner-Pool laeuft sie um ein Mehrfaches
-    # langsamer als lokal. Ein Aufrufer konnte das bisher nur ueber
-    # schnellere Runner erkaufen, bis auch das nicht mehr reichte.
-    #
-    # Die Ueberschreitung sieht im Log aus wie ein Abbruch ("The operation
-    # was canceled"), nicht wie ein Fehlschlag — wer die Annotation nicht
-    # liest, sucht den Fehler in seinen Tests, obwohl pytest womoeglich bei
-    # 99 % stand. Ein Neustart ist dann kein Versuch, sondern eine
-    # Wiederholung. Gleiches Muster wie in test-rust.yml.
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-24.04"]' || inputs.runs_on) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     outputs:
       coverage_pct: ${{ steps.pytest.outputs.coverage_pct }}
@@ -100,7 +87,7 @@ jobs:
         # zu pruefen — gemessen an Lauf 33062297620.
         working-directory: ${{ github.workspace }}
         env:
-          RUNS_ON: ${{ inputs.runs_on }}
+          RUNS_ON: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-24.04"]' || inputs.runs_on }}
         run: |
           set -euo pipefail
           trimmed="${RUNS_ON//[[:space:]]/}"
@@ -151,14 +138,8 @@ jobs:
 
       - name: Checkout adopter repo
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-      - name: Mint catalog-scoped App token
-        id: catalog-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
         with:
-          client-id: ${{ secrets.release_please_app_client_id }}
-          private-key: ${{ secrets.release_please_app_private_key }}
-          owner: serverkraken
-          repositories: reusable-workflows
+          persist-credentials: false
       - name: Resolve catalog ref
         id: catalog-ref
         env:
@@ -176,7 +157,7 @@ jobs:
         with:
           repository: serverkraken/reusable-workflows
           ref: ${{ steps.catalog-ref.outputs.ref }}
-          token: ${{ steps.catalog-token.outputs.token }}
+          persist-credentials: false
           path: .catalog
       - id: setup
         uses: ./.catalog/actions/setup-python-deps

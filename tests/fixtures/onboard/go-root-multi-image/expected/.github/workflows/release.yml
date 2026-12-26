@@ -29,6 +29,7 @@ jobs:
     uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@v5
     with:
       release_pr_only: ${{ github.event_name != 'workflow_run' }}
+      image_scan_severity: ${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}
     secrets: inherit
 
   docker-build-tools:
@@ -122,9 +123,9 @@ jobs:
     with:
       image_ref: "${{ needs.docker-build-images-api.outputs.image_ref }}"
       platforms: linux/amd64,linux/arm64
-      severity: "CRITICAL"
+      severity: "MEDIUM,HIGH,CRITICAL"
       trivy_version: ${{ vars.SK_TRIVY_VERSION || '' }}
-      fail_on_findings: false
+      fail_on_findings: true
     secrets: inherit
 
   docker-build-images-worker:

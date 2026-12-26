@@ -70,12 +70,7 @@ on:
         type: string
         default: 'HIGH,CRITICAL'
       trivy_fail_on_findings:
-        description: |
-          Whether trivy findings at or above `trivy_severity` should fail the
-          release. Default true. Set false for images that by-design carry
-          inherited CVEs you can't patch (e.g. runner images with a baked
-          Docker daemon / buildkit / kubelet libs). SARIF still uploads to
-          Code Scanning when false — only the gating behaviour changes.
+        description: 'A deferred image release requires blocking scans. False fails preflight when scanning a release image.'
         required: false
         type: boolean
         default: true
@@ -142,6 +137,9 @@ jobs:
     secrets: inherit
     with:
       dry_run: ${{ inputs.dry_run }}
+      image_scan_severity: >-
+        ${{ inputs.build_image && inputs.run_trivy &&
+        (inputs.trivy_fail_on_findings && inputs.trivy_severity || 'invalid') || '' }}
       runs_on: ${{ inputs.runs_on_release }}
       timeout_minutes: ${{ inputs.timeout_minutes_release }}
 
@@ -267,8 +265,9 @@ jobs:
       fail_on_findings: ${{ inputs.trivy_fail_on_findings }}
 
   promote:
-    needs: [assert-single-package, docker-build, trivy-image]
+    needs: [assert-single-package, semantic-release, docker-build, trivy-image]
     uses: ./.github/workflows/docker-promote.yml
     with:
+      expected_tag: ${{ needs.semantic-release.outputs.tag_name }}
       results: ${{ toJSON(needs) }}
       runs_on: ${{ inputs.runs_on_merge }}

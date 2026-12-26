@@ -7,20 +7,25 @@ for step in plan publish; do
 done
 export COMPONENTS='{"docker-build-one":"one","docker-build-two":"two"}' SCAN_JOBS='{}'
 export RESULTS
-tag="sk-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+version="0.0.0-sk-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+tag="v$version"
 base="ghcr.io/$GITHUB_REPOSITORY/test-fixture"
 # Only the isolated target tag is synthetic. Use both actual scan results.
-verified=$(jq -ec --arg tag "$tag" '
+verified=$(jq -ec --arg tag "$tag" --arg version "$version" '
   def stage: .outputs.tag=$tag | .outputs.image_ref=.outputs.digest_ref;
-  {"release-please":{result:"success",outputs:{paths_released:(["one","two"] | tojson)}},
+  {"release-please":{result:"success",outputs:{
+     paths_released:(["one","two"] | tojson),
+     releases:({one:{version:$version},two:{version:$version}} | tojson)}},
    "docker-build-one":(.["test-docker-build"] | stage),
    "docker-build-two":(.["test-docker-build-single-platform"] | stage),
    "scan-one":.["test-trivy-image-happy"], "scan-two":.["scan-single"]}' <<< "$EVIDENCE")
-RESULTS=$(jq -c '.["scan-two"].result = "failure"' <<< "$verified")
-if bash "$RUNNER_TEMP/plan" && bash "$RUNNER_TEMP/publish"; then
-  echo "::error::Failed second scan was accepted"
-  exit 1
-fi
+for mutation in '.["scan-two"].result = "failure"' '.["docker-build-two"].outputs.tag += "-wrong"'; do
+  RESULTS=$(jq -c "$mutation" <<< "$verified")
+  if bash "$RUNNER_TEMP/plan" || [[ -s "$RUNNER_TEMP/promote.tsv" ]]; then
+    echo "::error::Invalid evidence produced a promotion plan"
+    exit 1
+  fi
+done
 for img in "$base" "$base-single"; do
   if docker buildx imagetools inspect "$img:$tag" > "$RUNNER_TEMP/inspect" 2>&1; then
     echo "::error::Premature publication of $img:$tag"

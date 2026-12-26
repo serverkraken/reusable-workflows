@@ -175,7 +175,40 @@ STUB
   grep -Fx "scanned_platforms=linux/amd64,linux/arm64" pass
   grep -Fx 'policy_passed=true' pass
   for input in COUNT=1 BLOCK=false SEVERITY=CRITICAL SCANNERS=secret IMAGE=org/app:v1 PATHS=app; do
+    : > fail
     GITHUB_OUTPUT=fail env "$input" bash evidence
+    case "$input" in
+      BLOCK=*) grep -Fx policy_reason=advisory fail ;;
+      SEVERITY=*) grep -Fx policy_reason=severity fail ;;
+      SCANNERS=*) grep -Fx policy_reason=scanners fail ;;
+    esac
     [ "$(tail -1 fail)" = policy_passed=false ]
   done
+}
+
+@test "an ARM-only HIGH license survives merging and blocks the release" {
+  echo '{"Results":[{"Target":"app","Class":"license","Licenses":[]}]}' > amd.json
+  echo '{"Results":[{"Target":"app","Class":"license","Licenses":[{"Name":"GPL-2.0","PkgName":"app","Severity":"HIGH"}]}]}' > arm.json
+  python3 "$ROOT/scripts/merge-trivy-json.py" trivy-image.json amd.json arm.json arm.json
+  cp trivy-image.json trivy-fs.json
+  for atom in fs image; do
+    python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/trivy-$atom.yml" count > count
+    GITHUB_OUTPUT=out bash count
+  done
+  [ "$(grep -c '^findings_count=1$' out)" -eq 2 ]
+  bash "$ROOT/scripts/trivy-findings-report.sh" table trivy-image.json | grep -q 'HIGH | license | GPL-2.0'
+}
+
+@test "both default Trivy platforms are pinned and skipped policy modules become visible" {
+  python3 - "$ROOT" <<'PY'
+from pathlib import Path
+import re,sys
+s=(Path(sys.argv[1])/"actions/install-trivy/action.yml").read_text()
+pin=re.search(r"TRIVY_VERSION: '([\d.]+)'",s)[1]
+for arch in ("64bit","ARM64"):
+    assert re.search(re.escape(pin+"/"+arch)+r"\) digest=[a-f0-9]{64} ;;",s)
+PY
+  echo 'WARN Module will be skipped file_path="private/path/enable_logging.rego" minimum_trivy_version="0.72.0"' > log
+  GITHUB_STEP_SUMMARY=summary bash "$ROOT/scripts/trivy-module-warnings.sh" log log
+  [ "$(cat summary)" = '- Trivy skipped enable_logging.rego (requires 0.72.0)' ]
 }

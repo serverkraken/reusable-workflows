@@ -579,6 +579,7 @@ jobs:
       files_ignore: |
         tests/fixtures/with-secret/.env-example
         tests/fixtures/gitops-planted-secret/aws-credentials.txt
+        tests/fixtures/gitops-planted-secret/Dockerfile
       fail_on_findings: true
       upload_sarif: false
 
@@ -590,7 +591,7 @@ jobs:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
       runs_on: '["ubuntu-latest"]'
       report_slug: findings
-      scanners: secret
+      scanners: secret,misconfig
       scan_path: tests/fixtures/gitops-planted-secret
       # Trivy deliberately ignores .env-example. Use the same synthetic AWS
       # fixture as gitleaks and require the specific rule and path below.
@@ -622,6 +623,12 @@ jobs:
           jq -e 'any(.runs[].results[]?; .ruleId == "aws-access-key-id" and
             any(.locations[]?; .physicalLocation.artifactLocation.uri ==
               "aws-credentials.txt"))' report/trivy-fs.sarif
+
+      - name: Require Trivy to detect an image running as root
+        id: assert_misconfig
+        run: |
+          jq -e 'any(.runs[].results[]?; (.ruleId | test("^(AVD-)?DS-?0*2$")) and
+            any(.locations[]?; .physicalLocation.artifactLocation.uri == "Dockerfile"))' report/trivy-fs.sarif
 
   # ----- trivy-image failure path: CVE fixture must have findings -----
   test-docker-build-cve:
@@ -1341,24 +1348,9 @@ jobs:
             echo "angelegt: ${b}"
           done
 
-  # HINTEREINANDER, nicht parallel. `version-badges` und `chart-image-bump`
-  # teilen sich seit D-10 die Concurrency-Gruppe `repo-push-<repo>` — sie
-  # serialisiert Pushes in dieses Repo. GitHub haelt je Gruppe genau EINEN
-  # laufenden und EINEN wartenden Lauf; jeder weitere bricht den wartenden ab.
-  #
-  # Gemessen am Lauf 33070088661: mit den neuen Aufrufen waren vier Mitglieder
-  # in der Gruppe (self-ci laeuft gleichzeitig), und zwei Jobs endeten auf
-  # `cancelled` — darunter der BESTEHENDE Dry-Run-Test. Die Kette haelt die
-  # Gruppe auf einem Mitglied je Workflow-Lauf.
-  #
-  # Seither Mitglied sind nur noch die commit:true-Selbsttests: Dry-Runs
-  # (commit:false) bekommen in den Atomen eine je Lauf eindeutige Gruppe,
-  # nachdem am 2026-09-12 wartende Dry-Runs PARALLELER Laeufe (PR #412, #413)
-  # aus der Queue gecancelt wurden — dagegen hilft diese Kette nicht, sie
-  # ordnet nur Jobs INNERHALB eines Laufs. Fuer die zwei echten Pusher hier
-  # bleibt sie noetig, aus genau dem gemessenen Grund.
+  # The two write tests target independent branches scoped to this run.
   test-version-badges-commit:
-    needs: [scope, prepare-push-selftest, assert-chart-image-bump]
+    needs: [scope, prepare-push-selftest]
     if: always() && !cancelled() && needs.scope.outputs.mode == 'full' && needs.prepare-push-selftest.result == 'success'
     uses: ./.github/workflows/version-badges.yml
     secrets: inherit
@@ -1441,7 +1433,7 @@ jobs:
             && echo "branch removed" || echo "branch already gone"
 
   test-chart-image-bump-commit:
-    needs: [scope, prepare-push-selftest, assert-version-badges-commit]
+    needs: [scope, prepare-push-selftest]
     if: always() && !cancelled() && needs.scope.outputs.mode == 'full' && needs.prepare-push-selftest.result == 'success'
     uses: ./.github/workflows/chart-image-bump.yml
     secrets: inherit

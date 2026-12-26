@@ -55,6 +55,18 @@ permissions:
   actions: read
 {{ $promotionJobs := coll.Slice "release-please" }}
 {{- $components := coll.Dict }}
+{{- $usesDefaultSeverity := false }}
+{{- range .profile.components }}{{ range .dockerfiles }}{{ if .release_eligible }}
+  {{- if has . "fail_on_findings" }}{{ test.Assert "Release images require fail_on_findings=true" .fail_on_findings }}{{ end }}
+  {{- if index . "scanners" }}
+    {{- $list := printf ",%s," .scanners }}
+    {{- test.Assert "Release images require vuln and secret" (and (strings.Contains ",vuln," $list) (strings.Contains ",secret," $list)) }}
+  {{- end }}
+  {{- if index . "severity" }}
+    {{- $list := printf ",%s," .severity }}
+    {{- test.Assert "Release images require HIGH and CRITICAL" (and (strings.Contains ",HIGH," $list) (strings.Contains ",CRITICAL," $list)) }}
+  {{- else }}{{ $usesDefaultSeverity = true }}{{ end }}
+{{- end }}{{ end }}{{ end }}
 {{- $hasImages := false }}
 {{- range .profile.components }}{{ range .dockerfiles }}{{ if .release_eligible }}{{ $hasImages = true }}{{ end }}{{ end }}{{ end }}
 jobs:
@@ -69,6 +81,9 @@ jobs:
     uses: serverkraken/reusable-workflows/.github/workflows/semantic-release.yml@{{ $pin }}
     with:
       release_pr_only: {{`${{ github.event_name != 'workflow_run' }}`}}
+    {{- if $usesDefaultSeverity }}
+      image_scan_severity: {{`${{ vars.SK_TRIVY_SEVERITY || 'HIGH,CRITICAL' }}`}}
+    {{- end }}
     secrets: inherit
 {{ range $i, $c := .profile.components }}
 {{- /* Job-ID-sicher: GitHub erlaubt nur [A-Za-z0-9_-]. Ein Pfad wie
@@ -231,9 +246,7 @@ jobs:
     {{- if has $df "upload_sarif" }}
       upload_sarif: {{ index $df "upload_sarif" }}
     {{- end }}
-    {{- /* Scanning and GATING are separate decisions: an image can be worth
-         scanning while its findings must not block a release, e.g. CVEs in
-         vendored upstream binaries that its own Dockerfile cannot fix. */}}
+    {{- /* The manifest preflight requires a blocking release scan. */}}
     {{- if has $df "fail_on_findings" }}
       fail_on_findings: {{ index $df "fail_on_findings" }}
     {{- end }}
