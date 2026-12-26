@@ -129,6 +129,10 @@ on:
         type: string
         default: ''
     outputs:
+      source_sha:
+        value: ${{ jobs.version.outputs.source_sha }}
+      built_platforms:
+        value: ${{ jobs.version.outputs.built_platforms }}
       image_ref:
         description: 'Pushed image reference with tag.'
         value: ${{ jobs.merge.outputs.image_ref }}
@@ -217,6 +221,8 @@ jobs:
       moving_tag: ${{ steps.resolve.outputs.moving_tag }}
       image_name: ${{ steps.resolve.outputs.image_name }}
       digest_artifact: ${{ steps.resolve.outputs.digest_artifact }}
+      source_sha: ${{ steps.checkout.outputs.commit }}
+      built_platforms: ${{ steps.platforms.outputs.built_platforms }}
       matrix: ${{ steps.platforms.outputs.matrix }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
@@ -261,6 +267,7 @@ jobs:
                 {platform: ., arch: $arch, runs_on_input: ("runs_on_" + $arch)})}
             end')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          jq -r '"built_platforms=" + ([.include[].platform] | sort | join(","))' <<< "$matrix" >> "$GITHUB_OUTPUT"
 
       # Fork-Guard (Audit D-9). `pull_request_target` ist das EINZIGE Ereignis,
       # bei dem Secrets bereitstehen UND der Aufrufer eine fremde Revision
@@ -293,6 +300,7 @@ jobs:
           } >&2
           exit 1
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        id: checkout
         with:
           ref: ${{ inputs.ref }}
       - name: Mint catalog-scoped App token
@@ -413,7 +421,6 @@ jobs:
   # Versions-Tag (siehe `merge`).
   id-token-check:
     name: check id-token
-    needs: version
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
     timeout-minutes: ${{ inputs.timeout_minutes_merge }}
     steps:
@@ -504,7 +511,7 @@ jobs:
           exit 1
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.version.outputs.source_sha }}
           path: source
       - name: Resolve build paths inside the source checkout
         id: paths
@@ -653,7 +660,27 @@ jobs:
           # fatal — image push and all build steps had already succeeded.
           cache-to: type=gha,mode=max,ignore-error=true,scope=build-${{ steps.suffix.outputs.value }}-${{ matrix.arch }}
 
+      - name: Resolve the platform manifest below any BuildKit attestation index
+        if: inputs.sbom
+        id: child
+        env:
+          IMG: ghcr.io/${{ needs.version.outputs.image_name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect --raw "$IMG@$DIGEST" |
+            jq -er --arg arch "$ARCH" --arg digest "$DIGEST" '
+              if .manifests then
+                [.manifests[] | select(.platform.os=="linux" and .platform.architecture==$arch) | .digest]
+                | select(length == 1) | .[0]
+              elif .config.digest then $digest else error("invalid manifest") end |
+              select(test("^sha256:[a-f0-9]{64}$")) | "digest=" + .' >> "$GITHUB_OUTPUT"
+
       - name: Export digest
+        env:
+          CHILD: ${{ steps.child.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
           # Clear first, don't just mkdir -p. Self-hosted runners keep /tmp
           # across jobs, so a digest left behind by an earlier build on this
@@ -665,7 +692,7 @@ jobs:
           # jobs were missing it.
           rm -rf /tmp/digests && mkdir -p /tmp/digests
           digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
+          printf '%s %s\n' "$PLATFORM" "$CHILD" > "/tmp/digests/${digest#sha256:}"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -758,7 +785,7 @@ jobs:
           exit 1
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.version.outputs.source_sha }}
       - name: Mint catalog-scoped App token
         id: catalog-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
@@ -834,6 +861,61 @@ jobs:
       # gepusht. Sie kommen erst, nachdem Signatur und Attestation stehen — im
       # Job `sign`, oder, ohne sign und attest, im Schritt weiter unten.
 
+      - name: Validate platform manifests before generating SPDX
+        if: inputs.sbom
+        id: sbom
+        env:
+          EXPECTED: ${{ needs.version.outputs.built_platforms }}
+          ARTIFACT: ${{ needs.version.outputs.digest_artifact }}
+        run: |
+          set -euo pipefail
+          actual=$(awk '{print $1}' /tmp/digests/* | LC_ALL=C sort | paste -sd, -)
+          echo "### SPDX coverage · expected $EXPECTED · resolved $actual" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$actual" == "$EXPECTED" ]]
+          : > "$RUNNER_TEMP/sbom-map"
+          for file in /tmp/digests/*; do
+            read -r platform digest < "$file"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "- sbom-spdx-${platform#linux/}-$ARTIFACT · $digest" >> "$RUNNER_TEMP/sbom-map"
+            echo "${platform#linux/}=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Generate SBOM for amd64
+        if: inputs.sbom && contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'amd64')
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ghcr.io/${{ needs.version.outputs.image_name }}@${{ steps.sbom.outputs.amd64 }}
+          format: spdx-json
+          output-file: sbom-amd64.spdx.json
+          upload-artifact: false
+
+      - name: Upload SBOM for amd64
+        if: inputs.sbom && contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'amd64')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: sbom-spdx-amd64-${{ needs.version.outputs.digest_artifact }}
+          path: sbom-amd64.spdx.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Generate SBOM for arm64
+        if: inputs.sbom && contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'arm64')
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ghcr.io/${{ needs.version.outputs.image_name }}@${{ steps.sbom.outputs.arm64 }}
+          format: spdx-json
+          output-file: sbom-arm64.spdx.json
+          upload-artifact: false
+
+      - name: Upload SBOM for arm64
+        if: inputs.sbom && contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'arm64')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: sbom-spdx-arm64-${{ needs.version.outputs.digest_artifact }}
+          path: sbom-arm64.spdx.json
+          if-no-files-found: error
+          retention-days: 30
+
       # Deferred releases use an isolated staging tag. GHCR retains that
       # alias on the signed manifest. Promotion uses only its captured digest.
       - name: Create manifest list under the version tag and capture digest
@@ -886,6 +968,25 @@ jobs:
             sleep $(( attempt * 2 ))
           done
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Record staged digest for matrix consumers
+        if: inputs.defer_publication
+        env:
+          REF: ghcr.io/${{ needs.version.outputs.image_name }}@${{ steps.merge_step.outputs.digest }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PLATFORMS: ${{ needs.version.outputs.built_platforms }}
+          SOURCE: ${{ needs.version.outputs.source_sha }}
+        run: |
+          jq -n --arg ref "$REF" --arg tag "$TAG" --arg platforms "$PLATFORMS" --arg source "$SOURCE" \
+            '{ref:$ref,tag:$tag,platforms:$platforms,source:$source}' > "$RUNNER_TEMP/staged.json"
+      - name: Upload staged digest
+        if: inputs.defer_publication
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: staged-${{ needs.version.outputs.digest_artifact }}
+          path: ${{ runner.temp }}/staged.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Resolve the commit that was actually built
         id: source
@@ -953,42 +1054,22 @@ jobs:
             docker buildx imagetools create "${args[@]}" "$IMG@$DIGEST"
           fi
 
-      - name: Generate SBOM
-        if: inputs.sbom
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
-        with:
-          image: ghcr.io/${{ needs.version.outputs.image_name }}@${{ steps.merge_step.outputs.digest }}
-          format: spdx-json
-          output-file: sbom.spdx.json
-          upload-artifact: false
-
-      - name: Upload SBOM artifact
-        if: inputs.sbom
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          # Per image — the digest artifacts above already do this. Without
-          # the suffix a release run that builds several images leaves that
-          # many artifacts all called `sbom-spdx` (live: mailstack run
-          # 32675842176 had four), and an SBOM nobody can attribute to an
-          # image cannot answer the one question an SBOM exists for.
-          name: sbom-spdx-${{ needs.version.outputs.digest_artifact }}
-          path: sbom.spdx.json
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Summary
         env:
           IMAGE_NAME: ${{ needs.version.outputs.image_name }}
           TAG: ${{ needs.version.outputs.publish_tag }}
           DIGEST: ${{ steps.merge_step.outputs.digest }}
           PLATFORMS: ${{ inputs.platforms }}
-          SIGN: ${{ inputs.sign }}
-          ATTEST: ${{ inputs.attest }}
+          SOURCE: ${{ needs.version.outputs.source_sha }}
           SBOM: ${{ inputs.sbom }}
         run: |
           glyph_bool() { [[ "$1" == "true" ]] && echo "✓" || echo "−"; }
           {
             echo "## docker-build"
+            if [[ "$SBOM" == true ]]; then
+              echo "SPDX for $DIGEST"
+              cat "$RUNNER_TEMP/sbom-map"
+            fi
             echo ""
             echo "**Tool:** Buildx (distributed multi-arch)"
             echo "**Result:** ✓ pushed"
@@ -999,8 +1080,7 @@ jobs:
             echo "| Tag | \`${TAG}\` |"
             echo "| Digest | \`${DIGEST}\` |"
             echo "| Platforms | \`${PLATFORMS}\` |"
-            echo "| Sign | $(glyph_bool "$SIGN") cosign keyless |"
-            echo "| Attest | $(glyph_bool "$ATTEST") SLSA provenance |"
+            echo "| Built commit | $SOURCE |"
             echo "| SBOM | $(glyph_bool "$SBOM") SPDX-JSON |"
           } >> "$GITHUB_STEP_SUMMARY" || true
 
@@ -1078,6 +1158,7 @@ jobs:
         run: cosign sign --yes "$IMG@$DIGEST"
 
       - name: Attest build provenance (cosign SLSA v0.2)
+        id: provenance
         if: inputs.attest
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
@@ -1149,6 +1230,14 @@ jobs:
       # Der Digest ist derselbe wie in Phase 1 — ein Tag ist nur ein Verweis,
       # also gilt die eben erzeugte Signatur unveraendert weiter. Letzter
       # Schritt des Jobs (tests/conventions/check-docker-build-structure.py).
+      - name: Report signature and provenance
+        if: always()
+        env:
+          REF: ${{ needs.merge.outputs.digest_ref }}
+          SIGN: ${{ steps.signature.outcome }}
+          ATTEST: ${{ steps.provenance.outcome }}
+        run: |
+          echo "## $REF · Cosign $SIGN · Provenance $ATTEST" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish moving tags onto the signed digest
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
@@ -1227,5 +1316,5 @@ jobs:
         uses: ./.catalog/actions/post-prerelease-comment
         with:
           image_ref: ${{ needs.merge.outputs.digest_ref }}
-          commit_sha: ${{ github.event.pull_request.head.sha }}
+          commit_sha: ${{ needs.version.outputs.source_sha }}
           pr_number: ${{ github.event.pull_request.number }}

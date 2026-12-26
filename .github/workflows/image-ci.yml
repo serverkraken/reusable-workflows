@@ -14,6 +14,9 @@ on:
         type: string
         required: true
         description: 'select, finish or comment (external gate).'
+      images:
+        type: string
+        default: '[]'
       pairs:
         type: string
         required: true
@@ -31,6 +34,8 @@ on:
         type: boolean
         default: false
     outputs:
+      selected:
+        value: ${{ jobs.gate.outputs.selected }}
       scope:
         value: ${{ jobs.gate.outputs.scope }}
 
@@ -46,6 +51,7 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     outputs:
+      selected: ${{ steps.impact.outputs.selected }}
       scope: ${{ steps.select.outputs.scope }}
     steps:
       - name: Reject an empty runs_on
@@ -154,6 +160,25 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print("scope=" + scope, file=out)
 
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: inputs.phase == 'select' && inputs.images != '[]' && steps.select.outputs.scope == 'full'
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ job.workflow_sha }}
+          path: .catalog
+          persist-credentials: false
+      - name: Select affected build IDs
+        id: impact
+        if: inputs.phase == 'select' && inputs.images != '[]' && steps.select.outputs.scope == 'full'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES: ${{ inputs.images }}
+          PAIRS: ${{ inputs.pairs }}
+        run: |
+          set -euo pipefail
+          jq -e --argjson pairs "$PAIRS" 'map(.name) | sort == ($pairs|keys)' <<< "$IMAGES"
+          python3 .catalog/scripts/select-images.py
+
       - name: Verify the complete job set and collect immutable image references
         id: report
         if: inputs.phase != 'select'
@@ -186,37 +211,61 @@ jobs:
             then error("unexpected CI scope") else . end |
             if $scope != "full" then
               if all($heavy[]; $jobs[.].result == "skipped") then $scope else error("unexpected image jobs") end
-            elif any($heavy[]; $jobs[.].result != "success") then error("failed image checks")
-            else $pairs | to_entries[] |
+            else
+              ((.scope.outputs.selected // "") | if . == "" then ($pairs|keys) else fromjson end) as $chosen |
+              if ($chosen|type!="array" or length==0 or length!=(unique|length)) or
+                 ($chosen - ($pairs|keys) | length) != 0 or
+                 ($event!="pull_request" and ($chosen|sort)!=($pairs|keys)) or
+                 any($extra[]; $jobs[.].result != "success")
+              then error("invalid selection or failed integration") else . end |
+              $pairs | to_entries[] |
+              .key as $id |
+              if ($chosen | index($id)) == null then
+                if $jobs[.key].result=="skipped" and $jobs[.value].result=="skipped" then empty
+                else error("unexpected result outside selection") end
+              elif $jobs[.key].result!="success" or $jobs[.value].result!="success" then error("failed image checks")
+              else . end |
+
               $jobs[.key].outputs as $build | $jobs[.value].outputs as $scan |
               if (($build.digest_ref // "") | test("^ghcr[.]io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$")) and
                  (($build.digest // "") | test("^sha256:[a-f0-9]{64}$")) and
                  ($build.digest_ref | endswith("@" + $build.digest)) and
+                 ($build.digest_ref == $scan.scanned_ref) and ($scan.policy_passed == "true") and
+                 ($build.built_platforms == $scan.scanned_platforms) and
+                 (($build.built_platforms // "") | test("^linux/(amd64(,linux/arm64)?|arm64)$")) and
+                 (($build.source_sha // "") | test("^[0-9a-f]{40}$")) and
                  ($scan.findings_count == "0")
               then "• `" + $build.digest_ref + "` · " +
-                   (if $build.signed == "true" then "signed" else "unsigned" end) + " · Trivy passed"
+                   (if $build.signed == "true" then "signed" else "unsigned" end) + " · Trivy passed · built " + $build.source_sha
               else error("missing digest, scan result or outstanding findings") end
             end' <<< "$RESULTS" > "$RUNNER_TEMP/images.md"
 
       - name: Publish one PR report after all checks
         if: >-
-          inputs.phase != 'select' && github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-          (inputs.phase == 'comment' || fromJSON(inputs.results).scope.outputs.scope == 'full')
+          always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+          (inputs.phase == 'select' || inputs.phase == 'comment' || fromJSON(inputs.results).scope.outputs.scope == 'full')
         env:
           GH_TOKEN: ${{ github.token }}
+          PHASE: ${{ inputs.phase }}
+          REPORT: ${{ steps.report.outcome }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY"
-          gh api "$api/pulls/$PR" | jq -e --arg sha "$SHA" '.head.sha == $sha and .draft == false and .state == "open"' >/dev/null
+          gh api "$api/pulls/$PR" | jq -e --arg sha "$SHA" '.head.sha == $sha and .state == "open"' >/dev/null
           marker='<!-- prerelease-image-comment -->'
           id=$(gh api --paginate --slurp "$api/issues/$PR/comments?per_page=100" | jq -r --arg marker "$marker" '
             [ .[][] | select(.user.login == "github-actions[bot]" and (.body | contains($marker))) ][0].id // empty')
           endpoint="$api/issues/$PR/comments"
           method=POST
           if [[ -n "$id" ]]; then endpoint="$api/issues/comments/$id"; method=PATCH; fi
-          body=$(printf '%s\n**Verified images for %s**\n\n%s' "$marker" "$SHA" "$(cat "$RUNNER_TEMP/images.md")")
+          if [[ "$PHASE" == select ]]; then
+            [[ -n "$id" ]] || exit 0
+            REPORT="pending or deferred (run $GITHUB_RUN_ID)"
+          fi
+          if [[ "$REPORT" != success ]]; then echo "Image verification: $REPORT" > "$RUNNER_TEMP/images.md"; fi
+          body=$(printf '%s\n**PR head %s**\n\n%s' "$marker" "$SHA" "$(cat "$RUNNER_TEMP/images.md")")
           gh api --silent --method "$method" "$endpoint" -f body="$body"
 
       - name: Close the PR status only after the selected checks

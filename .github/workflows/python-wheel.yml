@@ -80,6 +80,7 @@ concurrency:
   # Kein cancel-in-progress: ein abgebrochener Upload laesst ein halbes Asset.
   group: python-wheel-${{ github.workflow }}-${{ github.ref }}-${{ inputs.working_directory }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   build:

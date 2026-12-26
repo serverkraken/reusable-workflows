@@ -123,6 +123,7 @@ concurrency:
   # schreibt, serialisiert auf nichts.
   group: ${{ inputs.commit && format('repo-push-{0}', github.repository) || format('chart-image-bump-test-{0}-{1}', github.repository, github.run_id) }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   bump:
@@ -240,7 +241,10 @@ jobs:
           git add -- "$VALUES"
           git commit -m "$MESSAGE"
           # The build jobs ran for minutes; main may have moved meanwhile.
-          git pull --rebase
+          git fetch origin "$(git branch --show-current)"
+          # A concurrent change to an input or destination invalidates this render.
+          git diff --exit-code HEAD^ FETCH_HEAD -- "$VALUES"
+          git rebase FETCH_HEAD
           git push
 
       - name: Summary

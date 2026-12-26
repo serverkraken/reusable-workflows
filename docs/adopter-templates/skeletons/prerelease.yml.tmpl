@@ -125,6 +125,20 @@ jobs:
       dockerfile: "{{ $df.path }}"
     {{- end }}
       image_name: "{{ $df.image_name }}"
+    {{- $previewArgs := coll.Slice }}
+    {{- range $key := index $df "build_args" }}
+      {{- if eq $key "APT_REFRESH" }}
+      daily_apt_refresh: true
+      {{- else }}
+        {{- $previewArgs = coll.Append $key $previewArgs }}
+      {{- end }}
+    {{- end }}
+    {{- if $previewArgs }}
+      build_args: |
+    {{- range $key := $previewArgs }}
+        {{ $key }}={{ if eq $key "VERSION" }}v0.0.0{{ else if eq $key "GIT_SHA" }}{{`${{ github.sha }}`}}{{ else }}{{`${{ github.run_id }}-${{ github.run_attempt }}`}}{{ end }}
+    {{- end }}
+    {{- end }}
     {{- if (index $df "platforms") }}
       platforms: "{{ index $df "platforms" }}"
     {{- end }}

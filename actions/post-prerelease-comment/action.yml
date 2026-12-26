@@ -55,6 +55,7 @@ runs:
         IMAGE_REF: ${{ inputs.image_ref }}
         TRIVY_STATUS: ${{ inputs.trivy_status }}
         COMMIT_SHA: ${{ inputs.commit_sha }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
       run: |
         set -euo pipefail
         if [[ -n "$COMMIT_SHA" ]]; then
@@ -72,6 +73,7 @@ runs:
         docker pull $IMAGE_REF
         \`\`\`
 
+        PR head ${PR_HEAD:-unknown}
         Built from \`$SHORT_SHA\`
         EOF
         )

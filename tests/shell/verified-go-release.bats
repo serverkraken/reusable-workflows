@@ -146,11 +146,26 @@ STUB
   [ "$(yq '.jobs.goreleaser.with.ref' "$release")" = '${{ needs.release-please.outputs.tag_name }}' ]
   file="$repo/.github/workflows/goreleaser.yml"
   ref=$(yq '.jobs[].steps[] | select(.uses == "actions/checkout@*") | .with.ref' "$file")
-  [ "$ref" = '${{ inputs.ref }}' ]
+  [ "$ref" = '${{ inputs.ref || github.event.workflow_run.head_sha }}' ]
   git commit --allow-empty -qm newer-event
   event=$(git rev-parse HEAD)
   git checkout -q --detach v1.1.0
   [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
   [ "$(git rev-parse HEAD)" != "$event" ]
   [ ! -f calls ]
+}
+
+@test "workflow_run releases bind the tag to the successful push, not a later default branch" {
+  export GITHUB_EVENT_NAME=workflow_run GITHUB_EVENT_PATH="$RUNNER_TEMP/event" RELEASE_REF=v1.1.0
+  jq -n --arg sha "$GITHUB_SHA" '{workflow_run:{head_sha:$sha,event:"push",head_branch:"main",
+    head_repository:{full_name:"org/demo"},conclusion:"success",status:"completed"}}' > "$GITHUB_EVENT_PATH"
+  GITHUB_SHA=$BEFORE python3 "$SCRIPT" plan
+  grep -Fx plan=build "$GITHUB_OUTPUT"
+  for expr in '.workflow_run.head_branch="other"' '.workflow_run.conclusion="cancelled"' '.workflow_run.event="pull_request"'; do
+    run env GITHUB_EVENT_PATH=bad bash -c 'jq "$1" "$2" > bad && python3 "$3" plan' _ "$expr" "$RUNNER_TEMP/event" "$SCRIPT"
+    [ "$status" -ne 0 ]
+  done
+  git checkout -q --detach "$BEFORE"
+  run python3 "$SCRIPT" plan
+  [ "$status" -ne 0 ]
 }

@@ -91,14 +91,18 @@ PY
         run bash scripts/onboard-render.sh "$repo" "$target" "$BATS_TEST_TMPDIR/profile" "$pin"
       fi
       case "$pin" in
-        v4|v5.4.0)
+        v4|v5.4.0|v5.5.0|a6c4530e4b3304d71a7844a06881744549c814d4)
           [ "$status" -ne 0 ]
           [[ "$output" == *"Incompatible catalog pin"* ]]
+          if [[ "$pin" == v5.5.0 || "$pin" == a6c* ]]; then
+            [[ "$output" == *"image-check.yml@"* ]]
+          fi
           [ "$(<"$target/.github/workflows/ci.yml")" == original ]
           [ ! -e "$target/.github/workflows/release.yml" ]
           ;;
         *)
           [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+          grep -q "image-check.yml@$pin" "$target/.github/workflows/ci.yml"
           grep -q "docker-promote.yml@$pin" "$target/.github/workflows/release.yml"
           ;;
       esac

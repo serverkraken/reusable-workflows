@@ -184,6 +184,12 @@ jobs:
       dockerfile: "{{ $df.path }}"
     {{- end }}
       image_name: "{{ $df.image_name }}"
+    {{- if index $df "build_args" }}
+      build_args: |
+    {{- range $key := $df.build_args }}
+        {{ $key }}={{ if eq $key "VERSION" }}{{ $tag }}{{ else if eq $key "GIT_SHA" }}{{`${{ github.event.workflow_run.head_sha }}`}}{{ else }}{{`${{ github.run_id }}-${{ github.run_attempt }}`}}{{ end }}
+    {{- end }}
+    {{- end }}
     {{- if (index $df "platforms") }}
       platforms: "{{ index $df "platforms" }}"
     {{- end }}

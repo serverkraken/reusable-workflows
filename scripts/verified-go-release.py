@@ -34,6 +34,21 @@ def target():
         if not ref:
             stop("Manual recovery needs an existing tag")
         return ref
+    if event == "workflow_run":
+        trigger = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"]
+        sha = trigger["head_sha"]
+        if (trigger["event"] != "push" or trigger["head_branch"] != "main"
+                or trigger["head_repository"]["full_name"] != repo
+                or trigger["conclusion"] != "success" or trigger["status"] != "completed"
+                or not re.fullmatch("[0-9a-f]{40}", sha)):
+            stop("Unverified workflow run")
+        if not ref and version(sha) == version(sha + "^"):
+            return ""
+        if run("git", "rev-parse", "HEAD").decode().strip() != sha:
+            stop("The checked out revision differs from the verified push")
+        if ref and ref != "v" + version(sha):
+            stop("Tag differs from the verified manifest")
+        return ref or "v" + version(sha)
     if event != "push":
         stop("Verified releases require push or workflow_dispatch")
     before = os.environ["BEFORE"]
