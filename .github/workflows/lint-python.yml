@@ -45,7 +45,7 @@ concurrency:
 
 jobs:
   lint:
-    runs-on: ${{ fromJSON((github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]') && '["ubuntu-24.04"]' || inputs.runs_on) }}
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-24.04"]' || inputs.runs_on) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
@@ -61,7 +61,7 @@ jobs:
         # zu pruefen — gemessen an Lauf 33062297620.
         working-directory: ${{ github.workspace }}
         env:
-          RUNS_ON: ${{ (github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]') && '["ubuntu-24.04"]' || inputs.runs_on }}
+          RUNS_ON: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')) && '["ubuntu-24.04"]' || inputs.runs_on }}
         run: |
           set -euo pipefail
           trimmed="${RUNS_ON//[[:space:]]/}"

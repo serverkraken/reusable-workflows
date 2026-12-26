@@ -1235,6 +1235,7 @@ An analysis timeout fails the scan and does not trigger a retry.
 | input | `timeout_minutes` | number | no | `20` | Job timeout in minutes (since v4.33.0). |
 | output | `scanned_ref` | string | — | — | Explicitly scanned digest reference. |
 | output | `scanned_platforms` | string | — | — | Completed platforms, canonical sorted CSV. |
+| output | `policy_reason` | string | — | — | Scan verdict code (passed, advisory, severity, scanners, excluded-paths, findings or missing-digest-or-platform). Does not replace the required policy check. |
 | output | `policy_passed` | string | — | — | True only for a blocking clean digest scan covering vulnerabilities and secrets at HIGH and CRITICAL without excluded paths. |
 | output  | `findings_count`  | string  | —        | —                            | Number of severity-matching findings |
 | secret  | `release_please_app_client_id`  | — | **yes** | — | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |

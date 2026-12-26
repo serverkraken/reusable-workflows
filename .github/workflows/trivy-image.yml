@@ -59,6 +59,8 @@ on:
         value: ${{ jobs.scan.outputs.scanned_ref }}
       scanned_platforms:
         value: ${{ jobs.scan.outputs.scanned_platforms }}
+      policy_reason:
+        value: ${{ jobs.scan.outputs.policy_reason }}
       policy_passed:
         value: ${{ jobs.scan.outputs.policy_passed }}
       findings_count:
@@ -88,6 +90,7 @@ jobs:
     outputs:
       scanned_ref: ${{ steps.evidence.outputs.scanned_ref }}
       scanned_platforms: ${{ steps.evidence.outputs.scanned_platforms }}
+      policy_reason: ${{ steps.evidence.outputs.policy_reason }}
       policy_passed: ${{ steps.evidence.outputs.policy_passed }}
       findings_count: ${{ steps.count.outputs.findings_count }}
     steps:
@@ -396,13 +399,19 @@ jobs:
           set -euo pipefail
           platforms=$(LC_ALL=C sort "$RUNNER_TEMP/scanned-platforms" | paste -sd, -)
           passed=false
+          reason=missing-digest-or-platform
           if [[ "$IMAGE" =~ ^[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ && -n "$platforms" ]]; then
             echo "scanned_ref=$IMAGE" >> "$GITHUB_OUTPUT"
             echo "scanned_platforms=$platforms" >> "$GITHUB_OUTPUT"
-            if [[ "$BLOCK" == true && "$COUNT" == 0 && -z "$PATHS" &&
-                  ",$SCANNERS," == *,vuln,* && ",$SCANNERS," == *,secret,* &&
-                  ",$SEVERITY," == *,HIGH,* && ",$SEVERITY," == *,CRITICAL,* ]]; then
+            if [[ "$BLOCK" != true ]]; then reason=advisory
+            elif [[ ",$SEVERITY," != *,HIGH,* || ",$SEVERITY," != *,CRITICAL,* ]]; then reason=severity
+            elif [[ ",$SCANNERS," != *,vuln,* || ",$SCANNERS," != *,secret,* ]]; then reason=scanners
+            elif [[ -n "$PATHS" ]]; then reason=excluded-paths
+            elif [[ "$COUNT" != 0 ]]; then reason=findings
+            else
               passed=true
+              reason=passed
             fi
           fi
+          echo "policy_reason=$reason" >> "$GITHUB_OUTPUT"
           echo "policy_passed=$passed" >> "$GITHUB_OUTPUT"

@@ -99,6 +99,12 @@ jobs:
               then if $build.result == "skipped" and $scan.result == "skipped" then empty
                    else error("unexpected build or scan outside release scope: " + $id) end
               elif $build.result != "success" or $scan.result != "success" then error("missing successful build or scan for " + $id)
+              elif $scan.outputs.policy_passed != "true" and $scan.outputs.policy_reason == "advisory"
+              then error("report-only scan for " + $id + " requires fail_on_findings=true for publication")
+              elif $scan.outputs.policy_passed != "true" and $scan.outputs.policy_reason == "severity"
+              then error("scan for " + $id + " must cover HIGH and CRITICAL")
+              elif $scan.outputs.policy_passed != "true" and $scan.outputs.policy_reason == "scanners"
+              then error("scan for " + $id + " must cover vuln and secret")
               elif $scan.outputs.policy_passed != "true" or $scan.outputs.findings_count != "0"
               then error("blocking scan required for " + $id + " (vuln,secret HIGH,CRITICAL, zero findings, no path exclusions)")
               elif $build.outputs.built_platforms != $scan.outputs.scanned_platforms

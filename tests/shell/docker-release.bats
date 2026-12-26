@@ -245,3 +245,16 @@ STUB
   EXPECTED_TAG=v1.0.0 bash "$RUNNER_TEMP/plan"
   [ "$(wc -l < "$RUNNER_TEMP/promote.tsv")" -eq 1 ]
 }
+
+@test "promotion reports the actual scan policy violation without writing" {
+  for reason in advisory severity scanners; do
+    run env RESULTS="$(jq --arg reason "$reason" '.["scan-one"].outputs += {policy_passed:"false",policy_reason:$reason}' <<< "$RESULTS")" bash "$RUNNER_TEMP/plan"
+    [ "$status" -ne 0 ]
+    [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+    case "$reason" in
+      advisory) [[ "$output" == *"fail_on_findings=true"* ]] ;;
+      severity) [[ "$output" == *"HIGH and CRITICAL"* ]] ;;
+      scanners) [[ "$output" == *"vuln and secret"* ]] ;;
+    esac
+  done
+}

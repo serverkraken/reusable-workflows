@@ -175,7 +175,13 @@ STUB
   grep -Fx "scanned_platforms=linux/amd64,linux/arm64" pass
   grep -Fx 'policy_passed=true' pass
   for input in COUNT=1 BLOCK=false SEVERITY=CRITICAL SCANNERS=secret IMAGE=org/app:v1 PATHS=app; do
+    : > fail
     GITHUB_OUTPUT=fail env "$input" bash evidence
+    case "$input" in
+      BLOCK=*) grep -Fx policy_reason=advisory fail ;;
+      SEVERITY=*) grep -Fx policy_reason=severity fail ;;
+      SCANNERS=*) grep -Fx policy_reason=scanners fail ;;
+    esac
     [ "$(tail -1 fail)" = policy_passed=false ]
   done
 }

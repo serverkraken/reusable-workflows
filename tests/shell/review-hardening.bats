@@ -216,7 +216,7 @@ for atom in ['lint-python','test-python','trivy-fs']:
     assert all(v["required"]=="false" for v in doc["on"]["workflow_call"]["secrets"].values())
     assert 'secrets.' not in src and 'create-github-app-token' not in src
     for job in doc["jobs"].values():
-        assert all(t in job["runs-on"] for t in (".fork", "dependabot[bot]", "ubuntu-24.04"))
+        assert all(t in job["runs-on"] for t in ("head.repo.full_name != github.repository", "dependabot[bot]", "ubuntu-24.04"))
         checkouts=[s for s in job["steps"] if s.get("uses","").startswith("actions/checkout@")]
         assert len(checkouts)==2 and all(s["with"]["persist-credentials"]=="false" for s in checkouts)
         for step in job['steps']:
