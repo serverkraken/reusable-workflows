@@ -5,6 +5,7 @@ components:
     dockerfiles:
       - path: images/tools/Dockerfile
         image: acme/multi/tools
+        build_args: VERSION,GIT_SHA,APT_REFRESH
       # Zweites Image derselben Komponente: erst ab zwei greift die
       # $imgSuffix-Herleitung, und release.yml.tmpl leitet sie an ZWEI Stellen
       # her (Job-Definition und die needs-Liste von chart-image-pins). Weichen
@@ -27,6 +28,7 @@ components:
     fail_on_findings: false
   - path: images/worker
     image: acme/multi/worker
+    build_args: APT_REFRESH
     context: .
     platforms: linux/amd64
     # Covers the scan-option emit path: an image that vendors third-party

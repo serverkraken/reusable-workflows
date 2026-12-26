@@ -40,7 +40,11 @@
       {{- if ne $component.path "." -}}{{- $file = printf "%s/%s" $component.path $df.path -}}{{- end -}}
       {{- $context := index $df "context" | default $component.path -}}
       {{- $targets := index $df "platforms" | default "linux/amd64,linux/arm64" -}}
-      {{- $images = coll.Append (coll.Dict "name" $file "context" $context "dockerfile" $file "platforms" $targets) $images -}}
+      {{- $spec := coll.Dict "name" $file "context" $context "dockerfile" $file "platforms" $targets -}}
+      {{- if index $df "build_args" -}}
+        {{- $spec = coll.Merge $spec (coll.Dict "arguments" $df.build_args) -}}
+      {{- end -}}
+      {{- $images = coll.Append $spec $images -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}

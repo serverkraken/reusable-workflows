@@ -17,7 +17,7 @@ jobs:
       pull-requests: read
     with:
       images: >-
-        [{"context":".","dockerfile":"images/tools/Dockerfile","name":"images/tools/Dockerfile","platforms":"linux/amd64,linux/arm64"},{"context":".","dockerfile":"images/tools/Dockerfile.debug","name":"images/tools/Dockerfile.debug","platforms":"linux/amd64,linux/arm64"},{"context":"images/api","dockerfile":"images/api/Dockerfile","name":"images/api/Dockerfile","platforms":"linux/amd64,linux/arm64"},{"context":".","dockerfile":"images/worker/Dockerfile","name":"images/worker/Dockerfile","platforms":"linux/amd64"}]
+        [{"arguments":["VERSION","GIT_SHA","APT_REFRESH"],"context":".","dockerfile":"images/tools/Dockerfile","name":"images/tools/Dockerfile","platforms":"linux/amd64,linux/arm64"},{"context":".","dockerfile":"images/tools/Dockerfile.debug","name":"images/tools/Dockerfile.debug","platforms":"linux/amd64,linux/arm64"},{"context":"images/api","dockerfile":"images/api/Dockerfile","name":"images/api/Dockerfile","platforms":"linux/amd64,linux/arm64"},{"arguments":["APT_REFRESH"],"context":".","dockerfile":"images/worker/Dockerfile","name":"images/worker/Dockerfile","platforms":"linux/amd64"}]
   secscan:
     uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     permissions:

@@ -1,5 +1,6 @@
 """Select all images on main, or the complete set of affected PR images."""
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -67,9 +68,20 @@ def matrix(images, reasons, fork):
             labels = ["self-hosted", "Linux"] + (["ARM64"] if arm else ["X64", "performance"])
             if fork:
                 labels = ["ubuntu-24.04-arm" if arm else "ubuntu-24.04"]
+            args = image.get("build_args", "").splitlines()
+            for key in image.get("arguments", []):
+                if key == "VERSION":
+                    value = "v0.0.0"
+                elif key == "GIT_SHA":
+                    value = os.environ["GITHUB_SHA"]
+                elif key in ("APT_REFRESH", "APT_FRISCH", "APK_REFRESH"):
+                    value = datetime.now(timezone.utc).date().isoformat()
+                else:
+                    raise ValueError("Unsupported build argument")
+                args.append(f"{key}={value}")
             jobs.append(dict(name=name, platform=platform, labels=labels,
                              context=image.get("context", "."), file=image.get("dockerfile", "Dockerfile"),
-                             args=image.get("build_args", "")))
+                             args="\n".join(args)))
     return jobs
 
 

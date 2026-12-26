@@ -488,7 +488,7 @@ func componentsFromManifest(repo string, m *manifest.Manifest, fe *fsErrors) ([]
 		}
 		dockerfiles := inventoryDockerfiles(repo, mc.Path, mc.Image, fe)
 		mcOverrides := imageOverrides{
-			context: mc.Context, platforms: mc.Platforms, scanners: mc.Scanners, severity: mc.Severity,
+			buildArgs: mc.BuildArgs, context: mc.Context, platforms: mc.Platforms, scanners: mc.Scanners, severity: mc.Severity,
 			uploadSARIF: mc.UploadSARIF, failOnFindings: mc.FailOnFindings, release: mc.Release,
 		}
 		if mc.Image != "" || mcOverrides.set() {
@@ -525,7 +525,7 @@ func componentsFromManifest(repo string, m *manifest.Manifest, fe *fsErrors) ([]
 			df := resolveDockerfile(full, filepath.Base(spec.Path), filepath.ToSlash(filepath.Dir(spec.Path)), spec.Image)
 			df.Path = relSlash
 			applyDockerfileSpec(&df, imageOverrides{
-				context: spec.Context, platforms: spec.Platforms, scanners: spec.Scanners, severity: spec.Severity,
+				buildArgs: spec.BuildArgs, context: spec.Context, platforms: spec.Platforms, scanners: spec.Scanners, severity: spec.Severity,
 				uploadSARIF: spec.UploadSARIF, failOnFindings: spec.FailOnFindings, release: spec.Release,
 			})
 			dockerfiles = append(dockerfiles, df)
@@ -586,16 +586,20 @@ func componentsFromManifest(repo string, m *manifest.Manifest, fe *fsErrors) ([]
 // positional arguments: they are nearly all strings, so a new key added in the
 // wrong slot would compile and silently configure something else.
 type imageOverrides struct {
+	buildArgs                              []string
 	context, platforms, scanners, severity string
 	uploadSARIF, failOnFindings, release   *bool
 }
 
 func (o imageOverrides) set() bool {
-	return o.context != "" || o.platforms != "" || o.scanners != "" || o.severity != "" ||
+	return len(o.buildArgs) > 0 || o.context != "" || o.platforms != "" || o.scanners != "" || o.severity != "" ||
 		o.uploadSARIF != nil || o.failOnFindings != nil || o.release != nil
 }
 
 func applyDockerfileSpec(df *domain.Dockerfile, o imageOverrides) {
+	if len(o.buildArgs) > 0 {
+		df.BuildArgs = o.buildArgs
+	}
 	if o.context != "" {
 		df.Context = o.context
 	}

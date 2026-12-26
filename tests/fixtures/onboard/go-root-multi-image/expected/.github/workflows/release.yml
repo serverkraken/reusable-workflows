@@ -43,6 +43,10 @@ jobs:
     with:
       dockerfile: "images/tools/Dockerfile"
       image_name: "acme/multi/tools"
+      build_args: |
+        VERSION=v${{ fromJSON(needs.release-please.outputs.releases)['.'].version }}
+        GIT_SHA=${{ github.event.workflow_run.head_sha }}
+        APT_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['.'].version }}"
       defer_publication: true
       ref: "${{ fromJSON(needs.release-please.outputs.releases)['.'].tag_name }}"
@@ -135,6 +139,8 @@ jobs:
     with:
       dockerfile: "images/worker/Dockerfile"
       image_name: "acme/multi/worker"
+      build_args: |
+        APT_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
       platforms: "linux/amd64"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['images/worker'].version }}"
       defer_publication: true
