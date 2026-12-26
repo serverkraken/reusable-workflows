@@ -117,9 +117,30 @@ PY
     run env VERIFY="$state" bash gate
     [ "$status" -ne 0 ]
   done
-  DRAFT=true VERIFY=skipped IMAGES='[]' bash gate
+  DRAFT=true SELECT=skipped VERIFY=skipped IMAGES='' GITHUB_STEP_SUMMARY=summary bash gate
+  grep -F 'ready_for_review' summary
+  run env DRAFT=true VERIFY=skipped IMAGES='[]' GITHUB_STEP_SUMMARY=summary bash gate
+  [ "$status" -ne 0 ]
+  run env SELECT=skipped IMAGES='' VERIFY=skipped bash gate
+  [ "$status" -ne 0 ]
   run env IMAGES='[]' VERIFY=skipped bash gate
   [ "$status" -ne 0 ]
+}
+
+@test "cancelled image runs release the PR group and drafts skip the checkout" {
+  python3 - "$ROOT/.github/workflows/image-check.yml" <<'PY'
+import sys, yaml
+with open(sys.argv[1]) as source:
+    jobs = yaml.safe_load(source)["jobs"]
+assert jobs["select"]["if"] == "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+assert jobs["verify"]["needs"] == "select"
+gate = jobs["summary"]
+assert set(gate["needs"]) == {"select", "verify"}
+assert gate["if"] == "!cancelled()"
+assert "contains(needs.*.result, 'cancelled') && 'cancelled'" in gate["name"]
+assert "draft' ||" in gate["name"] and gate["name"].endswith("'required' }}")
+assert all("uses" not in step for step in gate["steps"])
+PY
 }
 
 @test "manual recovery requires a unique successful push for the exact release tag" {
