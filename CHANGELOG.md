@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.9.2](https://github.com/serverkraken/reusable-workflows/compare/v5.9.1...v5.9.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* Zeitlimit für den lokalen Trivy-Scan an den Plattformjob binden ([#529](https://github.com/serverkraken/reusable-workflows/issues/529)) ([762d3a7](https://github.com/serverkraken/reusable-workflows/commit/762d3a732ba5841aaca9e599214d69ec8c614a6d))
+
 ## [5.9.1](https://github.com/serverkraken/reusable-workflows/compare/v5.9.0...v5.9.1) (2026-12-26)
 
 
