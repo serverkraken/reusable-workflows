@@ -631,7 +631,7 @@ jobs:
   # einmal direkt vor cosign.
   sign-keyless:
     name: sign keyless
-    if: inputs.signing == 'keyless'
+    if: "!cancelled() && needs.publish.result == 'success' && inputs.signing == 'keyless'"
     needs: [guard, plan, build-game, build-adapter, publish]
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     # timeout-fixed: drei Signaturen und der Bundle-Nachweis mit begrenzten Wiederholungen
@@ -716,7 +716,7 @@ jobs:
   # ausserdem jeden Weg zu Fulcio.
   sign-key:
     name: sign with key
-    if: inputs.signing == 'key'
+    if: "!cancelled() && needs.publish.result == 'success' && inputs.signing == 'key'"
     needs: [guard, plan, build-game, build-adapter, publish]
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     # timeout-fixed: drei Signaturen und der Bundle-Nachweis mit begrenzten Wiederholungen
@@ -942,3 +942,11 @@ jobs:
               done
             fi
           } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Require the selected signature after every successful publication
+        if: always() && needs.publish.result == 'success'
+        env:
+          REQUESTED: ${{ inputs.signing }}
+          SIGNED: ${{ needs.sign-keyless.outputs.signing || needs.sign-key.outputs.signing }}
+        run: |
+          [[ -n "$SIGNED" && "$SIGNED" == "$REQUESTED" ]]
