@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.9.1](https://github.com/serverkraken/reusable-workflows/compare/v5.9.0...v5.9.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* Überholte Image-Prüfungen geben die PR-Warteschlange frei ([#527](https://github.com/serverkraken/reusable-workflows/issues/527)) ([5355fa2](https://github.com/serverkraken/reusable-workflows/commit/5355fa217bb0b64c9b2aa22f52692c93a439fcff))
+
 ## [5.9.0](https://github.com/serverkraken/reusable-workflows/compare/v5.8.1...v5.9.0) (2026-12-26)
 
 
