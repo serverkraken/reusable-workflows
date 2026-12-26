@@ -9,6 +9,7 @@ on:
       timeout_minutes:
         type: number
         default: 60
+        description: Total platform job timeout in minutes. Also sets the Trivy image scan deadline.
 
 permissions:
   contents: read
@@ -77,8 +78,11 @@ jobs:
             --output "type=docker,dest=$RUNNER_TEMP/check.tar" -- "$CONTEXT"
       - name: Scan the local artifact
         id: scan
+        env:
+          TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         run: |
-          trivy image --input "$RUNNER_TEMP/check.tar" --scanners vuln,secret,misconfig \
+          trivy image --input "$RUNNER_TEMP/check.tar" --timeout "${TIMEOUT_MINUTES}m" \
+            --scanners vuln,secret,misconfig \
             --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
       - name: Summary
         if: always()

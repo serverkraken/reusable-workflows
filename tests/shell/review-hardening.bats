@@ -127,6 +127,29 @@ PY
   [ "$status" -ne 0 ]
 }
 
+@test "local Trivy scans use the platform timeout and propagate scanner failures" {
+  python3 - "$ROOT/.github/workflows/image-check.yml" <<'PY'
+import os, pathlib, subprocess, sys, yaml
+
+job = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())["jobs"]["verify"]
+step, = [s for s in job["steps"] if s.get("id") == "scan"]
+assert step["env"]["TIMEOUT_MINUTES"] == job["timeout-minutes"] == "${{ inputs.timeout_minutes }}"
+stub = pathlib.Path("trivy")
+stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > arguments\nexit "$SCAN_STATUS"\n')
+stub.chmod(0o755)
+for limit, status in (("19", 0), ("60", 1), ("23", 124)):
+    env = dict(os.environ, PATH=f"{os.getcwd()}:{os.environ['PATH']}",
+               TIMEOUT_MINUTES=limit, SCAN_STATUS=str(status))
+    result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env)
+    args = pathlib.Path("arguments").read_text().splitlines()
+    assert args[:1] == ["image"]
+    for flag, value in (("--timeout", limit + "m"), ("--exit-code", "1"),
+                        ("--scanners", "vuln,secret,misconfig"), ("--severity", "HIGH,CRITICAL")):
+        assert args.count(flag) == 1 and args[args.index(flag) + 1] == value
+    assert result.returncode == status
+PY
+}
+
 @test "cancelled image runs release the PR group and drafts skip the checkout" {
   python3 - "$ROOT/.github/workflows/image-check.yml" <<'PY'
 import sys, yaml
