@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   select:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["ubuntu-24.04"]' || '["self-hosted","Linux","low-performance"]') }}
     # timeout-fixed: catalog checkout and paginated metadata only
     timeout-minutes: 5
@@ -37,7 +38,7 @@ jobs:
 
   verify:
     needs: select
-    if: needs.select.outputs.selected != '[]'
+    if: needs.select.result == 'success' && needs.select.outputs.selected != '[]'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
@@ -101,9 +102,11 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   summary:
-    name: ${{ github.event.pull_request.draft && 'draft' || 'required' }}
+    name: ${{ github.event.pull_request.draft && 'draft' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'required' }}
     needs: [select, verify]
-    if: always()
+    # A queued always() job can hold the PR concurrency group after cancellation.
+    # Ordinary failures must still reach the gate.
+    if: "!cancelled()"
     runs-on: ${{ fromJSON(github.event.pull_request.head.repo.fork && '["ubuntu-24.04"]' || '["self-hosted","Linux","low-performance"]') }}
     # timeout-fixed: validate the matrix outcome only
     timeout-minutes: 5
@@ -117,10 +120,11 @@ jobs:
           VERIFY: ${{ needs.verify.result }}
         run: |
           set -euo pipefail
-          [[ "$SELECT" == success ]]
           if [[ "$DRAFT" == true ]]; then
-            [[ "$IMAGES" == '[]' && "$VERIFY" == skipped ]]
+            [[ "$SELECT" == skipped && -z "$IMAGES" && "$VERIFY" == skipped ]]
+            echo "Draft PR. Image builds and scans start on ready_for_review." >> "$GITHUB_STEP_SUMMARY"
           else
+            [[ "$SELECT" == success ]]
             jq -e 'type=="array" and length>0' <<< "$IMAGES"
             [[ "$VERIFY" == success ]]
           fi
