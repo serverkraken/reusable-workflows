@@ -28,6 +28,10 @@ name: package
 on:
   workflow_call:
     inputs:
+      run_trivy:
+        type: boolean
+        default: false
+        description: Require clean scans of every staged digest before releasing any image. Use true for releases. Legacy false publishes directly without a scan.
       game:
         description: >-
           Game identity; must equal `identity.game` in the manifest. Lowercase
@@ -180,6 +184,7 @@ env:
 concurrency:
   group: package-${{ inputs.image_prefix || github.repository }}-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   # Blocklos: erbt die Rechte des Aufrufers. Nur hier (und in sign-keyless) gibt es
@@ -467,6 +472,7 @@ jobs:
       dockerhub_token: ${{ secrets.dockerhub_token }}
     with:
       tag: ${{ needs.plan.outputs.image_tag }}
+      defer_publication: ${{ inputs.run_trivy }}
       # Explicit fixture tags need no shared latest alias.
       prerelease: ${{ github.repository == 'serverkraken/reusable-workflows' && startsWith(inputs.manifest, 'tests/fixtures/arena-package/') }}
       catalog_ref: ${{ needs.guard.outputs.catalog_sha }}
@@ -496,6 +502,7 @@ jobs:
       dockerhub_token: ${{ secrets.dockerhub_token }}
     with:
       tag: ${{ needs.plan.outputs.image_tag }}
+      defer_publication: ${{ inputs.run_trivy }}
       # Explicit fixture tags need no shared latest alias.
       prerelease: ${{ github.repository == 'serverkraken/reusable-workflows' && startsWith(inputs.manifest, 'tests/fixtures/arena-package/') }}
       catalog_ref: ${{ needs.guard.outputs.catalog_sha }}
@@ -511,9 +518,26 @@ jobs:
       runs_on_arm64: ${{ inputs.runs_on_arm64 }}
       runs_on_merge: ${{ inputs.runs_on_merge }}
 
+  promote:
+    if: inputs.run_trivy
+    needs: [guard, plan, build-game, build-adapter]
+    uses: ./.github/workflows/docker-promote.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      batch_tag: ${{ needs.plan.outputs.image_tag }}
+      batch_platforms: ${{ inputs.platforms }}
+      results: >-
+        [{"image_name":"${{ needs.plan.outputs.prefix }}/game"},{"image_name":"${{ needs.plan.outputs.prefix }}/adapter"}]
+      timeout_minutes: 40
+
   publish:
     name: publish package
-    needs: [guard, plan, build-game, build-adapter]
+    needs: [guard, plan, build-game, build-adapter, promote]
+    if: >-
+      !cancelled() && needs.build-game.result == 'success' && needs.build-adapter.result == 'success' &&
+      (inputs.run_trivy && needs.promote.result == 'success' || !inputs.run_trivy && needs.promote.result == 'skipped')
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     # timeout-fixed: ein kleiner Push und wenige Registry-Abfragen, wenige Minuten
     timeout-minutes: 20
@@ -607,7 +631,7 @@ jobs:
   # einmal direkt vor cosign.
   sign-keyless:
     name: sign keyless
-    if: inputs.signing == 'keyless'
+    if: "!cancelled() && needs.publish.result == 'success' && inputs.signing == 'keyless'"
     needs: [guard, plan, build-game, build-adapter, publish]
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     # timeout-fixed: drei Signaturen und der Bundle-Nachweis mit begrenzten Wiederholungen
@@ -692,7 +716,7 @@ jobs:
   # ausserdem jeden Weg zu Fulcio.
   sign-key:
     name: sign with key
-    if: inputs.signing == 'key'
+    if: "!cancelled() && needs.publish.result == 'success' && inputs.signing == 'key'"
     needs: [guard, plan, build-game, build-adapter, publish]
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     # timeout-fixed: drei Signaturen und der Bundle-Nachweis mit begrenzten Wiederholungen
@@ -918,3 +942,11 @@ jobs:
               done
             fi
           } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Require the selected signature after every successful publication
+        if: always() && needs.publish.result == 'success'
+        env:
+          REQUESTED: ${{ inputs.signing }}
+          SIGNED: ${{ needs.sign-keyless.outputs.signing || needs.sign-key.outputs.signing }}
+        run: |
+          [[ -n "$SIGNED" && "$SIGNED" == "$REQUESTED" ]]

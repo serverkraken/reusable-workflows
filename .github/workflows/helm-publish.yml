@@ -99,6 +99,7 @@ concurrency:
     helm-${{ inputs.oci_registry }}-${{ inputs.chart_path }}-${{ inputs.dry_run &&
     format('dry-{0}-{1}-{2}', github.run_id, inputs.image_pins != '', inputs.lint_values) || 'publish' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   publish:

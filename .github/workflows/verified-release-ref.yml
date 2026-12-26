@@ -1,0 +1,58 @@
+name: verified-release-ref
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    outputs:
+      sha:
+        value: ${{ jobs.verify.outputs.sha }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: [self-hosted, Linux]
+    # timeout-fixed: metadata reads only
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+    steps:
+      - name: Require existing stable tag on a verified push
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          EXPECTED: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          [[ "$GITHUB_REF" == "refs/heads/$BRANCH" ]]
+          api="repos/$GITHUB_REPOSITORY"
+          sha=$(gh api "$api/commits/refs/tags/$TAG" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ && ( -z "$EXPECTED" || "$EXPECTED" == "$sha" ) ]]
+          gh api "$api/compare/$sha...$BRANCH" --jq .merge_base_commit.sha | grep -Fx "$sha"
+          gh api "$api/actions/workflows/ci.yml/runs?event=push&head_sha=$sha&per_page=100" |
+            jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" '
+              .total_count == 1 and (.workflow_runs|length)==1 and
+              (.workflow_runs[0] | .event=="push" and .path==".github/workflows/ci.yml" and
+                .head_repository.full_name==$repo and .head_branch==$branch and .head_sha==$sha and
+                .status=="completed" and .conclusion=="success")'
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Summary
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          SHA: ${{ steps.verify.outputs.sha }}
+        run: |
+          {
+            echo "## verified-release-ref"
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Commit | $SHA |"
+            echo "| Result | $RESULT |"
+          } >> "$GITHUB_STEP_SUMMARY"

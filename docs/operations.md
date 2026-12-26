@@ -894,16 +894,15 @@ Semantics:
   defeat the reason it exists. Images without it keep rendering the var
   expression unchanged.
 
-  Real case: mailstack's `crowdsec-sync` builds `FROM
-  crowdsecurity/crowdsec`, and the upstream image's own binaries carry 62
-  distinct CVEs (19 CRITICAL on v1.6.8, still 2 on v1.7.8) in the Go stdlib
-  and `golang.org/x/*` they were compiled against. Nothing in that Dockerfile
-  can fix them, `ignore_unfixed` does not help (the fixes exist upstream, they
-  are just not in the image), and the repo's own build stage is clean. Scanning
-  it is still worth it — the findings belong in code-scanning — but gating the
-  mail stack's releases on someone else's build schedule is not. That is
-  `fail_on_findings: false`, optionally with `severity: CRITICAL` to keep the
-  step summary focused.
+  Advisory scans remain available for diagnostics. A release promotion requires
+  a blocking scan covering HIGH and CRITICAL vulnerabilities and secrets on all
+  built platforms. Existing exceptions never carry over to another release.
+- **`build_args`** accepts a comma-separated list of distinct names per
+  component or Dockerfile. `VERSION` uses the release tag or `v0.0.0` for
+  checks. `GIT_SHA` uses the tested commit. `APT_REFRESH`, `APK_REFRESH` and
+  `APT_FRISCH` refresh packaging layers on each release attempt. Local image
+  checks use the UTC date. Published previews use daily APT refresh for
+  `APT_REFRESH`. Values, credentials and expressions are rejected.
 - **`app_version: true` keeps a chart's `appVersion` in step with its chart
   version.** release-please's `helm` strategy rewrites only `version:` —
   mailstack's chart reached 1.10.0 while its `appVersion` still read `v1.6.5`,

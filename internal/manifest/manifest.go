@@ -29,6 +29,7 @@ type Component struct {
 	CoverageThreshold                                         *int
 	TestTimeoutMinutes                                        int
 	Path, Language, Type, Image, Context, Platforms, Scanners string
+	BuildArgs                                                 []string
 	// ReleaseType overrides the release-please strategy inferred from Language,
 	// e.g. `simple` for a Rust crate that release-please cannot version itself.
 	ReleaseType string
@@ -56,6 +57,7 @@ type Component struct {
 
 type DockerfileSpec struct {
 	Path, Image, Context, Platforms, Scanners string
+	BuildArgs                                 []string
 	Severity                                  string
 	UploadSARIF                               *bool
 	FailOnFindings                            *bool
@@ -463,7 +465,7 @@ func decode(root *Node) (*Manifest, error) {
 }
 
 func decodeComponent(n *Node) (Component, error) {
-	if err := allowKeys(n, "path", "language", "release_type", "type", "image", "context", "platforms", "scanners", "severity", "upload_sarif", "fail_on_findings", "release", "unittest", "app_version", "dockerfiles", "coverage_source", "coverage_threshold", "test_timeout_minutes"); err != nil {
+	if err := allowKeys(n, "path", "language", "release_type", "type", "image", "context", "platforms", "build_args", "scanners", "severity", "upload_sarif", "fail_on_findings", "release", "unittest", "app_version", "dockerfiles", "coverage_source", "coverage_threshold", "test_timeout_minutes"); err != nil {
 		return Component{}, err
 	}
 	c := Component{Line: n.Line}
@@ -504,6 +506,9 @@ func decodeComponent(n *Node) (Component, error) {
 	if c.Platforms, err = optionalPlatforms(n, "platforms"); err != nil {
 		return c, err
 	}
+	if c.BuildArgs, err = optionalBuildArgs(n); err != nil {
+		return c, err
+	}
 	if c.Scanners, err = optionalScanners(n, "scanners"); err != nil {
 		return c, err
 	}
@@ -531,7 +536,7 @@ func decodeComponent(n *Node) (Component, error) {
 			return c, err
 		}
 		for _, item := range seq {
-			if err := allowKeys(item, "path", "image", "context", "platforms", "scanners", "severity", "upload_sarif", "fail_on_findings", "release"); err != nil {
+			if err := allowKeys(item, "path", "image", "context", "platforms", "build_args", "scanners", "severity", "upload_sarif", "fail_on_findings", "release"); err != nil {
 				return c, err
 			}
 			spec := DockerfileSpec{Line: item.Line}
@@ -548,6 +553,9 @@ func decodeComponent(n *Node) (Component, error) {
 				return c, err
 			}
 			if spec.Platforms, err = optionalPlatforms(item, "platforms"); err != nil {
+				return c, err
+			}
+			if spec.BuildArgs, err = optionalBuildArgs(item); err != nil {
 				return c, err
 			}
 			if spec.Scanners, err = optionalScanners(item, "scanners"); err != nil {
@@ -688,6 +696,23 @@ func optionalPlatforms(n *Node, key string) (string, error) {
 		platforms[i] = p
 	}
 	return strings.Join(platforms, ","), nil
+}
+
+// Values come exclusively from the catalog. No expressions or secrets.
+func optionalBuildArgs(n *Node) ([]string, error) {
+	raw, err := optionalString(n, "build_args")
+	if err != nil || raw == "" {
+		return nil, err
+	}
+	allowed := []string{"VERSION", "GIT_SHA", "APT_REFRESH", "APK_REFRESH", "APT_FRISCH"}
+	var args []string
+	for _, key := range strings.Split(raw, ",") {
+		if !contains(allowed, key) || contains(args, key) {
+			return nil, fmt.Errorf("line %d: invalid or duplicate build_args name %q", n.Map["build_args"].Line, key)
+		}
+		args = append(args, key)
+	}
+	return args, nil
 }
 
 // optionalSeverity validates the trivy `--severity` list the trivy-image atom

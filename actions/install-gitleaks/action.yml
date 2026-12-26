@@ -29,7 +29,7 @@ runs:
           *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
         esac
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
-        curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_${A}.tar.gz" -o gl.tar.gz
+        bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_${A}.tar.gz" gl.tar.gz
         tar -xzf gl.tar.gz gitleaks
         sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
         gitleaks version

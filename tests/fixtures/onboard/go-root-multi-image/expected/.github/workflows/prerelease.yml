@@ -15,6 +15,10 @@ jobs:
       prerelease: true
       dockerfile: "images/tools/Dockerfile"
       image_name: "acme/multi/tools"
+      daily_apt_refresh: true
+      build_args: |
+        VERSION=v0.0.0
+        GIT_SHA=${{ github.sha }}
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
@@ -105,6 +109,7 @@ jobs:
       prerelease: true
       dockerfile: "images/worker/Dockerfile"
       image_name: "acme/multi/worker"
+      daily_apt_refresh: true
       platforms: "linux/amd64"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}

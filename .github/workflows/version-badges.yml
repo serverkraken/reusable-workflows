@@ -127,6 +127,7 @@ concurrency:
   # nichts.
   group: ${{ inputs.commit && format('repo-push-{0}', github.repository) || format('version-badges-test-{0}-{1}', github.repository, github.run_id) }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   badges:
@@ -237,6 +238,8 @@ jobs:
         id: push
         if: inputs.commit && steps.render.outputs.changed == 'true'
         env:
+          MANIFEST: ${{ inputs.manifest_path }}
+          CONFIG: ${{ inputs.config_path }}
           README: ${{ inputs.readme_path }}
           BADGES_DIR: ${{ inputs.badges_dir }}
           MESSAGE: ${{ inputs.commit_message }}
@@ -246,13 +249,10 @@ jobs:
           git config user.email "serverkraken-release-bot[bot]@users.noreply.github.com"
           git add -- "$README" "$BADGES_DIR"
           git commit -m "$MESSAGE"
-          # `git pull --rebase` vor dem Push (Audit D-10). Das Schwester-Atom
-          # chart-image-bump tut das laengst; hier stand ein nacktes
-          # `git push`, das bei einem zwischenzeitlichen Commit mit
-          # non-fast-forward scheitert. Die geteilte Concurrency-Gruppe oben
-          # macht das unwahrscheinlich, aber nicht unmoeglich: ein Mensch oder
-          # ein anderer Automat kann im selben Moment pushen.
-          git pull --rebase
+          git fetch origin "$(git branch --show-current)"
+          # A concurrent change to an input or destination invalidates this render.
+          git diff --exit-code HEAD^ FETCH_HEAD -- "$MANIFEST" "$CONFIG" "$README" "$BADGES_DIR"
+          git rebase FETCH_HEAD
           git push
 
       - name: Summary

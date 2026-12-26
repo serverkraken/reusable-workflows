@@ -23,6 +23,10 @@ name: docker-build-multi
 on:
   workflow_call:
     inputs:
+      run_trivy:
+        type: boolean
+        default: false
+        description: Require clean scans of every staged digest before releasing any image. Use true for releases. Legacy false publishes directly without a scan.
       images:
         description: >-
           JSON array of objects describing each image to build. Each entry
@@ -252,6 +256,7 @@ jobs:
     with:
       tag: ${{ inputs.tag }}
       prerelease: ${{ inputs.prerelease }}
+      defer_publication: ${{ inputs.run_trivy }}
       image_name: ${{ matrix.image_name }}
       dockerfile: ${{ matrix.dockerfile }}
       context: ${{ inputs.context }}
@@ -272,8 +277,21 @@ jobs:
   # docker-build.yml — adopters needing per-image refs invoke docker-build.yml
   # directly. This summary therefore captures dispatch metadata + matrix shape;
   # detailed per-image summaries are written by each nested docker-build run.
-  summary:
+  promote:
+    if: inputs.run_trivy
     needs: [parse, build]
+    uses: ./.github/workflows/docker-promote.yml
+    with:
+      results: ${{ inputs.images }}
+      batch_tag: ${{ inputs.tag }}
+      batch_platforms: ${{ inputs.platforms }}
+      timeout_minutes: ${{ inputs.timeout_minutes_build }}
+
+  summary:
+    needs: [parse, build, promote]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (inputs.run_trivy && needs.promote.result == 'success' || !inputs.run_trivy && needs.promote.result == 'skipped')
     runs-on: ${{ fromJSON(inputs.runs_on_parse) }}
     # timeout-fixed: writes the step summary only, runs in seconds
     timeout-minutes: 5

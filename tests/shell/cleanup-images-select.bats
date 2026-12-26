@@ -267,3 +267,13 @@ kept() {
   run_body
   kept 5
 }
+
+@test "unprefixed releases, aliases and latest count objects exactly once" {
+  fixture "$(ver 1 "sha256:$(hex a)" '["1.0.0"]' 40)" "$(ver 2 "sha256:$(hex b)" '["2.0.0","latest"]' 20)"
+  KEEP=1 run_body
+  [ "$(output_of stable_ids)" = 1 ]
+  fixture "$(ver 1 "sha256:$(hex a)" '["v1.0.0","1.0.0"]' 40)" "$(ver 2 "sha256:$(hex b)" '["2.0.0"]' 20)"
+  KEEP=0 run run_body
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ALL 2 tagged"* ]]
+}

@@ -537,14 +537,14 @@ jobs:
     with:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
       runs_on: '["ubuntu-latest"]'
-      image_ref: ${{ needs.test-docker-build.outputs.image_ref }}
+      image_ref: ${{ needs.test-docker-build.outputs.digest_ref }}
       # Scannen, was gebaut wurde: test-docker-build nimmt den Default von
       # docker-build.yml (linux/amd64,linux/arm64) und scannte nur amd64.
       # Die Multi-Plattform-Verdrahtung selbst hat in test-trivy-image-cve
       # eigene Abdeckung; hier geht es um die Regel, nicht um den Mechanismus -
       # check-scan-covers-build.py setzt sie einheitlich durch.
       platforms: linux/amd64,linux/arm64
-      fail_on_findings: false
+      fail_on_findings: true
       upload_sarif: false
 
   assert-trivy-image-clean:
@@ -775,7 +775,7 @@ jobs:
           echo "merged SARIF: 1 run, $merged results (<= $sum reported, >= $max per platform), no duplicates, rule indices consistent, JSON report present, 2 platforms scanned"
 
   verify-promotion:
-    needs: [test-docker-build, test-docker-build-single-platform, assert-trivy-image-clean, scan-single]
+    needs: [test-docker-build, test-docker-build-single-platform, test-trivy-image-happy, assert-trivy-image-clean, scan-single]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -794,6 +794,7 @@ jobs:
       - name: Prove all-or-nothing scan admission and read both digests back
         env:
           GH_TOKEN: ${{ github.token }}
+          EVIDENCE: ${{ toJSON(needs) }}
           ONE: ${{ needs.test-docker-build.outputs.digest }}
           TWO: ${{ needs.test-docker-build-single-platform.outputs.digest }}
         run: bash tests/fixtures/verify-promotion.sh
@@ -803,7 +804,7 @@ jobs:
     uses: ./.github/workflows/trivy-image.yml
     secrets: inherit
     with:
-      image_ref: ${{ needs.test-docker-build-single-platform.outputs.image_ref }}
+      image_ref: ${{ needs.test-docker-build-single-platform.outputs.digest_ref }}
       platforms: linux/amd64
       upload_sarif: false
       runs_on: '["ubuntu-latest"]'

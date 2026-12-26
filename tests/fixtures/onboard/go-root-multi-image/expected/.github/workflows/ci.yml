@@ -1,6 +1,7 @@
 name: ci
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: ["main"]
 
@@ -9,6 +10,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  image-check:
+    uses: serverkraken/reusable-workflows/.github/workflows/image-check.yml@v5
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      images: >-
+        [{"arguments":["VERSION","GIT_SHA","APT_REFRESH"],"context":".","dockerfile":"images/tools/Dockerfile","name":"images/tools/Dockerfile","platforms":"linux/amd64,linux/arm64"},{"context":".","dockerfile":"images/tools/Dockerfile.debug","name":"images/tools/Dockerfile.debug","platforms":"linux/amd64,linux/arm64"},{"context":"images/api","dockerfile":"images/api/Dockerfile","name":"images/api/Dockerfile","platforms":"linux/amd64,linux/arm64"},{"arguments":["APT_REFRESH"],"context":".","dockerfile":"images/worker/Dockerfile","name":"images/worker/Dockerfile","platforms":"linux/amd64"}]
   secscan:
     uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     permissions:
@@ -69,7 +78,7 @@ jobs:
 
   summary:
     name: "${{ contains(needs.*.result, 'cancelled') && 'ci / cancelled' || 'ci / summary' }}"
-    needs: [secscan, lint-go-root, test-go-root, lint-helm-charts-demo, helm-publish-dryrun-charts-demo, shellcheck]
+    needs: [image-check, secscan, lint-go-root, test-go-root, lint-helm-charts-demo, helm-publish-dryrun-charts-demo, shellcheck]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5

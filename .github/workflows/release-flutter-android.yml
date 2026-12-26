@@ -126,6 +126,7 @@ permissions:
 concurrency:
   group: release-flutter-android-${{ github.workflow }}-${{ inputs.release_tag || inputs.version }}-${{ inputs.working_directory }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   build:

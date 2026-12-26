@@ -1313,3 +1313,11 @@ func TestPythonOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildArgumentsAreCatalogNames(t *testing.T) {
+	for _, value := range []string{"VERSION,VERSION", "TOKEN", "GIT_SHA=attacker", "VERSION,", "APT_REFRESH, APK_REFRESH"} {
+		if _, err := Parse([]byte("schema: 1\ncomponents:\n  - path: .\n    image: acme/app\n    build_args: " + value + "\n")); err == nil {
+			t.Fatalf("accepted unsafe build_args %q", value)
+		}
+	}
+}

@@ -148,6 +148,8 @@ with:
 | input   | `ref`           | string  | no       | `''`                                           | Git ref (tag/branch/SHA) to check out before building. Release callers whose run creates the bump commit and tag (release-please) should pass the released tag; empty keeps the default event-SHA checkout. |
 | input | `post_comment` | boolean | no | `true` | Per-image build notification after signing. Disable when using image-ci. |
 | input | `daily_apt_refresh` | boolean | no | `false` | Append APT_REFRESH with the same UTC date for every architecture. |
+| output | `source_sha` | string | — | — | Commit resolved once for all architectures and provenance. |
+| output | `built_platforms` | string | — | — | Canonical sorted CSV of selected platforms. |
 | output | `digest_ref` | string | — | — | Immutable GHCR reference for scans, smoke tests and reports, including previews. |
 | output | `signed` | string | — | — | `true` when the signature step succeeded, false or empty when unsigned. |
 | input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs, von dem die Jobs ihre Composite Actions auschecken. Leer bedeutet den Commit des aufgerufenen Workflows (`job.workflow_sha`). `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
@@ -180,12 +182,15 @@ A call with `sign: false` and `attest: false` may omit `id-token: write`; every 
 
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
+| input | `batch_tag` | string | no | `''` | For staged matrix releases, require this exact version tag and an image array in results. |
+| input | `batch_platforms` | string | no | `''` | Requested platforms for the entire batch. Required with batch_tag. |
 | input | `scan_jobs` | string | no | `'{}'` | Build job to scan job map for custom names. |
 | input | `results` | string | **yes** | — | `toJSON(needs)` with the build and scan outcomes and immutable image references |
 | input | `components` | string | no | `'{}'` | Map of build job IDs to release paths. Empty selects `docker-build` and `trivy-image` from the single-package orchestrator. |
 | input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | JSON runner labels for the registry operation |
 | input | `timeout_minutes` | number | no | `10` | Promotion job timeout |
 
+Use the same catalog revision for all three jobs. Missing evidence, advisory scans and mismatched platform or digest outputs block promotion.
 Each released component needs a successful build and scan before any
 version or latest alias changes. Unreleased pairs must both be skipped.
 The scan reads the signed manifest by digest. Promotion copies that digest
@@ -198,6 +203,7 @@ keep their existing publication behavior by default.
 
 | Kind    | Name              | Type    | Required | Default                                         | Description |
 |---------|-------------------|---------|----------|-------------------------------------------------|-------------|
+| input | `run_trivy` | boolean | no | `false` | Require clean scans of every staged digest before releasing any image. Use true for releases. Legacy false publishes directly without a scan. |
 | input   | `images`          | string  | **yes**  | —                                               | JSON array of objects describing each image to build. Each entry must have `dockerfile` (path to the Dockerfile) and `image_name` (owner/repo[/suffix] passed through to docker-build.yml). Example: `'[{"dockerfile":"./Dockerfile","image_name":"acme/api"}, {"dockerfile":"./Dockerfile.worker","image_name":"acme/worker"}]'` |
 | input   | `context`         | string  | no       | `'.'`                                           | Shared build context for every image (default: `.`). |
 | input   | `tag`             | string  | no       | `''`                                            | Shared tag for every image. Empty → auto-compute (prerelease only). |
@@ -389,6 +395,23 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ---
 
+### `image-check.yml`
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `images` | string | **yes** | — | Non-empty JSON array. Each entry has a unique `name`, optional `dockerfile`, `context`, `platforms`, newline-separated `build_args`, `arguments` (catalog-generated build arguments) and `paths`. |
+| input | `timeout_minutes` | number | no | `60` | Deadline per native platform. |
+
+Exact paths and directory prefixes ending in `/` describe
+exclusive inputs. Shared or unknown inputs, missing declarations, renames
+across components and unverified diffs expand the selection. Main builds
+every image. Drafts select none. Forks use isolated GitHub-hosted runners.
+Only public build dependencies are supported. The generated caller requires
+a catalog pin containing this workflow. Older callers remain usable, but
+rendering new image callers against earlier tags fails before any write. No registry login, push,
+OIDC or signing secrets are needed. Build and blocking Trivy scan consume
+the same local archive. Grant `contents: read` and `pull-requests: read`.
+
 ### `image-ci.yml`
 
 Select PR image scope and report the entire set of checked digests once.
@@ -402,6 +425,8 @@ status to enforce this gate. Main always requires the complete job set.
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
 | input | `phase` | string | yes | — | `select`, `finish` or `comment` for a caller with an independent gate. |
+| input | `images` | string | no | `'[]'` | Optional dependency declarations for select. Names must match the build IDs in pairs. |
+| output | `selected` | string | — | — | JSON array of selected build IDs. Empty string for legacy full selection. |
 | input | `pairs` | string | yes | — | Nonempty JSON map of build IDs to unique scan IDs. Pass the same map to both phases. |
 | input | `required` | string | no | `'[]'` | JSON array of always-required job IDs, including scope for finish. |
 | input | `extra` | string | no | `'[]'` | JSON array of other full-scope jobs such as smoke tests. |
@@ -589,6 +614,7 @@ Die Zusammenfassung ist einheitlich englisch wie die übrigen Katalog-Zusammenfa
 
 | Kind | Name | Type | Required | Default | Description |
 |------|------|------|----------|---------|-------------|
+| input | `run_trivy` | boolean | no | `false` | Require clean scans of every staged digest before releasing any image. Use true for releases. Legacy false publishes directly without a scan. |
 | input | `game` | string | **yes** | — | Spielidentität; muss `identity.game` im Manifest entsprechen. Erlaubt sind Kleinbuchstaben, Ziffern und `-`, höchstens 63 Zeichen, Anfang ein Buchstabe, Ende ein Buchstabe oder eine Ziffer (`^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`, dieselbe Regel wie `workflows.package.game` im Onboarding); `plan` bricht sonst ab. |
 | input | `signing` | string | **yes** | — | Signatur-Modus: `keyless` (nur öffentliche Repos) oder `key` (private Repos, SOPS-Schlüssel). Kein Standard. |
 | input | `tag` | string | no | `''` | Release-Tag `vX.Y.Z`. Leer = Ref-Name des aufrufenden Laufs. |
@@ -1189,6 +1215,9 @@ An analysis timeout fails the scan and does not trigger a retry.
 | input   | `trivy_version`   | string  | no       | `''`                         | Override Trivy version |
 | input   | `runs_on`         | string  | no       | `'["self-hosted","Linux"]'`  | JSON-encoded runner labels |
 | input | `timeout_minutes` | number | no | `20` | Job timeout in minutes (since v4.33.0). |
+| output | `scanned_ref` | string | — | — | Explicitly scanned digest reference. |
+| output | `scanned_platforms` | string | — | — | Completed platforms, canonical sorted CSV. |
+| output | `policy_passed` | string | — | — | True only for a blocking clean digest scan covering vulnerabilities and secrets at HIGH and CRITICAL without excluded paths. |
 | output  | `findings_count`  | string  | —        | —                            | Number of severity-matching findings |
 | secret  | `release_please_app_client_id`  | — | **yes** | — | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |
 | secret  | `release_please_app_private_key`| — | **yes** | — | App private key for the catalog-checkout token (since v2.0.0) |
@@ -1201,6 +1230,17 @@ nobody can attribute to an image. `docker-build.yml` suffixes its SBOM artifact
 the same way.
 
 ---
+
+### `verified-release-ref.yml`
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `tag` | string | **yes** | — | Existing stable vX.Y.Z tag. |
+| output | `sha` | string | — | — | Verified commit on the default branch. |
+
+Requires a unique successful CI push for the exact tag commit. A missing or
+expired run blocks recovery. Use the SHA for checkout. Grant `actions: read`
+and `contents: read`.
 
 ### `version-badges.yml`
 

@@ -118,6 +118,8 @@ jobs:
 | `semantic-release.yml`       | release-please + wandernde Major-/Minor-Tags; optional Tags für Go-Untermodule (`submodule_tag_prefixes`) |
 | `docker-build.yml`           | Multi-Arch-Build + Cosign + Attestation + SBOM                 |
 | `docker-promote.yml`         | Geprüfte Image-Digests mit Versions-Tag und latest versehen |
+| `verified-release-ref.yml` | Release-Tag und zugehörigen Hauptbranch-Lauf vor dem Nachliefern von Assets prüfen |
+| `image-check.yml` | Betroffene Images lokal bauen und je Plattform mit Trivy prüfen |
 | `image-ci.yml`               | Umfang für Image-PRs prüfen und gescannte Digests gemeinsam melden |
 | `docker-build-multi.yml`     | Matrix über mehrere Dockerfiles pro Repo                       |
 | `goreleaser.yml`             | goreleaser-Wrapper für CLI-Binary-Releases                     |

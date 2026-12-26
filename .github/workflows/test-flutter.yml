@@ -177,7 +177,11 @@ jobs:
       - name: flutter test --coverage
         id: flutter_test
         working-directory: ${{ inputs.working_directory }}
-        run: flutter test --coverage
+        run: |
+          seed=$((1 + RANDOM * 32768 + RANDOM))
+          echo "Seed $seed"
+          printf 'Replay: %s\n' "flutter test --test-randomize-ordering-seed=$seed --coverage"
+          flutter test --test-randomize-ordering-seed="$seed" --coverage
 
       - name: Coverage gate
         id: gate
