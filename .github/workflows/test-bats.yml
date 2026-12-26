@@ -375,6 +375,33 @@ jobs:
           # (failure-paths-nightly: tests_total leer statt 2/1).
           SECONDS=0
           rc=0
+          shopt -s nullglob
+          files=()
+          for target in "${targets[@]}"; do
+            if [[ -d "$target" ]]; then
+              if [[ "$RECURSIVE" == true ]]; then
+                shopt -s globstar
+                files+=("$target"/**/*.bats)
+              else
+                files+=("$target"/*.bats)
+              fi
+            else
+              files+=("$target")
+            fi
+          done
+          if (( ${#files[@]} )); then targets=("${files[@]}"); fi
+          seed=$((1 + RANDOM * 32768 + RANDOM))
+          echo "Bats file order seed $seed"
+          RANDOM=$seed
+          for ((i=${#targets[@]}-1; i>0; i--)); do
+            j=$((RANDOM % (i+1)))
+            tmp=${targets[i]}
+            targets[i]=${targets[j]}
+            targets[j]=$tmp
+          done
+          printf 'Replay: bats'
+          printf ' %q' "${args[@]}" "${targets[@]}"
+          printf '\n'
           bats "${args[@]}" "${targets[@]}" || rc=$?
           echo "duration=${SECONDS}" >> "$GITHUB_OUTPUT"
 

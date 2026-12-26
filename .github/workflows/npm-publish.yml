@@ -100,6 +100,7 @@ concurrency:
   # halb veroeffentlichte Version zurueck.
   group: npm-publish-${{ github.workflow }}-${{ github.ref }}-${{ inputs.working_directory }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   build:

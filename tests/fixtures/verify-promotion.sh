@@ -9,11 +9,14 @@ export COMPONENTS='{"docker-build-one":"one","docker-build-two":"two"}' SCAN_JOB
 export RESULTS
 tag="sk-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 base="ghcr.io/$GITHUB_REPOSITORY/test-fixture"
-RESULTS=$(jq -nc --arg tag "$tag" --arg base "$base" --arg one "$ONE" --arg two "$TWO" '
-  def build($suffix;$digest): {result:"success", outputs:{image_ref:($base+$suffix+"@"+$digest), tag:$tag, digest:$digest}};
-  {"release-please":{result:"success",outputs:{paths_released:"[\"one\",\"two\"]"}},
-   "docker-build-one":build("";$one), "docker-build-two":build("-single";$two),
-   "scan-one":{result:"success"}, "scan-two":{result:"failure"}}')
+# Only the isolated target tag is synthetic. Use both actual scan results.
+verified=$(jq -ec --arg tag "$tag" '
+  def stage: .outputs.tag=$tag | .outputs.image_ref=.outputs.digest_ref;
+  {"release-please":{result:"success",outputs:{paths_released:(["one","two"] | tojson)}},
+   "docker-build-one":(.["test-docker-build"] | stage),
+   "docker-build-two":(.["test-docker-build-single-platform"] | stage),
+   "scan-one":.["test-trivy-image-happy"], "scan-two":.["scan-single"]}' <<< "$EVIDENCE")
+RESULTS=$(jq -c '.["scan-two"].result = "failure"' <<< "$verified")
 if bash "$RUNNER_TEMP/plan" && bash "$RUNNER_TEMP/publish"; then
   echo "::error::Failed second scan was accepted"
   exit 1
@@ -26,7 +29,7 @@ for img in "$base" "$base-single"; do
   grep -Ei 'not found|manifest unknown' "$RUNNER_TEMP/inspect" >/dev/null
 done
 # Both actual scan jobs must have succeeded for this job to run.
-RESULTS=$(jq -c '.["scan-two"].result = "success"' <<< "$RESULTS")
+RESULTS=$verified
 bash "$RUNNER_TEMP/plan"
 bash "$RUNNER_TEMP/publish"
 for pair in "$base:$tag@$ONE" "$base-single:$tag@$TWO"; do

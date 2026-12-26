@@ -224,6 +224,7 @@ concurrency:
   # nicht den Workflow.
   group: tofu-mutate-${{ github.repository }}-${{ inputs.concurrency_key || inputs.working_directory }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   plan-apply:

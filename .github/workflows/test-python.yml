@@ -204,8 +204,14 @@ jobs:
           # report 100% and pass. The catalog was destroying a working gate.
           cov_args=()
           [ -n "${COVERAGE_SOURCE:-}" ] && cov_args=(--cov="$COVERAGE_SOURCE")
+          export PYTHONPATH="$GITHUB_WORKSPACE/.catalog/scripts/pytest${PYTHONPATH:+:$PYTHONPATH}"
+          export SK_TEST_SEED=$((1 + RANDOM * 32768 + RANDOM))
+          cov_args+=(-p sk_order)
+          echo "Seed $SK_TEST_SEED"
+          printf 'Replay: SK_TEST_SEED=%s PYTHONPATH=%q pytest --ignore=.catalog' "$SK_TEST_SEED" "$PYTHONPATH"
+          printf ' %q' "${cov_args[@]}" --cov-report=term --cov-fail-under="$THRESHOLD"
+          printf '\n'
           if [[ "$TIMING" == true ]]; then
-            export PYTHONPATH="$GITHUB_WORKSPACE/.catalog/scripts/pytest${PYTHONPATH:+:$PYTHONPATH}"
             cov_args+=(-p sk_timings)
           fi
           rc=0

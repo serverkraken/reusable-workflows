@@ -4,6 +4,7 @@ setup() {
   export ROOT="$BATS_TEST_DIRNAME/../.." WORK="$BATS_TEST_TMPDIR"
   cd "$WORK"
   export PATH="$WORK:$PATH" SEVERITY=CRITICAL SCANNERS=secret IGNORE_UNFIXED=true
+  export RUNNER_TEMP="$WORK"
   export IMAGE=ghcr.io/test/fixture:v1 PLATFORMS=linux/amd64,linux/arm64
   export TIMEOUT_MINUTES=17
   export PATHS=$'private dir\n\nignored/*' FILES='a *.txt'
@@ -157,5 +158,19 @@ STUB
     expected=1
     if [[ $mode == ALWAYS* ]]; then expected=2; fi
     [ "$(wc -l < attempts)" -eq "$expected" ]
+  done
+}
+
+@test "only a complete blocking scan of an explicit digest supplies promotion evidence" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/trivy-image.yml" evidence > evidence
+  export IMAGE="ghcr.io/org/app@sha256:$(printf 'a%.0s' {1..64})" COUNT=0 BLOCK=true SEVERITY=CRITICAL,HIGH SCANNERS=vuln,secret PATHS=
+  printf '%s\n' linux/arm64 linux/amd64 > scanned-platforms
+  GITHUB_OUTPUT=pass bash evidence
+  grep -Fx "scanned_ref=$IMAGE" pass
+  grep -Fx "scanned_platforms=linux/amd64,linux/arm64" pass
+  grep -Fx 'policy_passed=true' pass
+  for input in COUNT=1 BLOCK=false SEVERITY=CRITICAL SCANNERS=secret IMAGE=org/app:v1 PATHS=app; do
+    GITHUB_OUTPUT=fail env "$input" bash evidence
+    [ "$(tail -1 fail)" = policy_passed=false ]
   done
 }

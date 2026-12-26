@@ -32,10 +32,26 @@
 {{- $charts := coll.Slice -}}
 {{- $integration := index $ci "integration_task" | default "" -}}
 {{- $required := coll.Slice -}}
+{{- $images := coll.Slice -}}
+{{- range $component := .profile.components -}}
+  {{- range $df := $component.dockerfiles -}}
+    {{- if $df.release_eligible -}}
+      {{- $file := $df.path -}}
+      {{- if ne $component.path "." -}}{{- $file = printf "%s/%s" $component.path $df.path -}}{{- end -}}
+      {{- $context := index $df "context" | default $component.path -}}
+      {{- $targets := index $df "platforms" | default "linux/amd64,linux/arm64" -}}
+      {{- $spec := coll.Dict "name" $file "context" $context "dockerfile" $file "platforms" $targets -}}
+      {{- if index $df "build_args" -}}
+        {{- $spec = coll.Merge $spec (coll.Dict "arguments" $df.build_args) -}}
+      {{- end -}}
+      {{- $images = coll.Append $spec $images -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
 name: ci
 on:
   pull_request:
-{{- if $integration }}
+{{- if or $integration $images }}
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 {{- end }}
   push:
@@ -46,6 +62,18 @@ concurrency:
   cancel-in-progress: {{`${{ github.event_name == 'pull_request' }}`}}
 
 jobs:
+{{- if $images }}
+{{- $required = coll.Append "image-check" $required }}
+  image-check:
+    uses: serverkraken/reusable-workflows/.github/workflows/image-check.yml@{{ $pin }}
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      images: >-
+        {{ data.ToJSON $images }}
+
+{{- end }}
 {{- $required = coll.Append "secscan" $required }}
   secscan:
     uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@{{ $pin }}

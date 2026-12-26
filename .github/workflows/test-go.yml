@@ -209,7 +209,11 @@ jobs:
         working-directory: ${{ inputs.working_directory }}
         env:
           CGO_ENABLED: ${{ inputs.cgo_enabled && '1' || '0' }}
-        run: go test -coverprofile=cover.out -covermode=atomic ./...
+        run: |
+          seed=$((1 + RANDOM * 32768 + RANDOM))
+          echo "Seed $seed"
+          printf 'Replay: %s\n' "go test -shuffle=$seed -coverprofile=cover.out -covermode=atomic ./..."
+          go test -shuffle="$seed" -coverprofile=cover.out -covermode=atomic ./...
 
       - name: Coverage gate
         id: coverage

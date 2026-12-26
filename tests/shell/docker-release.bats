@@ -8,15 +8,19 @@ setup() {
   for step in platforms paths; do
     python3 tests/shell/lib/extract-run-body.py .github/workflows/docker-build.yml "$step" > "$RUNNER_TEMP/$step"
   done
+  export GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
   export SCAN_JOBS='{}'
   export COMPONENTS='{"docker-build-one":"one","docker-build-two":"two"}'
   export RESULTS
   RESULTS=$(jq -nc '
     def build($n): ("sha256:" + ("a"*64)) as $d |
-      {result:"success", outputs:{image_ref:("ghcr.io/test/" + $n + "@" + $d), tag:"v1.0.0", digest:$d}};
+      {result:"success", outputs:{image_ref:("ghcr.io/test/" + $n + "@" + $d), tag:"v1.0.0", digest:$d,built_platforms:"linux/amd64,linux/arm64"}};
     {"release-please":{result:"success",outputs:{paths_released:"[\"one\",\"two\"]"}},
      "docker-build-one":build("one"),"docker-build-two":build("two"),
-     "scan-one":{result:"success"},"scan-two":{result:"success"}}')
+     "scan-one":{result:"success"},"scan-two":{result:"success"}} |
+    reduce ["one","two"][] as $id (.;
+      .["scan-"+$id].outputs = {scanned_ref:.["docker-build-"+$id].outputs.image_ref,
+        policy_passed:"true",findings_count:"0",scanned_platforms:"linux/amd64,linux/arm64"})')
   cat > "$RUNNER_TEMP/docker" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$3" == inspect ]]; then
@@ -38,7 +42,7 @@ STUB
     : > "$GITHUB_OUTPUT"
     run env PLATFORMS="$platforms" bash "$RUNNER_TEMP/platforms"
     [ "$status" -eq 0 ]
-    actual=$(cut -d= -f2- "$GITHUB_OUTPUT" | jq -er '
+    actual=$(sed -n 's/^matrix=//p' "$GITHUB_OUTPUT" | jq -er '
       .include | select(all(.[]; .runs_on_input == ("runs_on_" + .arch))) | map(.platform) | join(",")')
     normalized="${platforms// /}"
     [ "$actual" = "${normalized/\/v8/}" ]
@@ -83,8 +87,8 @@ STUB
   [ ! -s "$RUNNER_TEMP/promote.tsv" ]
 }
 
-@test "successful scans including advisory reports promote only the captured digest" {
-  RESULTS=$(jq -c '.["scan-two"].outputs.findings_count=5' <<< "$RESULTS")
+@test "successful blocking scans promote only the captured digest" {
+
   bash "$RUNNER_TEMP/plan"
   bash "$RUNNER_TEMP/publish"
   [ "$(wc -l < "$RUNNER_TEMP/calls")" -eq 2 ]
@@ -198,10 +202,23 @@ STUB
   bash "$RUNNER_TEMP/package"
   grep -qx 'tag=v0.0.12345' "$GITHUB_OUTPUT"
   grep -qx 'image_tag=fixture-v0.0.12345' "$GITHUB_OUTPUT"
-  [ "$(grep -Fc 'tag: ${{ needs.plan.outputs.image_tag }}' .github/workflows/package.yml)" = 2 ]
+  [ "$(grep -Fxc '      tag: ${{ needs.plan.outputs.image_tag }}' .github/workflows/package.yml)" = 2 ]
   DEFAULT_IMAGE="$INPUT_PREFIX/game" INPUT_IMAGE='' IS_PRE=true PRE_MOVING='' INPUT_TAG=fixture-v0.0.12345 bash "$RUNNER_TEMP/resolve"
   grep -qx 'publish_tag=fixture-v0.0.12345' "$GITHUB_OUTPUT"
   : > "$GITHUB_OUTPUT"
   REPOSITORY=org/game bash "$RUNNER_TEMP/package"
   grep -qx 'image_tag=v0.0.12345' "$GITHUB_OUTPUT"
+}
+
+@test "missing, shared, partial, swapped and non-blocking scans prevent the first write" {
+  for change in 'del(.["scan-one"].outputs)' '.["scan-two"].outputs=.["scan-one"].outputs' \
+    '.["scan-two"].outputs.scanned_platforms="linux/amd64"' '.["scan-two"].outputs.policy_passed="false"' \
+    '.["scan-two"].outputs.findings_count="1"'; do
+    run env RESULTS="$(jq "$change" <<< "$RESULTS")" bash "$RUNNER_TEMP/plan"
+    [ "$status" -ne 0 ]
+    [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+  done
+  run env SCAN_JOBS='{"docker-build-two":"scan-one"}' bash "$RUNNER_TEMP/plan"
+  [ "$status" -ne 0 ]
+  [ ! -s "$RUNNER_TEMP/promote.tsv" ]
 }

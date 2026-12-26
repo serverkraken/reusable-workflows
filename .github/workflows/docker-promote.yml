@@ -2,6 +2,14 @@ name: docker-promote
 on:
   workflow_call:
     inputs:
+      batch_tag:
+        type: string
+        default: ''
+        description: For staged matrix releases, require this exact version tag and an image array in results.
+      batch_platforms:
+        type: string
+        default: ''
+        description: Requested platforms for the entire batch. Required with batch_tag.
       runs_on:
         type: string
         default: '["self-hosted","Linux","low-performance"]'
@@ -48,6 +56,7 @@ jobs:
           fi
       - name: Validate every build and scan before moving any tag
         id: plan
+        if: inputs.batch_tag == '' && inputs.batch_platforms == ''
         env:
           RESULTS: ${{ inputs.results }}
           SCAN_JOBS: ${{ inputs.scan_jobs }}
@@ -58,6 +67,9 @@ jobs:
             . as $jobs |
             ($components == {}) as $single |
             (if $single then {"docker-build":"."} else $components end) as $builds |
+            ([$builds | keys[] | if $single then "trivy-image" else ($scans[.] // sub("^docker-build"; "scan")) end]) as $ids |
+            if ($ids | length) != ($ids | unique | length) or any($ids[]; . as $id | $builds | has($id))
+            then error("scan jobs must be unique and separate from builds") else . end |
             (if $single then ["."]
              elif $jobs["release-please"].result != "success" then error("release-please failed")
              else (($jobs["release-please"].outputs.paths_released // "[]") | fromjson)
@@ -75,7 +87,11 @@ jobs:
                    else error("unexpected build or scan outside release scope: " + $id) end
               elif $build.result != "success" or $scan.result != "success" then error("missing successful build or scan for " + $id)
               else $build.outputs |
-                if (.digest | test("^sha256:[a-f0-9]{64}$")) and
+                if $scan.outputs.policy_passed == "true" and $scan.outputs.findings_count == "0" and
+                   .image_ref == $scan.outputs.scanned_ref and
+                   .built_platforms == $scan.outputs.scanned_platforms and
+                   ((.built_platforms // "") | test("^linux/(amd64(,linux/arm64)?|arm64)$")) and
+                   (.digest | test("^sha256:[a-f0-9]{64}$")) and
                    (.image_ref | test("^ghcr[.]io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$")) and
                    (.image_ref | endswith("@" + $build.outputs.digest)) and
                    (.tag | test("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"))
@@ -88,6 +104,55 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
+      - name: Download staged batch receipts
+        if: inputs.batch_tag != '' || inputs.batch_platforms != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: staged-*
+          path: ${{ runner.temp }}/batch
+      - name: Load the matching scanner
+        if: inputs.batch_tag != '' || inputs.batch_platforms != ''
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ job.workflow_sha }}
+          path: .catalog
+          persist-credentials: false
+      - uses: ./.catalog/actions/install-trivy
+        if: inputs.batch_tag != '' || inputs.batch_platforms != ''
+      - name: Require every staged platform to pass before promotion
+        id: batch
+        if: inputs.batch_tag != '' || inputs.batch_platforms != ''
+        env:
+          TAG: ${{ inputs.batch_tag }}
+          IMAGES: ${{ inputs.results }}
+          PLATFORMS: ${{ inputs.batch_platforms }}
+        run: |
+          set -euo pipefail
+          jq -ser --argjson images "$IMAGES" --arg tag "$TAG" --arg targets "$PLATFORMS" '
+            ($targets | split(",") | map(gsub("^ +| +$";"") | sub("/v8$";"")) | sort | join(",")) as $platforms |
+            ($images | map("ghcr.io/" + .image_name)) as $names |
+            if ($names|length)==0 or ($names|length)!=($names|unique|length) or
+               ($tag|test("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")|not) or
+               ($platforms|test("^linux/(amd64(,linux/arm64)?|arm64)$")|not)
+            then error("invalid batch") else . end |
+            [.[] | select(.tag==$tag and (.ref|split("@")[0] as $n | $names|index($n)!=null))] |
+            if (map(.ref|split("@")[0])|sort)!=($names|sort) or (map(.source)|unique|length)!=1 or
+               any(.[]; .platforms!=$platforms or (.source|test("^[0-9a-f]{40}$")|not) or
+               (.ref|test("^ghcr[.]io/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$")|not))
+            then error("incomplete or inconsistent staged releases") else .[] | [.ref,.tag,.platforms] | @tsv end
+          ' "$RUNNER_TEMP"/batch/*/staged.json > "$RUNNER_TEMP/batch.tsv"
+          : > "$RUNNER_TEMP/scanned.tsv"
+          while IFS=$'\t' read -r ref tag platforms; do
+            IFS=, read -ra targets <<< "$platforms"
+            for platform in "${targets[@]}"; do
+              trivy image --platform "$platform" --scanners vuln,secret,misconfig --severity HIGH,CRITICAL \
+                --ignore-unfixed --exit-code 1 "$ref"
+              echo "- Trivy passed for $ref on $platform" >> "$GITHUB_STEP_SUMMARY"
+            done
+            printf '%s\t%s\n' "$ref" "$tag" >> "$RUNNER_TEMP/scanned.tsv"
+          done < "$RUNNER_TEMP/batch.tsv"
+          mv "$RUNNER_TEMP/scanned.tsv" "$RUNNER_TEMP/promote.tsv"
       - name: Promote the scanned manifest digests
         id: publish
         env:
@@ -143,6 +208,7 @@ jobs:
               done
               [[ "$actual" == "${ref#*@}" ]] || { echo "::error::Digest mismatch for $image:$name"; exit 1; }
               echo "Verified $image:$name at $actual"
+              echo "- Verified $image:$name at $actual" >> "$GITHUB_STEP_SUMMARY"
             done
           done < "$RUNNER_TEMP/approved.tsv"
       - name: Summary

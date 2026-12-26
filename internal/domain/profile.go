@@ -60,12 +60,13 @@ type Component struct {
 }
 
 type Dockerfile struct {
-	Path            string `json:"path"`
-	ImageName       string `json:"image_name"`
-	ImageNameSource string `json:"image_name_source"`
-	ReleaseEligible bool   `json:"release_eligible"`
-	Context         string `json:"context,omitempty"`
-	Platforms       string `json:"platforms,omitempty"`
+	Path            string   `json:"path"`
+	ImageName       string   `json:"image_name"`
+	ImageNameSource string   `json:"image_name_source"`
+	ReleaseEligible bool     `json:"release_eligible"`
+	Context         string   `json:"context,omitempty"`
+	BuildArgs       []string `json:"build_args,omitempty"`
+	Platforms       string   `json:"platforms,omitempty"`
 	// Scanners and UploadSARIF feed the per-image scan job. They are pointers
 	// to nothing but the atom's own defaults when unset, so omitting them keeps
 	// every existing adopter's render byte-identical.

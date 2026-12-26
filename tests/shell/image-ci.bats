@@ -11,15 +11,17 @@ setup() {
   export BRANCH=main GITHUB_REPOSITORY=org/repo RESULTS
   RESULTS=$(jq -cn '
     def image($name): ("sha256:" + ("a"*64)) as $d |
-      {outputs:{digest:$d,digest_ref:("ghcr.io/org/" + $name + "@" + $d),signed:"true"}};
+      {outputs:{digest:$d,digest_ref:("ghcr.io/org/" + $name + "@" + $d),signed:"true",source_sha:("c"*40),built_platforms:"linux/amd64"}};
     {scope:{outputs:{scope:"full"}},lint:{},smoke:{},first:image("first"),second:image("second"),
-     scan1:{outputs:{findings_count:"0"}},scan2:{outputs:{findings_count:"0"}}} | .[].result="success"')
+     scan1:{outputs:{findings_count:"0"}},scan2:{outputs:{findings_count:"0"}}} | .[].result="success" |
+     .scan1.outputs.scanned_ref=.first.outputs.digest_ref | .scan2.outputs.scanned_ref=.second.outputs.digest_ref |
+     (.scan1,.scan2).outputs += {policy_passed:"true",scanned_platforms:"linux/amd64"}')
 }
 
 @test "one report includes both verified digests and rejects incomplete or failed results" {
   bash report
   for image in first second; do grep -F "ghcr.io/org/$image@sha256:" images.md; done
-  for expr in 'del(.scan2)' '.second.result="failure"' '.smoke.result="cancelled"' '.scan2.outputs.findings_count="1"' \
+  for expr in '.scan2.outputs=.scan1.outputs' '.scan1.outputs.scanned_platforms="linux/arm64"' 'del(.scan2)'  '.second.result="failure"' '.smoke.result="cancelled"' '.scan2.outputs.findings_count="1"' \
       '.lint.result="skipped"' '.first.outputs.digest_ref="ghcr.io/org/test:latest"' 'del(.first.outputs.digest)' \
       '.first.outputs.digest="sha256:" + ("b"*64)' '.scope.outputs.scope="unknown"'; do
     run env RESULTS="$(jq "$expr" <<< "$RESULTS")" bash report
@@ -87,4 +89,15 @@ GH
   git -c user.email=test@example.com -c user.name=test commit -qm mixed --amend
   python3 -I select
   [ "$(cat out)" = scope=full ]
+}
+
+@test "skip only the unselected pair on a PR, never its scan alone or on main" {
+  RESULTS=$(jq '.scope.outputs.selected="[\"first\"]" | (.second,.scan2).result="skipped"' <<< "$RESULTS")
+  bash report
+  grep -F 'ghcr.io/org/first@' images.md
+  ! grep -F 'ghcr.io/org/second@' images.md
+  run env RESULTS="$(jq '.scan2.result="success"' <<< "$RESULTS")" bash report
+  [ "$status" -ne 0 ]
+  run env GITHUB_EVENT_NAME=push bash report
+  [ "$status" -ne 0 ]
 }

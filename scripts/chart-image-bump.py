@@ -85,6 +85,14 @@ def set_scalar(text, dotted, value):
     i = hits[0]
     m = re.match(r"^( *)([^\s:#][^:]*):(.*)$", lines[i])
     val = re.match(r"^(\s*)([^#]*?)(\s*(?:#.*)?)$", m.group(3))
+    def stable(tag):
+        match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag.strip().strip("'\""))
+        return tuple(map(int, match.groups())) if match else None
+
+    existing, target = stable(val.group(2)), stable(value)
+    if existing and target and existing > target:
+        print(f"Preserving newer {dotted} value {val.group(2)}", file=sys.stderr)
+        return text, False
     new = f"{m.group(1)}{m.group(2).strip()}:{val.group(1)}{value}{val.group(3)}\n"
     if new == lines[i]:
         return text, False

@@ -12,7 +12,7 @@ for path in (root / ".github/workflows").glob("*.yml"):
     for step in re.split(r"^      - ", raw, flags=re.MULTILINE):
         if "repository: serverkraken/reusable-workflows" not in step or "path: .catalog" not in step:
             continue
-        if not re.search(r"ref: \$\{\{ (?:steps[.]catalog-ref[.]outputs[.](?:ref|catalog_sha)|needs[.]guard[.]outputs[.]catalog_sha|github[.]workflow_sha) \}\}", step):
+        if not re.search(r"ref: \$\{\{ (?:steps[.]catalog-ref[.]outputs[.](?:ref|catalog_sha)|needs[.]guard[.]outputs[.]catalog_sha|(?:github|job)[.]workflow_sha) \}\}", step):
             raise SystemExit(f"{path}: unexpected internal checkout source")
     for block in raw.split("      - name: Resolve catalog ref\n")[1:]:
         resolver = block.split("\n      - ", 1)[0]

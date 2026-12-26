@@ -1,6 +1,7 @@
 name: ci
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: ["main"]
 
@@ -9,6 +10,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  image-check:
+    uses: serverkraken/reusable-workflows/.github/workflows/image-check.yml@v5
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      images: >-
+        [{"context":"services/api","dockerfile":"services/api/Dockerfile","name":"services/api/Dockerfile","platforms":"linux/amd64,linux/arm64"},{"context":"services/worker","dockerfile":"services/worker/Dockerfile","name":"services/worker/Dockerfile","platforms":"linux/amd64,linux/arm64"}]
   secscan:
     uses: serverkraken/reusable-workflows/.github/workflows/trivy-fs.yml@v5
     permissions:
@@ -55,7 +64,7 @@ jobs:
 
   summary:
     name: "${{ contains(needs.*.result, 'cancelled') && 'ci / cancelled' || 'ci / summary' }}"
-    needs: [secscan, lint-go-services-api, test-go-services-api, lint-go-services-worker, test-go-services-worker]
+    needs: [image-check, secscan, lint-go-services-api, test-go-services-api, lint-go-services-worker, test-go-services-worker]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5

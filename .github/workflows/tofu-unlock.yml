@@ -109,6 +109,7 @@ concurrency:
   # Unlock gerade unter den Fuessen wegzoege.
   group: tofu-mutate-${{ github.repository }}-${{ inputs.concurrency_key || inputs.working_directory }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   unlock:

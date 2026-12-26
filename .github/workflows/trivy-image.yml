@@ -55,6 +55,12 @@ on:
         type: number
         default: 20
     outputs:
+      scanned_ref:
+        value: ${{ jobs.scan.outputs.scanned_ref }}
+      scanned_platforms:
+        value: ${{ jobs.scan.outputs.scanned_platforms }}
+      policy_passed:
+        value: ${{ jobs.scan.outputs.policy_passed }}
       findings_count:
         value: ${{ jobs.scan.outputs.findings_count }}
     secrets:
@@ -80,6 +86,9 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     outputs:
+      scanned_ref: ${{ steps.evidence.outputs.scanned_ref }}
+      scanned_platforms: ${{ steps.evidence.outputs.scanned_platforms }}
+      policy_passed: ${{ steps.evidence.outputs.policy_passed }}
       findings_count: ${{ steps.count.outputs.findings_count }}
     steps:
       # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
@@ -222,6 +231,8 @@ jobs:
               scan_one "$p" "${p//\//-}"
             done <<< "$platforms"
           fi
+          # Record only completed explicit scans.
+          printf '%s\n' "${platforms:-}" > "$RUNNER_TEMP/scanned-platforms"
           # One SARIF per platform cannot go to code-scanning as-is: the CodeQL
           # action refuses several runs under one category, and a category per
           # platform would split one image's alert list in two. Merge them into
@@ -368,3 +379,27 @@ jobs:
           fi
           echo "::error::Trivy found $COUNT severity-matching findings in $IMAGE (details in step summary)$where"
           exit 1
+
+      - name: Bind blocking scan result to the immutable artifact
+        id: evidence
+        env:
+          IMAGE: ${{ inputs.image_ref }}
+          COUNT: ${{ steps.count.outputs.findings_count }}
+          BLOCK: ${{ inputs.fail_on_findings }}
+          SCANNERS: ${{ inputs.scanners }}
+          SEVERITY: ${{ inputs.severity }}
+          PATHS: ${{ inputs.paths_ignore }}
+        run: |
+          set -euo pipefail
+          platforms=$(LC_ALL=C sort "$RUNNER_TEMP/scanned-platforms" | paste -sd, -)
+          passed=false
+          if [[ "$IMAGE" =~ ^[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ && -n "$platforms" ]]; then
+            echo "scanned_ref=$IMAGE" >> "$GITHUB_OUTPUT"
+            echo "scanned_platforms=$platforms" >> "$GITHUB_OUTPUT"
+            if [[ "$BLOCK" == true && "$COUNT" == 0 && -z "$PATHS" &&
+                  ",$SCANNERS," == *,vuln,* && ",$SCANNERS," == *,secret,* &&
+                  ",$SEVERITY," == *,HIGH,* && ",$SEVERITY," == *,CRITICAL,* ]]; then
+              passed=true
+            fi
+          fi
+          echo "policy_passed=$passed" >> "$GITHUB_OUTPUT"
