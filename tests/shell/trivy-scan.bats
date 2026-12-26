@@ -148,10 +148,15 @@ fi
 exec actual "$@"
 STUB
   chmod +x trivy sleep
-  export CAUSE='stream error: PROTOCOL_ERROR received from peer'
-  bash image.sh
-  [ "$(grep -cFx "$IMAGE" attempts)" = 2 ]
-  for mode in 'ALWAYS=1' 'IMAGE=ghcr.io/org/app:tag' 'CAUSE=unauthorized' 'CAUSE=analysis: context deadline exceeded' 'CAUSE=unknown error'; do
+  export CAUSE
+  for CAUSE in 'stream error: PROTOCOL_ERROR received from peer' \
+               'stream error: stream ID 5; PROTOCOL_ERROR; received from peer'; do
+    rm -f attempted attempts
+    bash image.sh
+    [ "$(grep -cFx "$IMAGE" attempts)" = 2 ]
+  done
+  for mode in 'ALWAYS=1' 'IMAGE=ghcr.io/org/app:tag' 'CAUSE=unauthorized' \
+              "CAUSE=denied: $CAUSE" 'CAUSE=analysis: context deadline exceeded' 'CAUSE=unknown error'; do
     rm -f attempted attempts
     run env "$mode" bash image.sh
     [ "$status" = 21 ]
