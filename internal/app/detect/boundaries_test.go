@@ -4,8 +4,51 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/serverkraken/reusable-workflows/internal/domain"
 	"github.com/serverkraken/reusable-workflows/internal/manifest"
+	"github.com/serverkraken/reusable-workflows/internal/ports"
 )
+
+func TestChartAndComponentTagsDoNotSeedEachOther(t *testing.T) {
+	repo := t.TempDir()
+	writeFiles(t, repo, map[string]string{
+		manifest.FileName: `schema: 1
+components:
+  - path: charts/web
+    type: helm
+release:
+  chart_pins:
+    values: charts/web/values.yaml
+`,
+		"charts/web/Chart.yaml":  "apiVersion: v2\nname: web\nversion: 1.2.3\n",
+		"charts/web/values.yaml": "images: {}\n",
+	})
+	svc := Service{GitHub: ports.StaticGitHubMetadata{Version: "web-v9.9.9", Tags: []string{"web-v9.9.9"}}}
+	res, err := svc.Detect(t.Context(), Request{RepoPath: repo, TargetRepo: "acme/ui"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := res.Profile
+	if p.CurrentVersion != "0.0.0" || len(p.Components) != 1 || p.Components[0].Version != "1.2.3" ||
+		!slices.Equal(p.Components[0].Languages, []string{"helm"}) {
+		t.Fatalf("current %q, components %+v", p.CurrentVersion, p.Components)
+	}
+	if p.Release == nil || p.Release.ChartPins == nil || p.Release.ChartPins.Values != "charts/web/values.yaml" ||
+		p.Release.ChartPins.Key != "images.{name}.tag" {
+		t.Fatalf("chart pin configuration lost: %+v", p.Release)
+	}
+}
+
+func TestSharedBuildContextUsesTheComponentDefault(t *testing.T) {
+	images := []domain.Dockerfile{{}, {Context: "api"}}
+	if got, agree := sharedContext("api", images); !agree || got != "api" {
+		t.Fatalf("default context must resolve to api, got %q (%t)", got, agree)
+	}
+	images[1].Context = "."
+	if got, agree := sharedContext("api", images); agree {
+		t.Fatalf("repository root and api collapsed into %q", got)
+	}
+}
 
 func TestWorkspaceUsesOnlyDeclaredDirectoriesInsideCheckout(t *testing.T) {
 	repo := t.TempDir()

@@ -7,25 +7,14 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/serverkraken/reusable-workflows/internal/ports"
 )
 
-type reachableGitHub struct{}
-
-func (reachableGitHub) DefaultBranch(context.Context, string) (string, error) {
-	return "stable", nil
-}
-func (reachableGitHub) LatestStableRelease(context.Context, string) (string, error) {
-	return "v2.1.0", nil
-}
-func (reachableGitHub) ReleaseTags(context.Context, string) ([]string, error) {
-	return []string{"api-v1.0.0", "v2.1.0"}, nil
-}
-func (reachableGitHub) Topics(context.Context, string) ([]string, error) {
-	return []string{"kubernetes"}, nil
-}
-
 func TestTolerantMetadataPreservesSuccessfulResponses(t *testing.T) {
-	client := tolerantMetadata{inner: reachableGitHub{}}
+	client := tolerantMetadata{inner: ports.StaticGitHubMetadata{
+		Branch: "stable", Version: "v2.1.0", Tags: []string{"api-v1.0.0", "v2.1.0"}, Names: []string{"kubernetes"},
+	}}
 	ctx := t.Context()
 	const repo = "acme/api"
 	if got, err := client.DefaultBranch(ctx, repo); got != "stable" || err != nil {
