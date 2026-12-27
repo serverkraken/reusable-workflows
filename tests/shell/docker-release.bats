@@ -290,7 +290,7 @@ STUB
   done
 }
 
-@test "retry uses this run's signed evidence for the same scan even on a later attempt" {
+signed_release_fixture() {
   export REQUIRE_EVIDENCE=true GITHUB_REPOSITORY=org/demo GITHUB_RUN_ID=21 GITHUB_RUN_ATTEMPT=2
   export CATALOG_SHA="$(printf 'a%.0s' {1..40})" SOURCE="$(printf 'b%.0s' {1..40})"
   RESULTS=$(jq -c '
@@ -299,6 +299,32 @@ STUB
       .["docker-build-"+$id].outputs |= (.source_sha=env.SOURCE | .signed="true" |
         .verified_release=({run:"org/demo/actions/runs/21",ref:.image_ref,source:env.SOURCE,
           catalog:env.CATALOG_SHA,tag:.tag,platforms:.built_platforms}|tojson)))' <<<"$RESULTS")
+}
+
+@test "direct release requires every signed component to match the verified push" {
+  signed_release_fixture
+  # The release-please output has version data, no per-component commit.
+  RESULTS=$(jq -c '.["release-please"].outputs.releases |= (fromjson|map_values(del(.sha))|tojson)' <<<"$RESULTS")
+  EXPECTED_SHA="$SOURCE" bash "$RUNNER_TEMP/plan"
+  [ "$(wc -l < "$RUNNER_TEMP/promote.tsv")" -eq 2 ]
+  for commit in "" 'invalid' "$CATALOG_SHA"; do
+    run env EXPECTED_SHA="$commit" bash "$RUNNER_TEMP/plan"
+    [ "$status" -ne 0 ]
+    [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+  done
+  # A conflicting per-component commit or a different, internally consistent
+  # signed build cannot override the verified push.
+  for change in \
+    '.["release-please"].outputs.releases |= (fromjson | .two.sha=env.CATALOG_SHA | tojson)' \
+    '.["docker-build-two"].outputs |= (.source_sha=env.CATALOG_SHA | .verified_release |= (fromjson | .source=env.CATALOG_SHA | tojson))'; do
+    run env EXPECTED_SHA="$SOURCE" RESULTS="$(jq -c "$change" <<<"$RESULTS")" bash "$RUNNER_TEMP/plan"
+    [ "$status" -ne 0 ]
+    [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+  done
+}
+
+@test "retry uses this run's signed evidence for the same scan even on a later attempt" {
+  signed_release_fixture
   bash "$RUNNER_TEMP/plan"
   [ "$(wc -l < "$RUNNER_TEMP/promote.tsv")" -eq 2 ]
   for mismatch in GITHUB_RUN_ID=99 GITHUB_REPOSITORY=org/other CATALOG_SHA=other; do

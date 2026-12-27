@@ -187,8 +187,8 @@ A call with `sign: false` and `attest: false` may omit `id-token: write`; every 
 
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
-| input | `require_evidence` | boolean | no | `false` | Require matching verified_release receipts for every direct build from this run and catalog SHA. Requires expected_sha for single-image recovery or release SHAs per component. Not supported for batches. |
-| input | `expected_sha` | string | no | `''` | Independent single-image release commit. Only direct builds. |
+| input | `require_evidence` | boolean | no | `false` | Require matching verified_release receipts for every direct build from this run and catalog SHA. Requires expected_sha or explicit release SHAs per component. Not supported for batches. |
+| input | `expected_sha` | string | no | `''` | Independent release commit shared by all direct builds. Any supplied per-component SHA must also match. |
 | input | `expected_tag` | string | no | `''` | Independently resolved image tag for single-image recovery. Component releases use the release metadata. |
 | input | `batch_tag` | string | no | `''` | For staged matrix releases, require this exact version tag and an image array in results. |
 | input | `batch_platforms` | string | no | `''` | Requested platforms for the entire batch. Required with batch_tag. |

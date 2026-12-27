@@ -616,9 +616,13 @@ Für den strengeren Modus `release_evidence: true` am Build und
 `require_evidence: true` an der Promotion setzen. Beide Jobs müssen
 denselben Katalog-Commit verwenden. `verified-release-ref.yml` kann
 zusätzlich einen festen Komponentennamen wie `controller` prüfen.
-Bei einem einzelnen Image dessen geprüfte SHA als `expected_sha`
-übergeben. Für mehrere Komponenten muss jeder Eintrag der Release-Matrix
-die unabhängig geprüfte SHA enthalten. Einen Neubau-Tag einmal bei der
+Für ein einzelnes Image oder mehrere direkt gebaute Komponenten desselben
+Releases die unabhängig geprüfte SHA als `expected_sha` übergeben. Bei einem
+verifizierten Push ist das `github.event.workflow_run.head_sha`. Die Prüfung
+gilt für jedes ausgewählte Image. Für Komponenten aus unterschiedlichen
+Commits die jeweils geprüfte SHA in jedem Eintrag der Release-Matrix
+angeben und `expected_sha` leer lassen. Liegen beide Angaben vor, müssen
+sie übereinstimmen. Einen Neubau-Tag einmal bei der
 Auflösung festlegen. Beim Wiederholen einzelner Jobs darf sich seine
 Versuchsnummer nicht ändern.
 

@@ -9,7 +9,7 @@ on:
       expected_sha:
         type: string
         default: ''
-        description: Independently resolved source commit for single-image recovery.
+        description: Independently verified source commit shared by all direct builds.
       expected_tag:
         type: string
         default: ''
@@ -68,11 +68,10 @@ jobs:
           fi
       - name: Reject unsupported evidence modes
         if: >-
-          ((inputs.require_evidence || inputs.expected_sha != '') &&
-          (inputs.batch_tag != '' || inputs.batch_platforms != '')) ||
-          (inputs.expected_sha != '' && inputs.components != '{}')
+          (inputs.require_evidence || inputs.expected_sha != '') &&
+          (inputs.batch_tag != '' || inputs.batch_platforms != '')
         run: |
-          echo "::error::Use direct jobs for release evidence and a single build for expected_sha."
+          echo "::error::Use direct jobs for release evidence and expected_sha."
           exit 1
       - name: Validate every build and scan before moving any tag
         id: plan
@@ -149,7 +148,7 @@ jobs:
                     ref:.image_ref, source:.source_sha, catalog:env.CATALOG_SHA, tag:.tag, platforms:.built_platforms
                   } and (.source_sha | test("^[a-f0-9]{40}\\z")) and
                   (env.CATALOG_SHA | test("^[a-f0-9]{40}\\z")) and
-                  (($single and (env.EXPECTED_SHA // "") != "") or
+                  (((env.EXPECTED_SHA // "") != "") or
                    (($single|not) and $versions[$path].sha == .source_sha))
                   then . else error("missing or inconsistent signed release evidence for " + $id) end
                 else . end |
