@@ -1,0 +1,16 @@
+name: Set up a value-free Kubernetes preview
+description: Provide the catalog's local JSON comparison command without installing packages.
+outputs:
+  command:
+    description: Absolute path to the Python script.
+    value: ${{ steps.locate.outputs.command }}
+runs:
+  using: composite
+  steps:
+    - name: Locate the comparison script
+      id: locate
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -f "$GITHUB_ACTION_PATH/preview.py"
+        echo "command=$GITHUB_ACTION_PATH/preview.py" >> "$GITHUB_OUTPUT"
