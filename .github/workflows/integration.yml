@@ -359,33 +359,36 @@ jobs:
             --type slsaprovenance \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity-regexp '^https://github\.com/serverkraken/reusable-workflows/\.github/workflows/docker-build\.yml@' \
-            "$IMG_REF" > /tmp/att.json
+            "$IMG_REF" > "$RUNNER_TEMP/att.json"
           # Defensive: validate the output is well-formed JSON.
           # cosign's exit code is the actual verification signal.
-          jq empty /tmp/att.json
+          jq empty "$RUNNER_TEMP/att.json"
           echo "Cosign SLSA attestation verifies for $IMG_REF"
 
       - name: Match a verified attestation to this run, source and manifest
+        id: match-provenance
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           DIGEST: ${{ needs.test-docker-build.outputs.digest }}
         run: |
           set -euo pipefail
           # Identical builds may have multiple valid attestations in the registry.
+          # Cosign drops false booleans from the signed SLSA completeness object.
           jq -se --arg sha "$EXPECTED_SHA" --arg digest "${DIGEST#sha256:}" \
             --arg run "$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '
             any(.[] | .payload | @base64d | fromjson;
               any(.subject[]; .digest.sha256 == $digest) and
               (.predicate |
                 .invocation.configSource.digest.sha1 == $sha and .metadata.buildInvocationId == $run and
-                .metadata.completeness.parameters == false and
+                (.metadata.completeness | type == "object" and
+                  (to_entries | all(.[]; .value == false))) and
                 .invocation.parameters.dockerfile == "tests/fixtures/minimal-go/Dockerfile" and
                 (.invocation.environment |
                   (.workflowSha | test("^[a-f0-9]{40}$")) and .workflowSha == .catalogSha and
                   .mergeAttempt >= 1 and .signingAttempt >= .mergeAttempt and
                   (.runtimeManifests | map(.platform)) == ["linux/amd64","linux/arm64"] and
                   all(.runtimeManifests[]; .digest | test("^sha256:[a-f0-9]{64}$")))))
-          ' /tmp/att.json >/dev/null || {
+          ' "$RUNNER_TEMP/att.json" >/dev/null || {
             echo "::error::No verified provenance matches this run, commit, image digest and platform evidence"
             exit 1
           }

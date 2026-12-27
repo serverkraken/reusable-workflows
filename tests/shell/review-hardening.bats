@@ -135,6 +135,29 @@ SH
   [ "$(wc -l < called)" -eq 1 ]
 }
 
+@test "verified SLSA accepts omitted false fields but rejects claims of completeness and unrelated runs" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/integration.yml" match-provenance > check
+  export GITHUB_REPOSITORY=test/app GITHUB_RUN_ID=123 EXPECTED_SHA="$(printf '%040d' 1)" DIGEST="sha256:$(printf '%064d' 2)"
+  jq -n '{
+    subject:[{digest:{sha256:(env.DIGEST|ltrimstr("sha256:"))}}],
+    predicate:{metadata:{buildInvocationId:"test/app/actions/runs/123",completeness:{}},
+      invocation:{configSource:{digest:{sha1:env.EXPECTED_SHA}},parameters:{dockerfile:"tests/fixtures/minimal-go/Dockerfile"},
+        environment:{workflowSha:env.EXPECTED_SHA,catalogSha:env.EXPECTED_SHA,mergeAttempt:1,signingAttempt:2,
+          runtimeManifests:[{platform:"linux/amd64",digest:env.DIGEST},{platform:"linux/arm64",digest:("sha256:"+("a"*64))}]}}}
+  }' > statement
+  for edit in '.' '.predicate.metadata.completeness={parameters:false,environment:false,materials:false}'; do
+    jq "($edit) | {payload:(tojson|@base64)}" statement > att.json
+    bash check
+  done
+  for edit in '.predicate.metadata.completeness.parameters=true' '.predicate.metadata.completeness.materials=true' \
+              '.predicate.metadata.completeness=null' '.predicate.metadata.buildInvocationId="other"' \
+              '.subject[0].digest.sha256="other"' '.predicate.invocation.environment.runtimeManifests|=[]'; do
+    jq "($edit) | {payload:(tojson|@base64)}" statement > att.json
+    run bash check
+    [ "$status" -ne 0 ]
+  done
+}
+
 @test "SPDX must describe the exact image digest and platform, upload failure withholds the index" {
   for step in spdx evidence; do
     python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" "$step" > "$step"
