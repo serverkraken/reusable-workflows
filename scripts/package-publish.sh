@@ -17,7 +17,7 @@
 #   FILE            Pfad zu package.yaml
 #   REF             ghcr.io/<prefix>/package (klein geschrieben)
 #   TAG             Release-Tag
-#   ORAS_IMAGE      Image mit oras, name:tag@sha256:<64 hex> (kein Standardwert)
+#   ORAS_BIN        Verified local CLI. ORAS_IMAGE selects the pinned container override.
 #   REGISTRY_USER, REGISTRY_TOKEN   Zugang zur Registry
 #   REPO            owner/name des aufrufenden Repos
 #   GH_TOKEN        fuer `gh api`
@@ -26,8 +26,7 @@
 # Tests:   tests/shell/package-publish.bats
 #
 # Das Token geht nur ueber stdin (--password-stdin) an oras: nie als Argument, nie in
-# eine Ausgabe. Der Container laeuft unter der Benutzer-ID des Runners; das
-# Image-Entrypoint ist `oras`, der Unterbefehl steht also ohne Praefix.
+# eine Ausgabe.
 # Meldungen enthalten keine Rohwerte, und der Trace bleibt aus.
 set +x
 set -euo pipefail
@@ -88,7 +87,9 @@ fi
 : "${FILE:?FILE is required}"
 : "${REF:?REF is required}"
 : "${TAG:?TAG is required}"
-: "${ORAS_IMAGE:?ORAS_IMAGE is required}"
+# shellcheck source=scripts/lib/oras.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/oras.sh"
+oras_validate
 : "${REGISTRY_USER:?REGISTRY_USER is required}"
 : "${REGISTRY_TOKEN:?REGISTRY_TOKEN is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
@@ -110,29 +111,23 @@ file_size="${file_size//[[:space:]]/}"
 [[ "$file_size" -le "$MAX_LAYER_BYTES" ]] || fail "FILE exceeds the manifest layer limit"
 file_digest="sha256:$(shasum -a 256 "$FILE" | cut -d' ' -f1)"
 
-oras_auth() {
-  printf '%s' "$REGISTRY_TOKEN" | docker run --rm -i --user "$(id -u):$(id -g)" \
-    -v "$FILE_DIR:/workspace" -w /workspace "$ORAS_IMAGE" \
-    "$@" --username "$REGISTRY_USER" --password-stdin
-}
-
 # --- Sichtbarkeit vor dem Push --------------------------------------------------
 read_repo_visibility
 check_before_push "$REF"
 
 # --- Push -----------------------------------------------------------------------
-oras_auth push --artifact-type "$ARTIFACT_TYPE" \
+oras_auth "$FILE_DIR" push --artifact-type "$ARTIFACT_TYPE" \
   --annotation "org.opencontainers.image.source=https://github.com/${REPO}" \
   "${REF}:${TAG}" "${FILE_NAME}:${LAYER_TYPE}" \
   || fail "oras push failed"
 
 # --- Digest ---------------------------------------------------------------------
-digest="$(oras_auth resolve "${REF}:${TAG}")" || fail "oras resolve failed"
+digest="$(oras_auth "$FILE_DIR" resolve "${REF}:${TAG}")" || fail "oras resolve failed"
 digest="${digest//[[:space:]]/}"
 [[ "$digest" =~ $digest_re ]] || fail "registry returned no digest"
 
 # --- Selbstpruefung des Manifests, am Digest geholt (nicht am Tag) --------------
-manifest="$(oras_auth manifest fetch "${REF}@${digest}")" || fail "oras manifest fetch failed"
+manifest="$(oras_auth "$FILE_DIR" manifest fetch "${REF}@${digest}")" || fail "oras manifest fetch failed"
 jq -e . <<<"$manifest" >/dev/null || fail "manifest is not JSON"
 jq -e --arg m "$MANIFEST_TYPE" '.mediaType == $m' <<<"$manifest" >/dev/null \
   || fail "manifest has the wrong mediaType"

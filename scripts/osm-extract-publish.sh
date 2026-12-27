@@ -8,7 +8,7 @@
 #   WORK_DIR        enthaelt art/ausschnitt.osm.pbf
 #   IMAGE           ghcr.io/<owner>/<artifact_name> (klein geschrieben)
 #   TAG             YYMMDD
-#   ORAS_IMAGE      Image mit oras (name:tag@sha256:...)
+#   ORAS_BIN        Verified local CLI. ORAS_IMAGE selects the pinned container override.
 #   REGISTRY_USER, REGISTRY_TOKEN   Zugang zur Registry
 #   SOURCE_LABEL, SOURCE_SHA256, DATA_TIMESTAMP, BBOX   Herkunft des Ausschnitts
 #   REPO            owner/name des aufrufenden Repos
@@ -18,12 +18,12 @@
 # Tests:   tests/shell/osm-extract-publish.bats
 #
 # Das Token geht nur ueber stdin (--password-stdin) an oras: nie als Argument,
-# nie in eine Ausgabe. Der Container laeuft unter der Benutzer-ID des Runners;
-# das Image-Entrypoint ist `oras`, der Unterbefehl steht also ohne Praefix.
+# never via arguments or output.
 #
 # Annotationen enthalten nichts, was zwischen Laeufen wechselt (keine Lauf-ID,
 # kein Commit, keine Uhrzeit, keine Image-Digests): gleiche Eingaben ergeben
 # dieselben Bytes und damit denselben Digest.
+set +x
 set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 1; }
@@ -31,7 +31,9 @@ fail() { echo "::error::$*" >&2; exit 1; }
 : "${WORK_DIR:?WORK_DIR is required}"
 : "${IMAGE:?IMAGE is required}"
 : "${TAG:?TAG is required}"
-: "${ORAS_IMAGE:?ORAS_IMAGE is required}"
+# shellcheck source=scripts/lib/oras.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/oras.sh"
+oras_validate
 : "${REGISTRY_USER:?REGISTRY_USER is required}"
 : "${REGISTRY_TOKEN:?REGISTRY_TOKEN is required}"
 : "${SOURCE_LABEL:?SOURCE_LABEL is required}"
@@ -44,14 +46,8 @@ fail() { echo "::error::$*" >&2; exit 1; }
 ARTIFACT_TYPE="application/vnd.serverkraken.osm-extract.v1"
 LAYER_TYPE="application/vnd.serverkraken.osm-extract.pbf"
 
-oras() {
-  printf '%s' "$REGISTRY_TOKEN" | docker run --rm -i --user "$(id -u):$(id -g)" \
-    -v "$WORK_DIR/art:/workspace" -w /workspace "$ORAS_IMAGE" \
-    "$1" --username "$REGISTRY_USER" --password-stdin "${@:2}"
-}
-
 # --- Push -----------------------------------------------------------------------
-oras push --artifact-type "$ARTIFACT_TYPE" \
+oras_auth "$WORK_DIR/art" push --artifact-type "$ARTIFACT_TYPE" \
   --annotation "org.opencontainers.image.created=${DATA_TIMESTAMP}" \
   --annotation "org.opencontainers.image.source=https://github.com/${REPO}" \
   --annotation "org.opencontainers.image.licenses=ODbL-1.0" \
@@ -65,7 +61,7 @@ oras push --artifact-type "$ARTIFACT_TYPE" \
   || fail "oras push to ${IMAGE}:${TAG} failed"
 
 # --- Digest ---------------------------------------------------------------------
-digest="$(oras resolve "${IMAGE}:${TAG}")" || fail "oras resolve ${IMAGE}:${TAG} failed"
+digest="$(oras_auth "$WORK_DIR/art" resolve "${IMAGE}:${TAG}")" || fail "oras resolve ${IMAGE}:${TAG} failed"
 digest="${digest//[[:space:]]/}"
 if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
   fail "registry returned no digest for ${IMAGE}:${TAG} (got '${digest}')"

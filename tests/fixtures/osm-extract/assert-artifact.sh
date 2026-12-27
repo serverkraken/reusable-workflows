@@ -12,9 +12,11 @@
 #   EXPECT_NODES, EXPECT_WAYS
 #   EXPECT_TIMESTAMP         osmosis_replication_timestamp
 #   EXPECT_SOURCE_SHA256     sha256 der Quelle
-#   ORAS_IMAGE, OSMIUM_IMAGE name:tag@sha256:...
+#   OSMIUM_IMAGE    Pinned osmium container image.
+#   ORAS_BIN        Verified local CLI. ORAS_IMAGE selects the pinned container override.
 #   REGISTRY_USER, REGISTRY_TOKEN   Zugang (Token nur ueber stdin)
 #   WORK_DIR                 leeres Arbeitsverzeichnis; der Pull landet in $WORK_DIR/pull
+set +x
 set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 1; }
@@ -27,7 +29,9 @@ fail() { echo "::error::$*" >&2; exit 1; }
 : "${EXPECT_WAYS:?EXPECT_WAYS is required}"
 : "${EXPECT_TIMESTAMP:?EXPECT_TIMESTAMP is required}"
 : "${EXPECT_SOURCE_SHA256:?EXPECT_SOURCE_SHA256 is required}"
-: "${ORAS_IMAGE:?ORAS_IMAGE is required}"
+# shellcheck source=scripts/lib/oras.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/lib/oras.sh"
+oras_validate
 : "${OSMIUM_IMAGE:?OSMIUM_IMAGE is required}"
 : "${REGISTRY_USER:?REGISTRY_USER is required}"
 : "${REGISTRY_TOKEN:?REGISTRY_TOKEN is required}"
@@ -38,18 +42,13 @@ fail() { echo "::error::$*" >&2; exit 1; }
 
 mkdir -p "$WORK_DIR"
 
-oras() {
-  printf '%s' "$REGISTRY_TOKEN" | docker run --rm -i --user "$(id -u):$(id -g)" \
-    -v "$WORK_DIR:/workspace" -w /workspace "$ORAS_IMAGE" \
-    "$@" --username "$REGISTRY_USER" --password-stdin
-}
 osm() {
   docker run --rm --user "$(id -u):$(id -g)" --entrypoint osmium \
     -v "$WORK_DIR:/work:ro" "$OSMIUM_IMAGE" "$@"
 }
 
 # 2 Manifest
-manifest="$(oras manifest fetch "${IMAGE}@${DIGEST}")" || fail "could not fetch the manifest of ${IMAGE}@${DIGEST}"
+manifest="$(oras_auth "$WORK_DIR" manifest fetch "${IMAGE}@${DIGEST}")" || fail "could not fetch the manifest of ${IMAGE}@${DIGEST}"
 
 jq_eq() { # jq_eq <beschreibung> <erwartet> <filter>
   local got
@@ -70,7 +69,7 @@ layer_digest="$(jq -r '.layers[0].digest' <<< "$manifest")"
 
 # 3 Pull und Layer-Digest
 rm -rf "${WORK_DIR:?}/pull"
-oras pull "${IMAGE}@${DIGEST}" -o pull || fail "could not pull ${IMAGE}@${DIGEST}"
+oras_auth "$WORK_DIR" pull "${IMAGE}@${DIGEST}" -o pull || fail "could not pull ${IMAGE}@${DIGEST}"
 pulled="$WORK_DIR/pull/ausschnitt.osm.pbf"
 [[ -f "$pulled" ]] || fail "pull did not produce ausschnitt.osm.pbf"
 got_sha="sha256:$(sha256sum "$pulled" | awk '{ print $1 }')"

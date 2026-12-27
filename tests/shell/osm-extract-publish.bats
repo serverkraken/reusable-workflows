@@ -60,6 +60,27 @@ EOF
 }
 teardown() { rm -rf "$TESTDIR"; }
 
+@test "native ORAS pushes from the artifact directory and resolves the tag without Docker" {
+  export ORAS_IMAGE='' ORAS_BIN="$BINDIR/oras"
+  cat > "$ORAS_BIN" <<'STUB'
+#!/bin/sh
+set -eu
+[ -f ausschnitt.osm.pbf ]
+[ "$(cat)" = tok-0123456789 ]
+[ -z "${REGISTRY_TOKEN:-}${GH_TOKEN:-}" ]
+case "$1" in
+  push) echo "$*" > ../pushed ;;
+  resolve) [ -s ../pushed ] && printf 'sha256:%064d\n' 1 ;;
+  *) exit 99 ;;
+esac
+STUB
+  chmod +x "$ORAS_BIN"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qF "$IMAGE:$TAG" "$WORK_DIR/pushed"
+  refute_grep -q 'docker' "$ARGLOG"
+}
+
 @test "pushes one layer with media and artifact type" {
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]

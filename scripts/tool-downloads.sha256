@@ -26,3 +26,5 @@ cca9d13e2e1d7a2c627af60ff899a3c9b74212899416aeb96ec764d2ef954537  https://github
 1ed1cd42c77afced1245b54ec211b8a38b61c1f23bbfa51fa361d7f777dcb0f8  https://github.com/viaduct-ai/kustomize-sops/releases/download/v4.3.3/ksops_4.3.3_Linux_x86_64.tar.gz
 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73  https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
 dc82f79bb03c5479b1ae5fd4af221e4b5a3111f62bf01a2795d9c5c20fa96644  https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-arm64.tar.gz
+4fbe1219b190ffeb7b2364b893e97f8e4cfd38ac4470a9896b388e66d1410f62  https://packages.wolfi.dev/os/aarch64/oras-1.5.0-r0.apk
+e735d0c7db4e963a588b66a7408b18d182429877a19617f269de60a4b2ecc290  https://packages.wolfi.dev/os/x86_64/oras-1.5.0-r0.apk
