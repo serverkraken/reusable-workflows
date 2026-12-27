@@ -3,7 +3,7 @@
 # ausfuehren (Drift-, Vertrags- und SDK-Pruefungen der PR-CI).
 #
 # Stability surface (workflow_call contract — breaking changes = major bump):
-#   inputs:  tasks, working_directory, fetch_depth, runs_on, timeout_minutes
+#   inputs:  tasks, working_directory, contract_path, fetch_depth, runs_on, timeout_minutes
 #   outputs: failure_reason, failed_task
 #
 # Summary convention: docs/conventions/step-summary.md
@@ -24,6 +24,11 @@ on:
         required: false
         type: string
         default: '.'
+      contract_path:
+        description: Repository-relative contract to verify before providing CONTRACT_BASE to the project's compatibility and SDK tasks.
+        required: false
+        type: string
+        default: ''
       fetch_depth:
         description: >-
           `fetch-depth` of the checkout. 0 = full history incl. `origin/main`,
@@ -44,7 +49,7 @@ on:
     outputs:
       failure_reason:
         description: >-
-          Why the job failed: `invalid_tasks`, `invalid_working_directory` or
+          Why the job failed: `invalid_tasks`, `invalid_contract_base`, `invalid_working_directory` or
           `task_failed`. Empty when every task passed (or the job died before
           the checks ran). `invalid_working_directory` also covers a directory
           that does not exist in the checkout.
@@ -76,7 +81,7 @@ jobs:
       # renovate: datasource=github-releases depName=jdx/mise
       MISE_VERSION: '2026.11.16'
     outputs:
-      failure_reason: ${{ steps.validate.outputs.failure_reason || steps.workdir.outputs.failure_reason || steps.tasks.outputs.failure_reason }}
+      failure_reason: ${{ steps.validate.outputs.failure_reason || steps.baseline.outputs.failure_reason || steps.workdir.outputs.failure_reason || steps.tasks.outputs.failure_reason }}
       failed_task: ${{ steps.tasks.outputs.failed_task }}
       passed_count: ${{ steps.tasks.outputs.passed_count }}
     steps:
@@ -132,6 +137,33 @@ jobs:
         with:
           fetch-depth: ${{ inputs.fetch_depth }}
           persist-credentials: false
+
+      - name: Bind compatibility checks to the exact event base
+        id: baseline
+        if: inputs.contract_path != ''
+        env:
+          CONTRACT_FILE: ${{ inputs.contract_path }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          trap 'echo "failure_reason=invalid_contract_base" >> "$GITHUB_OUTPUT"' ERR
+          [[ "$CONTRACT_FILE" =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$ ]]
+          [[ "/$CONTRACT_FILE/" != *"/../"* && "/$CONTRACT_FILE/" != *"/./"* ]]
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" == "$(git rev-parse HEAD)" ]]
+          [[ "$(git rev-parse --is-shallow-repository)" == false && "$BASE" != "$GITHUB_SHA" ]]
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$HEAD" =~ ^[0-9a-f]{40}$ && "$(git show -s --format=%P HEAD)" == "$BASE $HEAD" ]]
+          else
+            [[ "$GITHUB_EVENT_NAME" == push ]]
+            git merge-base --is-ancestor "$BASE" HEAD
+          fi
+          for revision in "$BASE" HEAD; do
+            [[ "$(git ls-tree "$revision" -- "$CONTRACT_FILE")" == '100644 blob '* ]]
+            (( $(git cat-file -s "$revision:$CONTRACT_FILE") > 0 ))
+          done
+          echo "CONTRACT_BASE=$BASE" >> "$GITHUB_ENV"
+          echo "Contract comparison · $BASE → $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       # Das Verzeichnis muss im Checkout liegen und auch nach Aufloesung von
       # Symlinks darin bleiben; sonst scheitern die Schritte danach mit einer
@@ -264,7 +296,7 @@ jobs:
         env:
           WORKDIR: ${{ inputs.working_directory }}
           FAILED_TASK: ${{ steps.tasks.outputs.failed_task }}
-          VALIDATE_REASON: ${{ steps.validate.outputs.failure_reason }}
+          VALIDATE_REASON: ${{ steps.validate.outputs.failure_reason || steps.baseline.outputs.failure_reason }}
           WORKDIR_REASON: ${{ steps.workdir.outputs.failure_reason }}
           TASKS_OUTCOME: ${{ steps.tasks.outcome }}
         run: |

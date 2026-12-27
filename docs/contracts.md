@@ -571,10 +571,11 @@ status to enforce this gate. Main always requires the complete job set.
 |------|------|------|----------|---------|-------------|
 | input | `tasks` | string | yes | — | JSON array of mise task names, run one after the other, e.g. `["lint:codegen","lint:vertrag"]`. Required; an empty array is an ERROR, not a pass. Each name must match `^[A-Za-z0-9:_][A-Za-z0-9:_-]*$` (no spaces, no leading dash). |
 | input | `working_directory` | string | no | `'.'` | Directory (relative to the repository root) that holds the mise config; tasks run there. |
+| input | `contract_path` | string | no | `''` | Repository-relative OpenAPI file. Requires full history, two nonempty tracked files and the exact PR merge parents or previous push commit. Exports `CONTRACT_BASE` to the repository's existing compatibility and SDK tasks. |
 | input | `fetch_depth` | number | no | `0` | `fetch-depth` of the checkout. 0 = full history incl. `origin/main`, which tasks that compare against the base branch need. |
 | input | `runs_on` | string | no | `'["self-hosted","Linux","X64"]'` | JSON-encoded array of runner labels. |
 | input | `timeout_minutes` | number | no | `30` | Job timeout in minutes. |
-| output | `failure_reason` | — | — | — | Why the job failed: `invalid_tasks`, `invalid_working_directory` or `task_failed`. Empty when every task passed (or the job died before the checks ran). `invalid_working_directory` also covers a directory that does not exist in the checkout. |
+| output | `failure_reason` | — | — | — | Why the job failed: `invalid_tasks`, `invalid_contract_base`, `invalid_working_directory` or `task_failed`. Empty when every task passed (or the job died before the checks ran). `invalid_working_directory` also covers a directory that does not exist in the checkout. |
 | output | `failed_task` | — | — | — | Name of the first task that failed. Empty when none failed. |
 | output | `passed_count` | — | — | — | Number of tasks that passed. Empty when the task step never ran. A caller can compare it with the length of `tasks` to see that no task was skipped. |
 
@@ -1457,6 +1458,20 @@ Run `actions/install-trivy` first. Supply the immutable ID from a local Docker b
 | input | `version` | string | no | `''` | shellcheck version (no leading v). Empty → pinned default. |
 | input | `shfmt` | string | no | `'false'` | When "true", also install shfmt. |
 | input | `shfmt_version` | string | no | `''` | shfmt version (no leading v). Empty → pinned default. |
+
+### `actions/setup-render-preview`
+
+Pass two JSON arrays of rendered Kubernetes objects to
+`python3 -I "$PREVIEW" base.json head.json`. Read the script path from
+the output below. Only counts, fixed resource kinds, operations and a
+fixed list of top-level field groups can appear in the report. An empty
+report means equal manifests. Parsing errors fail with a fixed message.
+Keep the inputs private, use temporary files and remove them on exit.
+The action performs no cluster access or deployment.
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| output | `command` | string | — | — | Absolute path to the value-free comparison script |
 
 ### `actions/setup-mise-tools`
 
