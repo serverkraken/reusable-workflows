@@ -1,5 +1,16 @@
 # Changelog
 
+## [5.13.0](https://github.com/serverkraken/reusable-workflows/compare/v5.12.0...v5.13.0) (2026-12-27)
+
+
+### Features
+
+* API-Vergleich an Ereignisbasis binden und Manifeständerungen ohne Werte zeigen ([#556](https://github.com/serverkraken/reusable-workflows/issues/556)) ([7e1b60f](https://github.com/serverkraken/reusable-workflows/commit/7e1b60f2752e57eb6d1479ed26796b37292c9225))
+* Gemeinsamen Release-Commit für alle signierten Komponenten prüfen (ADR-0004) ([#559](https://github.com/serverkraken/reusable-workflows/issues/559)) ([bfd16e2](https://github.com/serverkraken/reusable-workflows/commit/bfd16e2a16104f03656c87082f9d3eef45547eb6))
+* Image-Prüfungen, Labor und laufende Sicherheitsberichte verbinden (ADR-0002) ([#553](https://github.com/serverkraken/reusable-workflows/issues/553)) ([1315294](https://github.com/serverkraken/reusable-workflows/commit/13152948fc3e41dab2c154ffced4e7f6600bea38))
+* Signierte Plattformbelege für die Wiederaufnahme prüfen (ADR-0004) ([#557](https://github.com/serverkraken/reusable-workflows/issues/557)) ([0a6bb47](https://github.com/serverkraken/reusable-workflows/commit/0a6bb47090ca7e893b7f8f9f1ec6d52c40652b4c))
+* TypeScript und Browser gemeinsam prüfen und Verbraucher-Pins abgleichen ([#554](https://github.com/serverkraken/reusable-workflows/issues/554)) ([008f082](https://github.com/serverkraken/reusable-workflows/commit/008f0825ad66fe3d0e6bb1e1b5c765a5077a96db))
+
 ## [5.12.0](https://github.com/serverkraken/reusable-workflows/compare/v5.11.0...v5.12.0) (2026-12-27)
 
 
