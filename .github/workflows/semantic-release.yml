@@ -376,49 +376,60 @@ jobs:
           !contains(steps.release.outputs.tag_name, '-')
         env:
           NEW_TAG: ${{ steps.release.outputs.tag_name }}
+          EXPECTED: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          # Lightweight tags carry no tagger info, so git user.name/email
-          # config is intentionally omitted here. The push is authenticated
-          # by the checkout's App token (set in the earlier checkout step).
-          VERSION="${NEW_TAG#v}"
-          IFS='.' read -r MAJOR MINOR _PATCH <<< "$VERSION"
-          MAJOR_TAG="v$MAJOR"
-          MINOR_TAG="v$MAJOR.$MINOR"
-
-          # Das Ziel kommt aus dem Release-Tag, NICHT aus dem ausgecheckten
-          # HEAD. `git tag -f "v$MAJOR"` ohne Ziel tagt, was der Job zufaellig
-          # ausgecheckt hat — und das ist nur dann der Release-Commit, wenn
-          # zwischen Laufbeginn und release-please nichts auf dem
-          # Default-Branch gelandet ist. Am 2026-08-25 mergten im Katalog drei
-          # PRs binnen 27 Sekunden; der Lauf, der v4.18.1 schnitt, stand drei
-          # Commits davor, und v4/v4.18 kamen drei Commits zu frueh zu liegen.
-          # Gruener Lauf, falscher Tag — und Adopter pinnen genau darauf.
-          git fetch --no-tags --force origin \
-            "refs/tags/${NEW_TAG}:refs/tags/${NEW_TAG}" 2>/dev/null || true
-          if ! target=$(git rev-list -n1 "$NEW_TAG" 2>/dev/null) || [[ -z "$target" ]]; then
-            echo "::error::release tag $NEW_TAG not found — refusing to guess a target" >&2
+          [[ "$NEW_TAG" =~ ^v?([0-9]+)\.([0-9]+)\.[0-9]+$ ]]
+          MAJOR_TAG="v${BASH_REMATCH[1]}"
+          MINOR_TAG="$MAJOR_TAG.${BASH_REMATCH[2]}"
+          # Use the release commit even if the checkout predates release-please.
+          # An annotated tag has two identities: lease the ref, verify the commit.
+          if ! git fetch --no-tags origin "refs/tags/$NEW_TAG"; then
+            echo "::error::Release tag $NEW_TAG not found on origin" >&2
             exit 1
           fi
-          echo "Floating $MAJOR_TAG and $MINOR_TAG onto $NEW_TAG ($target)"
-
-          git tag -f "$MAJOR_TAG" "$target"
-          git tag -f "$MINOR_TAG" "$target"
-          git push origin "refs/tags/${MAJOR_TAG}" "refs/tags/${MINOR_TAG}" --force
-
-          # Rueckprobe statt Vertrauen: ein Float-Tag auf dem falschen Commit
-          # ist genau der Fehler, der zuvor in einem gruenen Lauf unsichtbar
-          # blieb.
-          git fetch --no-tags --force origin \
-            "refs/tags/${MAJOR_TAG}:refs/tags/${MAJOR_TAG}" \
-            "refs/tags/${MINOR_TAG}:refs/tags/${MINOR_TAG}" 2>/dev/null || true
-          for t in "$MAJOR_TAG" "$MINOR_TAG"; do
-            got=$(git rev-list -n1 "$t")
-            if [[ "$got" != "$target" ]]; then
-              echo "::error::$t points at $got, expected $target" >&2
-              exit 1
+          target=$(git rev-parse 'FETCH_HEAD^{commit}')
+          [[ -z "${EXPECTED:-}" || "$target" == "$EXPECTED" ]]
+          snapshot() {
+            git ls-remote --tags origin "refs/tags/$MAJOR_TAG" "refs/tags/$MAJOR_TAG.*" "refs/tags/${MAJOR_TAG#v}.*"
+          }
+          ref_oid() {
+            awk -v ref="refs/tags/$1" '$2 == ref { print $1 }' <<< "$refs"
+          }
+          release_commit() {
+            local peeled
+            peeled=$(ref_oid "$NEW_TAG^{}")
+            if [[ -n "$peeled" ]]; then echo "$peeled"; else ref_oid "$NEW_TAG"; fi
+          }
+          refs=$(snapshot)
+          [[ "$(release_commit)" == "$target" ]]
+          leases=()
+          updates=()
+          expected=()
+          for alias in "$MAJOR_TAG" "$MINOR_TAG"; do
+            prev=$(ref_oid "$alias")
+            # A late patch can advance its minor line but never a newer major alias.
+            latest=$(awk -v prefix="$alias." '{
+                sub(/^refs\/tags\/v?/, "v", $2)
+                if (index($2,prefix)==1 && $2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) print $2
+              }' <<< "$refs" | sort -V | tail -1)
+            if [[ "$latest" != "v${NEW_TAG#v}" ]]; then
+              echo "Keeping $alias unchanged because $latest supersedes $NEW_TAG"
+              expected+=("$prev")
+              continue
             fi
+            leases+=("--force-with-lease=refs/tags/$alias:$prev")
+            updates+=("$target:refs/tags/$alias")
+            expected+=("$target")
           done
+          if (( ${#updates[@]} )); then
+            git push --atomic "${leases[@]}" origin "${updates[@]}"
+          fi
+          # Never verify a write against local refs or an unreadable remote.
+          refs=$(snapshot)
+          [[ "$(release_commit)" == "$target" ]]
+          [[ "$(ref_oid "$MAJOR_TAG")" == "${expected[0]}" ]]
+          [[ "$(ref_oid "$MINOR_TAG")" == "${expected[1]}" ]]
 
           {
             echo "major_tag=$MAJOR_TAG"

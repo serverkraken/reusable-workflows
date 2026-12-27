@@ -414,7 +414,9 @@ result. The same required gate checks both paths.
 Exact paths and directory prefixes ending in `/` describe
 exclusive inputs. Shared or unknown inputs, missing declarations, renames
 across components and unverified diffs expand the selection. Main builds
-every image. Drafts skip selection, checkout and verification. Only the
+every image. A failing PR matrix stops remaining work and blocks the required
+gate. Other events collect all platform results. Drafts skip selection,
+checkout and verification. Only the
 `draft` summary runs. Require `image-check / required` for merges when
 the caller job is named `image-check`. A cancelled run releases its PR
 concurrency group without waiting for a queued summary.

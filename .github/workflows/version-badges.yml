@@ -237,6 +237,7 @@ jobs:
           git push
 
       - name: Summary
+        id: summary
         if: always()
         env:
           BADGES: ${{ steps.render.outputs.badges }}
@@ -258,7 +259,11 @@ jobs:
           if [[ "$RENDER_OUTCOME" != "success" ]]; then
             result="✗ failed"
           elif [[ "$CHANGED" == "true" && "$COMMIT" == "true" ]]; then
-            result="✓ updated and pushed"
+            if [[ "$PUSH_OUTCOME" == success ]]; then
+              result="✓ updated and pushed"
+            else
+              result="✗ push $PUSH_OUTCOME"
+            fi
           elif [[ "$CHANGED" == "true" ]]; then
             result="✓ updated (not committed)"
           else
@@ -266,6 +271,7 @@ jobs:
           fi
           {
             echo "## version-badges"
+            echo "Finished at $(date -u +%FT%TZ)"
             echo ""
             echo "**Tool:** version-badges.sh"
             echo "**README:** \`${README}\`"

@@ -100,7 +100,8 @@ on:
 
 concurrency:
   # Hardcoded prefix per CLAUDE-patterns "concurrency group" rule.
-  group: onboard-${{ github.ref }}
+  group: >-
+    onboard-${{ inputs.dry_run && format('preview-{0}-{1}', github.run_id, inputs.use_go_cli) || github.ref }}
   cancel-in-progress: false
   queue: max
 
@@ -239,7 +240,8 @@ jobs:
     # force-pushed a branch and possibly opened a PR, and killing it mid-way
     # leaves that behind. Waiting is the cheaper failure mode.
     concurrency:
-      group: onboard-target-${{ matrix.target.target }}
+      group: >-
+        onboard-target-${{ matrix.target.target }}${{ inputs.dry_run && format('-preview-{0}-{1}', github.run_id, inputs.use_go_cli) || '' }}
       cancel-in-progress: false
       queue: max
     steps:
@@ -272,10 +274,17 @@ jobs:
           owner: ${{ matrix.target.owner }}
           repositories: ${{ matrix.target.name }}
 
+      # The two catalog dry runs must inspect the same source, even when a
+      # push or a release lands between the Bash and Go jobs.
+      - name: Identify catalog integration fixture
+        id: fixture
+        if: inputs.dry_run && github.workflow == 'integration' && matrix.target.target == github.repository
+        run: echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - name: Checkout target repo
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: ${{ matrix.target.target }}
+          ref: ${{ steps.fixture.outputs.sha }}
           token: ${{ steps.target-token.outputs.token }}
           path: target
           fetch-depth: 0
@@ -374,12 +383,30 @@ jobs:
             echo "No previous lock — first onboard."
           fi
 
+      - name: Use the fixture version for the catalog parity test
+        id: fixture-profile
+        if: steps.fixture.outputs.sha != ''
+        working-directory: target
+        env:
+          PROFILE: ${{ steps.detect.outputs.profile_json }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          version=$(jq -er '.["."] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' .release-please-manifest.json)
+          # Only freeze the external release-list lookup. Preserve every
+          # other detected field and compare both rendered trees in full.
+          profile=$(jq -ce --arg version "$version" '
+            select(.current_version | type == "string" and length > 0) |
+            .current_version = $version' <<< "$PROFILE")
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
+          echo "Parity input $GITHUB_SHA · $version" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Render templates into target
         uses: ./.catalog/actions/onboard-render
         with:
           catalog_path: .catalog
           target_path: target
-          profile_json: ${{ steps.detect.outputs.profile_json }}
+          profile_json: ${{ steps.fixture-profile.outputs.profile || steps.detect.outputs.profile_json }}
           pin_version: ${{ inputs.pin_version }}
           rendered_against: ${{ inputs.rendered_against }}
           use_go_cli: ${{ inputs.use_go_cli }}
@@ -930,7 +957,7 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           path: results
-          pattern: onboard-result-*
+          pattern: onboard-result-*-${{ inputs.use_go_cli && 'go' || 'bash' }}
           merge-multiple: true
 
       - name: Build step summary table

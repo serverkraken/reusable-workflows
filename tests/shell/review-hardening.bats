@@ -150,6 +150,8 @@ PY
   python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" gate > gate
   export DRAFT=false SELECT=success IMAGES='["api"]' VERIFY=success
   bash gate
+  FAILURE_JOB=321 run bash gate
+  [ "$status" -ne 0 ]
   for state in skipped cancelled failure; do
     run env VERIFY="$state" bash gate
     [ "$status" -ne 0 ]
@@ -197,6 +199,9 @@ with open(sys.argv[1]) as source:
 assert "github.event_name != 'pull_request' || !github.event.pull_request.draft" in jobs["select"]["if"]
 assert "!github.event.pull_request.draft" in jobs["verify"]["if"]
 assert jobs["verify"]["needs"] == "select"
+assert jobs["verify"]["strategy"]["fail-fast"] == "${{ github.event_name == 'pull_request' }}"
+assert "failure_job" in jobs["verify"]["outputs"]
+assert "!needs.verify.outputs.failure_job" in jobs["summary"]["name"]
 gate = jobs["summary"]
 assert set(gate["needs"]) == {"select", "verify"}
 assert gate["if"] == "!cancelled()"
@@ -331,4 +336,17 @@ for error in ("mapping","dependency"):
     except ValueError: pass
     else: raise AssertionError(error)
 PY
+}
+
+@test "the image decision links a failed leg even when its siblings were cancelled" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" decision > decision
+  export HEAD=abc SOURCE=def DRAFT=false SELECT=success VERIFY=cancelled FAILURE_JOB=123 DECISION=failure
+  export GITHUB_SERVER_URL=https://example.com GITHUB_REPOSITORY=org/repo GITHUB_RUN_ID=99 GITHUB_STEP_SUMMARY=summary
+  bash decision
+  grep -F 'Blocked' summary
+  grep -F '/actions/runs/99/job/123' summary
+  grep -F 'Revision abc · tested commit def' summary
+  DRAFT=true GITHUB_STEP_SUMMARY=draft bash decision
+  grep -F 'full verification pending' draft
+  ! grep -F 'Passed' draft
 }
