@@ -203,6 +203,8 @@ jobs:
           # `invalid` zaehlt nur Renders mit Schema-Verstoessen (kubeconform
           # `Invalid`) und Renders ohne Dokument; fehlende Schemas, Netzfehler
           # & Co. lassen den Schritt scheitern, zaehlen aber nicht mit.
+          mkdir -p "$OUT/schemas"
+          retries=0
           failed=0
           invalid=0
           for f in "${files[@]}"; do
@@ -217,15 +219,32 @@ jobs:
               echo "::error::helm template failed for $fsafe" >&2
               failed=1
             else
-              rc=0
-              kubeconform -strict -summary -kubernetes-version "$KUBE_VERSION" \
-                -schema-location default \
-                -schema-location 'https://kubernetes-schemas.pages.dev/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-                < "$OUT/$base.rendered" | tee "$OUT/$base.kubeconform" || rc=$?
-              found="" inv=""
-              sumline="$(sed -n 's/^Summary: //p' "$OUT/$base.kubeconform" | tail -n 1)"
-              [[ "$sumline" =~ ^([0-9]+)\ resource ]] && found="${BASH_REMATCH[1]}"
-              [[ "$sumline" =~ Invalid:\ ([0-9]+) ]] && inv="${BASH_REMATCH[1]}"
+              report="$OUT/$base.kubeconform"
+              while true; do
+                rc=0
+                kubeconform -strict -summary -cache "$OUT/schemas" -kubernetes-version "$KUBE_VERSION" \
+                  -schema-location default \
+                  -schema-location 'https://kubernetes-schemas.pages.dev/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+                  < "$OUT/$base.rendered" | tee "$report" || rc=$?
+                # Only one retry across all files, after an exhausted HTTP download.
+                # A missing schema or a validation error must still fail immediately.
+                if (( rc == 1 && retries == 0 )) &&
+                  grep -Eq '^Summary: .*Invalid: 0, Errors: 1, Skipped: 0$' "$report" &&
+                  grep -Eq 'failed downloading schema at https://(raw[.]githubusercontent[.]com|kubernetes-schemas[.]pages[.]dev)/.* giving up after [0-9]+ attempt\(s\)$' "$report"; then
+                  retries=1
+                  echo "::warning::Schema download failed. Rechecking the same render once." >&2
+                  sleep 2
+                  continue
+                fi
+                break
+              done
+              found="" inv="" valid="" errors="" skipped=""
+              sumline="$(sed -n 's/^Summary: //p' "$report" | tail -n 1)"
+              pattern='^([0-9]+) resources? .* - Valid: ([0-9]+), Invalid: ([0-9]+), Errors: ([0-9]+), Skipped: ([0-9]+)$'
+              if [[ "$sumline" =~ $pattern ]]; then
+                found="${BASH_REMATCH[1]}" valid="${BASH_REMATCH[2]}" inv="${BASH_REMATCH[3]}"
+                errors="${BASH_REMATCH[4]}" skipped="${BASH_REMATCH[5]}"
+              fi
               if [[ -z "$found" || -z "$inv" ]]; then
                 echo "::error::kubeconform gave no readable summary for $fsafe (exit $rc)" >&2
                 failed=1
@@ -237,7 +256,7 @@ jobs:
                 echo "::error::kubeconform found schema violations in the render of $fsafe" >&2
                 failed=1
                 invalid=$((invalid + 1))
-              elif (( rc != 0 )); then
+              elif (( rc != 0 || valid != found || errors != 0 || skipped != 0 )); then
                 echo "::error::kubeconform could not validate the render of $fsafe (exit $rc, e.g. schema not found)" >&2
                 failed=1
               fi
