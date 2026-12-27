@@ -680,22 +680,62 @@ jobs:
               elif .config.digest then $digest else error("invalid manifest") end |
               select(test("^sha256:[a-f0-9]{64}$")) | "digest=" + .' >> "$GITHUB_OUTPUT"
 
-      - name: Export digest
+      - name: Generate the platform SBOM by immutable digest
+        if: inputs.sbom
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ghcr.io/${{ needs.version.outputs.image_name }}@${{ steps.child.outputs.digest }}
+          format: spdx-json
+          output-file: ${{ runner.temp }}/sbom-${{ matrix.arch }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Check SPDX identity before upload
+        if: inputs.sbom
+        id: spdx
         env:
+          IMG: ghcr.io/${{ needs.version.outputs.image_name }}
+          CHILD: ${{ steps.child.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          [[ "$CHILD" =~ ^sha256:[0-9a-f]{64}$ && "$ARCH" =~ ^(amd64|arm64)$ ]]
+          jq -se --arg image "$IMG" --arg digest "$CHILD" --arg arch "$ARCH" '
+            length == 1 and (.[0] |
+              (.spdxVersion | startswith("SPDX-")) and
+              ([.packages[] | select(.primaryPackagePurpose == "CONTAINER")] |
+                length == 1 and (.[0] |
+                  .name == $image and .versionInfo == $digest and
+                  any(.externalRefs[]; .referenceType == "purl" and
+                    (.referenceLocator | test("[?&]arch=" + $arch + "(&|$)"))))))' \
+            "$RUNNER_TEMP/sbom-$ARCH.spdx.json"
+
+      - name: Upload the verified platform SBOM
+        if: inputs.sbom
+        id: upload-spdx
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: sbom-spdx-${{ matrix.arch }}-${{ needs.version.outputs.digest_artifact }}
+          path: ${{ runner.temp }}/sbom-${{ matrix.arch }}.spdx.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Export digest
+        id: evidence
+        env:
+          INDEX: ${{ steps.build.outputs.digest }}
           CHILD: ${{ steps.child.outputs.digest }}
           PLATFORM: ${{ matrix.platform }}
+          SBOM: ${{ inputs.sbom }}
+          RECEIPT: ${{ steps.upload-spdx.outputs.artifact-id }}
         run: |
-          # Clear first, don't just mkdir -p. Self-hosted runners keep /tmp
-          # across jobs, so a digest left behind by an earlier build on this
-          # same runner would be picked up by the `path: /tmp/digests/*` upload
-          # below and land in the merge job's manifest list — either failing
-          # `imagetools create` with `manifest unknown` (foreign image) or,
-          # worse, silently pointing one architecture of the new tag at an
-          # older release. The merge job already does exactly this; the build
-          # jobs were missing it.
-          rm -rf /tmp/digests && mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          printf '%s %s\n' "$PLATFORM" "$CHILD" > "/tmp/digests/${digest#sha256:}"
+          set -euo pipefail
+          [[ "$INDEX" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ "$SBOM" == true ]]; then
+            [[ "$CHILD" =~ ^sha256:[0-9a-f]{64}$ && "$RECEIPT" =~ ^[1-9][0-9]*$ ]]
+          fi
+          mkdir "$RUNNER_TEMP/digests"
+          printf '%s %s %s\n' "$PLATFORM" "$CHILD" "$RECEIPT" > "$RUNNER_TEMP/digests/${INDEX#sha256:}"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -705,7 +745,7 @@ jobs:
           # valid wildcard match for `*`), which mixed digests from unrelated
           # builds in the merge job.
           name: digests-${{ matrix.arch }}-${{ needs.version.outputs.digest_artifact }}
-          path: /tmp/digests/*
+          path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
@@ -839,9 +879,6 @@ jobs:
         run: |
           echo "value=$(echo "$IMG_NAME" | tr '/' '-')" >> "$GITHUB_OUTPUT"
 
-      - name: Clean digest dir (self-hosted runners persist /tmp between jobs)
-        run: rm -rf /tmp/digests && mkdir -p /tmp/digests
-
       # Guards mirror the build matrix's platform skip: an unselected
       # platform never uploads its digest artifact, so an unconditional
       # download would fail every single-platform build in the merge job.
@@ -849,14 +886,14 @@ jobs:
         if: contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'amd64')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          path: /tmp/digests
+          path: ${{ runner.temp }}/evidence/amd64
           name: digests-amd64-${{ needs.version.outputs.digest_artifact }}
 
       - name: Download arm64 digest
         if: contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'arm64')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          path: /tmp/digests
+          path: ${{ runner.temp }}/evidence/arm64
           name: digests-arm64-${{ needs.version.outputs.digest_artifact }}
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4
@@ -865,66 +902,47 @@ jobs:
       # gepusht. Sie kommen erst, nachdem Signatur und Attestation stehen — im
       # Job `sign`, oder, ohne sign und attest, im Schritt weiter unten.
 
-      - name: Validate platform manifests before generating SPDX
-        if: inputs.sbom
+      - name: Require one verified digest per selected platform
         id: sbom
         env:
           EXPECTED: ${{ needs.version.outputs.built_platforms }}
           ARTIFACT: ${{ needs.version.outputs.digest_artifact }}
+          SBOM: ${{ inputs.sbom }}
         run: |
           set -euo pipefail
-          actual=$(awk '{print $1}' /tmp/digests/* | LC_ALL=C sort | paste -sd, -)
-          echo "### SPDX coverage · expected $EXPECTED · resolved $actual" >> "$GITHUB_STEP_SUMMARY"
-          [[ "$actual" == "$EXPECTED" ]]
+          mkdir "$RUNNER_TEMP/digests"
           : > "$RUNNER_TEMP/sbom-map"
-          for file in /tmp/digests/*; do
-            read -r platform digest < "$file"
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-            echo "- sbom-spdx-${platform#linux/}-$ARTIFACT · $digest" >> "$RUNNER_TEMP/sbom-map"
-            echo "${platform#linux/}=$digest" >> "$GITHUB_OUTPUT"
+          [[ "$EXPECTED" =~ ^linux/(amd64(,linux/arm64)?|arm64)$ ]]
+          IFS=, read -ra platforms <<< "$EXPECTED"
+          files=("$RUNNER_TEMP"/evidence/*/*)
+          [[ ${#files[@]} == "${#platforms[@]}" ]]
+          receipts=,
+          for platform in "${platforms[@]}"; do
+            arch=${platform#linux/}
+            rows=("$RUNNER_TEMP/evidence/$arch/"*)
+            file=${rows[0]}
+            index=${file##*/}
+            [[ ${#rows[@]} == 1 && -f "$file" && ! -L "$file" && "$index" =~ ^[0-9a-f]{64}$ ]]
+            [[ ! -e "$RUNNER_TEMP/digests/$index" ]]
+            mapfile -t record < "$file"
+            [[ ${#record[@]} == 1 ]]
+            read -r actual digest receipt extra <<< "${record[0]}"
+            [[ "$actual" == "$platform" && -z "$extra" ]]
+            if [[ "$SBOM" == true ]]; then
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$receipt" =~ ^[1-9][0-9]*$ ]]
+              [[ "$receipts" != *",$receipt,"* ]]
+              receipts+="$receipt,"
+              echo "- sbom-spdx-$arch-$ARTIFACT · $digest · artifact $receipt" >> "$RUNNER_TEMP/sbom-map"
+            fi
+            cp "$file" "$RUNNER_TEMP/digests/$index"
           done
-
-      - name: Generate SBOM for amd64
-        if: inputs.sbom && contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'amd64')
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
-        with:
-          image: ghcr.io/${{ needs.version.outputs.image_name }}@${{ steps.sbom.outputs.amd64 }}
-          format: spdx-json
-          output-file: sbom-amd64.spdx.json
-          upload-artifact: false
-
-      - name: Upload SBOM for amd64
-        if: inputs.sbom && contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'amd64')
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: sbom-spdx-amd64-${{ needs.version.outputs.digest_artifact }}
-          path: sbom-amd64.spdx.json
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Generate SBOM for arm64
-        if: inputs.sbom && contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'arm64')
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
-        with:
-          image: ghcr.io/${{ needs.version.outputs.image_name }}@${{ steps.sbom.outputs.arm64 }}
-          format: spdx-json
-          output-file: sbom-arm64.spdx.json
-          upload-artifact: false
-
-      - name: Upload SBOM for arm64
-        if: inputs.sbom && contains(fromJSON(needs.version.outputs.matrix).include.*.arch, 'arm64')
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: sbom-spdx-arm64-${{ needs.version.outputs.digest_artifact }}
-          path: sbom-arm64.spdx.json
-          if-no-files-found: error
-          retention-days: 30
+          echo "### Platform coverage · $EXPECTED" >> "$GITHUB_STEP_SUMMARY"
 
       # Deferred releases use an isolated staging tag. GHCR retains that
       # alias on the signed manifest. Promotion uses only its captured digest.
       - name: Create manifest list under the version tag and capture digest
         id: merge_step
-        working-directory: /tmp/digests
+        working-directory: ${{ runner.temp }}/digests
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
           # TAG via env: it derives from the caller's `tag` input, and a value

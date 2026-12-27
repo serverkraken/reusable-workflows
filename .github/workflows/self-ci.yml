@@ -1086,8 +1086,7 @@ jobs:
       - name: Install actionlint
         # Same installer and pin as validate.yml; the -ignore flags there are
         # for the catalog's own workflows and do not apply to rendered output.
-        run: |
-          bash <(curl -sSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+        run: bash scripts/install-actionlint.sh
       - name: Preview and diff
         env:
           FIX: tests/fixtures/onboard/go-root-multi-image
