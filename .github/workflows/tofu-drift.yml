@@ -154,6 +154,7 @@ concurrency:
   # waehrend eines Applys leistet der State-Lock, nicht diese Gruppe.
   group: tofu-observe-${{ github.repository }}-${{ inputs.concurrency_key || inputs.working_directory }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   drift:

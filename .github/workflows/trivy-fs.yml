@@ -229,8 +229,11 @@ jobs:
           retention-days: 7
 
       - name: Summary
+        id: summary
         if: always()
         env:
+          SCAN_PATH: ${{ inputs.scan_path }}
+          ARTIFACT: trivy-fs-sarif${{ steps.slug.outputs.artifact }}
           SEVERITY: ${{ inputs.severity }}
           FAIL_ON_FINDINGS: ${{ inputs.fail_on_findings }}
           COUNT: ${{ steps.count.outputs.findings_count }}
@@ -255,7 +258,9 @@ jobs:
           else
             crit=0; high=0; med=0; low=0
           fi
-          if [[ "$COUNT" == "0" ]]; then
+          if [[ -z "$COUNT" ]]; then
+            result="✗ no verified scan result"
+          elif [[ "$COUNT" == "0" ]]; then
             result="✓ no findings"
           elif [[ "$FAIL_ON_FINDINGS" == "true" ]]; then
             result="✗ ${COUNT} findings"
@@ -266,7 +271,7 @@ jobs:
             echo "## trivy-fs"
             echo ""
             echo "**Tool:** Trivy ${trivy_version}"
-            echo "**Path:** \`.\`"
+            echo "**Path:** \`${SCAN_PATH}\`"
             echo "**Severities:** \`${SEVERITY}\`"
             echo "**Result:** ${result}"
             echo ""
@@ -285,7 +290,7 @@ jobs:
               if [[ "$SARIF_UPLOADED" == "true" ]]; then
                 echo "**Code scanning:** [open Trivy alerts](${ALERTS_URL})"
               fi
-              echo "**Full report:** SARIF artifact \`trivy-fs-sarif\` on the [run page](${RUN_URL})"
+              echo "**Full report:** SARIF artifact \`${ARTIFACT}\` on the [run page](${RUN_URL})"
             fi
           } >> "$GITHUB_STEP_SUMMARY" || true
 
