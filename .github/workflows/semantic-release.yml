@@ -93,7 +93,9 @@ concurrency:
   # github.workflow resolves to the CALLER's workflow name, not this atom's,
   # so the spec-suggested pattern doesn't uniquely identify this workflow
   # across multiple callers (e.g. catalog-release + a hypothetical doc-release).
-  group: semantic-release-${{ github.ref }}
+  # Read-only integration runs must not queue behind a release waiting
+  # for a runner. Keep the existing ref lock for every writer, including PR maintenance.
+  group: semantic-release-${{ inputs.dry_run && format('dry-run-{0}', github.run_id) || github.ref }}
   cancel-in-progress: false
   queue: max
 
