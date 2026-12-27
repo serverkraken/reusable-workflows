@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.10.1](https://github.com/serverkraken/reusable-workflows/compare/v5.10.0...v5.10.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* Fehler im lokalen Trivy-Scan bis zur Freigabe durchreichen ([#536](https://github.com/serverkraken/reusable-workflows/issues/536)) ([81bdd9b](https://github.com/serverkraken/reusable-workflows/commit/81bdd9ba0a4313876f0d60da4645a4d734382b0d))
+
 ## [5.10.0](https://github.com/serverkraken/reusable-workflows/compare/v5.9.3...v5.10.0) (2026-12-26)
 
 
