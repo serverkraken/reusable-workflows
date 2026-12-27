@@ -14,6 +14,7 @@ func TestYAMLRejectsAmbiguousAndIncompleteValues(t *testing.T) {
 		"[path]: file":                "expected",
 		": missing":                   "expected",
 		"path: |":                     "block scalars",
+		"path: |-":                    "block scalars",
 		"path: >-":                    "block scalars",
 		"path: '":                     "unterminated quoted string",
 	} {
