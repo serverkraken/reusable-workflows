@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/serverkraken/reusable-workflows/internal/domain"
@@ -701,5 +702,16 @@ func TestDiagnosticsOnStderrDoNotAffectExitCode(t *testing.T) {
 		&out, &failingWriter{})
 	if code != 0 {
 		t.Fatalf("stderr-Fehlschlag darf den Rueckgabewert nicht aendern, code=%d", code)
+	}
+}
+
+func TestSummaryReportsWriteErrorAfterSuccessfulOpen(t *testing.T) {
+	// /dev/full accepts open but returns ENOSPC on write on the Linux runners.
+	const path = "/dev/full"
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		t.Skip("no /dev/full on this system")
+	}
+	if err := writeDefaultsSummary(path, "o/r", []string{"topics"}); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("expected a full filesystem error, got %v", err)
 	}
 }

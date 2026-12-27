@@ -363,3 +363,25 @@ func TestClientRulesetsRejectsInvalidJSON(t *testing.T) {
 		t.Fatal("ungueltiges JSON muss ein Fehler sein")
 	}
 }
+
+func TestEmptyMetadataFallbacksAndRejectedTopicWrite(t *testing.T) {
+	withFakeGH(t, `#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  "api /repos/o/r/topics -q .names") echo "" ;;
+  "api /repos/o/r") echo '{}' ;;
+  "api -X PUT /repos/o/r/topics --input -") cat >/dev/null; echo "write denied" >&2; exit 1 ;;
+  *) exit 99 ;;
+esac
+`)
+	c := Client{}
+	if topics, err := c.Topics(context.Background(), "o/r"); err != nil || len(topics) != 0 {
+		t.Fatalf("topics=%v error=%v", topics, err)
+	}
+	if meta, err := c.RepoMetadata(context.Background(), "o/r"); err != nil || meta.DefaultBranch != "main" {
+		t.Fatalf("metadata=%+v error=%v", meta, err)
+	}
+	if err := c.ReplaceTopics(context.Background(), "o/r", []string{"go"}); err == nil || !strings.Contains(err.Error(), "write denied") {
+		t.Fatalf("missing topic update error: %v", err)
+	}
+}
