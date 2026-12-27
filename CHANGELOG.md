@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.12.0](https://github.com/serverkraken/reusable-workflows/compare/v5.11.0...v5.12.0) (2026-12-27)
+
+
+### Features
+
+* Image-Digests vor der Freigabe und bei Wiederholungen prüfen ([#551](https://github.com/serverkraken/reusable-workflows/issues/551)) ([f5b35f7](https://github.com/serverkraken/reusable-workflows/commit/f5b35f78d023d326938c01da187aff2ac6bf9f64))
+* ORAS als geprüftes Linux-Binary für OCI-Pakete einsetzen ([#550](https://github.com/serverkraken/reusable-workflows/issues/550)) ([a720462](https://github.com/serverkraken/reusable-workflows/commit/a720462abbcebcdccb1a32d3f6c25d677b45eff0))
+
 ## [5.11.0](https://github.com/serverkraken/reusable-workflows/compare/v5.10.1...v5.11.0) (2026-12-27)
 
 
