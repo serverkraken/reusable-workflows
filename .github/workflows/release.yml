@@ -127,7 +127,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Read-only integration runs must not queue behind a release waiting
+  # for a runner. Keep the existing ref lock for every writer, including PR maintenance.
+  group: release-${{ inputs.dry_run && format('dry-run-{0}', github.run_id) || github.ref }}
   cancel-in-progress: false
   queue: max
 

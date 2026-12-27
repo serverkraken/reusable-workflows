@@ -26,6 +26,28 @@ setup() {
   grep -F 'cancel-in-progress: false' .github/workflows/helm-publish.yml
 }
 
+@test "release dry runs stay clear of writers without splitting the real ref queue" {
+  python3 - <<'PY'
+from pathlib import Path
+import yaml
+for atom in ["semantic-release","release"]:
+    spec = yaml.safe_load(Path(".github/workflows", atom + ".yml").read_text())
+    lock = spec["concurrency"]
+    # Preserve the writers' existing group during upgrades from the previous v5.
+    expected = atom + "-${{ inputs.dry_run && format('dry-run-{0}', github.run_id) || github.ref }}"
+    assert lock == {"group":expected,"cancel-in-progress":False,"queue":"max"}, lock
+    if atom == "release":
+        assert spec["jobs"]["semantic-release"]["with"]["dry_run"] == "${{ inputs.dry_run }}"
+    else:
+        steps = spec["jobs"]["release"]["steps"]
+        release, = [s for s in steps if s.get("id") == "release"]
+        for flag in ["skip-github-release","skip-github-pull-request"]:
+            assert release["with"][flag].startswith("${{ inputs.dry_run ||")
+        floating, = [s for s in steps if s.get("id") == "float"]
+        assert "inputs.dry_run == false" in floating["if"]
+PY
+}
+
 @test "Reports for one path with distinct slugs have independent groups" {
   for atom in lint-shell secret-scan kube-lint trivy-fs test-bats; do
     [[ "$(yq -r '.concurrency.group' ".github/workflows/$atom.yml")" == *'inputs.report_slug'* ]] || return 1
