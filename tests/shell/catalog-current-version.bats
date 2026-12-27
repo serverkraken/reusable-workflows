@@ -111,3 +111,35 @@ teardown() {
   [[ "$output" == *"current_version=v2"* ]]
   [[ "$output" == *"current_minor=v2.0.0"* ]]
 }
+
+run_version_step() {
+  local workflow="$1" step
+  step=$(yq -r '.jobs.enumerate.steps[] | select(.id == "ver") | .run' "$REPO_ROOT/.github/workflows/$workflow.yml")
+  mkdir -p "$WORK/scripts"
+  cp "$SCRIPT" "$WORK/scripts/"
+  cd "$WORK"
+  export GITHUB_OUTPUT="$WORK/$workflow.outputs"
+  run bash -c "$step"
+  cd "$REPO_ROOT"
+}
+
+@test "drift and sweep ignore a long sequence of closer integration tags" {
+  git -C "$WORK" tag v5.10.1
+  for i in {1..34}; do
+    git -C "$WORK" commit --allow-empty -m "selftest $i" >/dev/null
+    git -C "$WORK" tag "v0.0.0-selftest.$i"
+  done
+  for workflow in drift-check onboard-sweep; do
+    run_version_step "$workflow"
+    [ "$status" -eq 0 ]
+    [ "$(sed -n 's/^current_version=//p' "$GITHUB_OUTPUT")" = v5 ]
+  done
+}
+
+@test "a drift report cannot publish a synthetic v0 when tags are unavailable" {
+  for workflow in drift-check onboard-sweep; do
+    run_version_step "$workflow"
+    [ "$status" -ne 0 ]
+    [ ! -s "$GITHUB_OUTPUT" ]
+  done
+}
