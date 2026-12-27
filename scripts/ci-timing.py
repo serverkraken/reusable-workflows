@@ -49,7 +49,15 @@ def milestones(run, jobs, gates):
                 cancelled_jobs=sum(j["conclusion"] == "cancelled" for j in jobs))
 
 
+def unassigned(job):
+    # Cancelled jobs can receive a timestamp while waiting for a runner.
+    # Require explicit API evidence before discarding their duration.
+    return (job["conclusion"] == "cancelled" and "runner_id" in job
+            and job["runner_id"] in (0, None) and job.get("steps") == [])
+
+
 def measure(run, jobs, prerequisites, gates=()):
+    jobs = [dict(job, started_at=None) if unassigned(job) else job for job in jobs]
     by_name = {job["name"]: job for job in jobs}
     if len(by_name) != len(jobs):
         raise ValueError("ambiguous job names")
@@ -67,7 +75,9 @@ def measure(run, jobs, prerequisites, gates=()):
                          start=start, end=job["completed_at"], conclusion=job["conclusion"],
                          after_dependencies_s=seconds(ready, start),
                          elapsed_s=seconds(start, job["completed_at"])))
-    durations = [j["elapsed_s"] for j in rows if j["conclusion"] != "skipped"]
+    durations = [row["elapsed_s"] for job, row in zip(jobs, rows)
+                 if job["conclusion"] != "skipped" and not unassigned(job)]
+    complete = bool(durations) or any(unassigned(job) for job in jobs)
     key = by_name.get("test-package-key / guard", {}).get("started_at")
     keyless = by_name.get("test-package-keyless / guard", {}).get("started_at")
     gap = seconds(min(key, keyless), max(key, keyless)) if key and keyless else None
@@ -77,7 +87,7 @@ def measure(run, jobs, prerequisites, gates=()):
                 url=run["html_url"], sha=run["head_sha"], created=run["created_at"],
                 result=run["conclusion"], elapsed_s=seconds(run["created_at"], run["updated_at"]),
                 package_gap_s=gap,
-                job_minutes=round(sum(durations)/60, 2) if durations and None not in durations else None,
+                job_minutes=round(sum(durations)/60, 2) if complete and None not in durations else None,
                 skipped=sum(j["conclusion"] == "skipped" for j in rows), jobs=rows)
 
 

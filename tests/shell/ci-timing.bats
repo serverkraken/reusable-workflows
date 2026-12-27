@@ -99,3 +99,27 @@ assert by_name["image"]["passed"] and not by_name["image"]["required"]
 assert not by_name["wrong"]["observed"] and by_name["wrong"]["observed_apps"] == [2]
 PY
 }
+
+@test "GitHub can timestamp cancelled jobs that never got a runner" {
+  python3 -B - <<'PY'
+import runpy
+measure = runpy.run_path("scripts/ci-timing.py")["measure"]
+start, end = "2026-12-27T14:07:09Z", "2026-12-27T14:41:10Z"
+run = dict(html_url="link", head_sha="sha", created_at=start, updated_at=end, conclusion="cancelled")
+jobs = [dict(name=name, started_at=start, completed_at=end, conclusion="cancelled",
+             runner_id=runner, steps=[]) for name, runner in [("container",0),("frontend",None)]]
+m = measure(run,jobs,{})
+assert m["not_started"] == m["cancelled_jobs"] == 2, m
+assert m["job_minutes"] == 0 and m["last_job_s"] is None
+assert all(j["elapsed_s"] is None and j["start"] is None for j in m["jobs"])
+jobs[0]["runner_id"] = 42
+jobs[0]["completed_at"] = "2026-12-27T14:08:09Z"
+m = measure(run,jobs,{})
+assert m["not_started"] == 1 and m["last_job_s"] == 60 and m["job_minutes"] == 1
+jobs[0]["runner_id"] = None
+jobs[0]["steps"] = [dict(name="checkout", conclusion="cancelled", started_at=start, completed_at=end)]
+assert measure(run,jobs,{})["not_started"] == 1
+del jobs[1]["runner_id"]
+assert measure(run,jobs,{})["not_started"] == 0
+PY
+}

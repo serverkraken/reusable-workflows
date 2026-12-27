@@ -1845,7 +1845,11 @@ Pflichten. Ohne vollständigen Erfolgsbeleg oder verbindlichen Fehler bleibt
 der Wert offen. `first_failure_s` nutzt das erste gemeldete Ende eines
 fehlgeschlagenen Schritts oder Jobs. `last_job_s` endet mit dem letzten
 gestarteten Job. Nicht gestartete und abgebrochene Jobs sind getrennt
-ausgewiesen und können sich überschneiden. Der Vergleich gruppiert nach
+ausgewiesen und können sich überschneiden. Ein abgebrochener Job mit
+`runner_id` 0 oder `null` und leerer Schrittliste zählt auch dann als
+nicht gestartet, wenn GitHub eine Startzeit liefert. Seine Wartezeit
+erhöht die Laufzeit des Workflows, er verbraucht dabei keine aktiven
+Jobminuten. Der Vergleich gruppiert nach
 aufgelöster Katalog-SHA und Pflichtjobs. Unbekannte Versionen und kleine
 Gruppen sind kein Nachweis einer Beschleunigung.
 
