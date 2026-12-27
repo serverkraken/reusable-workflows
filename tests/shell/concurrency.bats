@@ -189,3 +189,27 @@ PY
   grep -F 'updated and pushed' "$GITHUB_STEP_SUMMARY"
   grep -E 'Finished at [0-9-]+T[0-9:]+Z' "$GITHUB_STEP_SUMMARY"
 }
+
+@test "catalog parity keeps the checked-out release version across a changing live release" {
+  file=.github/workflows/onboard.yml
+  python3 tests/shell/lib/extract-run-body.py "$file" fixture-profile > "$BATS_TEST_TMPDIR/body"
+  [[ "$(yq -r '.concurrency.group' "$file")" == *"inputs.dry_run"*"inputs.use_go_cli"* ]]
+  [[ "$(yq -r '.jobs.onboard.concurrency.group' "$file")" == *"inputs.dry_run"*"inputs.use_go_cli"* ]]
+  [[ "$(yq -r '.jobs.onboard.steps[] | select(.id == "fixture") | .if' "$file")" == "inputs.dry_run && github.workflow == 'integration' && matrix.target.target == github.repository" ]]
+  cd "$BATS_TEST_TMPDIR"
+  git init -q
+  echo '{".":"5.10.1"}' > .release-please-manifest.json
+  git add .release-please-manifest.json
+  git -c user.name=test -c user.email=test@example.com commit -qm fixture
+  export GITHUB_SHA GITHUB_OUTPUT=out GITHUB_STEP_SUMMARY=summary
+  GITHUB_SHA=$(git rev-parse HEAD)
+  for live in 5.10.0 5.10.1; do
+    PROFILE="{\"current_version\":\"$live\",\"language\":\"go\"}" bash body
+  done
+  [ "$(sort -u out)" = 'profile={"current_version":"5.10.1","language":"go"}' ]
+  [ "$(wc -l < out)" -eq 2 ]
+  PROFILE='{}' run bash body
+  [ "$status" -ne 0 ]
+  GITHUB_SHA=wrong PROFILE='{"current_version":"5.10.0"}' run bash body
+  [ "$status" -ne 0 ]
+}
