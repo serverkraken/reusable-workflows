@@ -136,6 +136,7 @@ import os, pathlib, subprocess, sys, yaml
 job = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())["jobs"]["verify"]
 step, = [s for s in job["steps"] if s.get("id") == "scan"]
 assert step["env"]["TIMEOUT_MINUTES"] == job["timeout-minutes"] == "${{ inputs.timeout_minutes }}"
+pathlib.Path(".catalog").symlink_to(pathlib.Path(sys.argv[1]).resolve().parents[2], target_is_directory=True)
 stub = pathlib.Path("trivy")
 stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > arguments\necho "scan $SCAN_STATUS" >&2\nexit "$SCAN_STATUS"\n')
 stub.chmod(0o755)
@@ -146,7 +147,7 @@ for limit, status in (("19", 0), ("60", 1), ("25", 2), ("23", 124)):
     result = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True)
     assert result.stderr == pathlib.Path("trivy-image.log").read_bytes() == f"scan {status}\n".encode()
     args = pathlib.Path("arguments").read_text().splitlines()
-    assert args[:1] == ["image"]
+    assert args[:1] == ["image"] and args[-2:] == ["--input", os.getcwd() + "/check.tar"]
     for flag, value in (("--timeout", limit + "m"), ("--exit-code", "1"),
                         ("--scanners", "vuln,secret,misconfig"), ("--severity", "HIGH,CRITICAL")):
         assert args.count(flag) == 1 and args[args.index(flag) + 1] == value

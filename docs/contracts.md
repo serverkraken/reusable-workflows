@@ -1351,6 +1351,17 @@ caller. A fork driving its own org has to change that constant.
 |-------|-----------|--------|----------|---------|-------------|
 | input | `version` | string | no       | `''`    | Trivy version to install; empty → uses pinned default |
 
+### `actions/scan-local-image`
+
+Run `actions/install-trivy` first. Supply the immutable ID from a local Docker build and pass the successful output to subsequent tests. The action checks the ID and platform with Docker. It scans only that local image, without loading scanner settings or ignore files from the checkout. Findings at HIGH or CRITICAL with the catalog's `--ignore-unfixed` policy and all scanner errors block the job.
+
+| Kind | Name | Type | Required | Default | Description |
+|------|------|------|----------|---------|-------------|
+| input | `image_id` | string | yes | — | Full local Docker ID with sha256 prefix |
+| input | `platform` | string | yes | — | Expected `linux/amd64` or `linux/arm64` |
+| input | `timeout_minutes` | string | no | `60` | Positive whole minutes for the scan |
+| output | `image_id` | string | — | — | Verified local ID, available only on success |
+
 ### `actions/install-gitleaks`
 
 | Kind   | Name | Type | Required | Default | Description |

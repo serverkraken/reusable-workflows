@@ -112,9 +112,7 @@ jobs:
           TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         run: |
           set -euo pipefail
-          trivy image --input "$RUNNER_TEMP/check.tar" --timeout "${TIMEOUT_MINUTES}m" \
-            --scanners vuln,secret,misconfig \
-            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 2>&1 | tee "$RUNNER_TEMP/trivy-image.log" >&2
+          bash .catalog/actions/scan-local-image/scan.sh archive
       - name: Identify the failing platform job
         if: failure()
         id: failure
