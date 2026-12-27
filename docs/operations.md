@@ -595,6 +595,35 @@ The rendered `ci.yml` (and `prerelease.yml`) in every onboarded adopter pulls a 
 - `working_directory`, `image_name`, `dockerfile`, `tag`, `prerelease` — per-component or build-derived.
 - `paths_ignore` — multi-line strings, awkward in Variables UI.
 
+## Image-Veröffentlichung nach einem Fehler fortsetzen
+
+Für einen Release mit `defer_publication: true` und `docker-promote.yml`
+den fehlgeschlagenen Job samt abhängigen Jobs im ursprünglichen Lauf
+erneut starten. Bei einem vorübergehenden Scannerfehler verwendet der
+erneute Scan die unveränderte Digest-Referenz des erfolgreichen Builds.
+Ein Sicherheitsbefund bleibt blockierend. Für geänderte Quellen oder
+Abhängigkeiten gelten die normalen Build- und Freigabeprüfungen.
+
+Der Build vergleicht jeden Laufzeit-Digest im Registry-Index mit dem
+Plattformbeleg. Bei aktivierter SBOM gehört der SPDX-Nachweis zum selben
+Digest. Die Cosign-Provenance enthält bei aktivierter Attestierung
+Commit, Quell-Ref, Workflow- und Katalog-SHA, Tag, Dockerfile, Kontext,
+Plattformen, Lauf sowie die Versuche für Index und Attestierung. Sie
+verzeichnet die geprüften Plattform-Digests bei gestaffelter Veröffentlichung
+oder aktivierter SBOM. Build-Argumente und Geheimnisse bleiben außen vor.
+Die Eingaben und aufgelösten Basis-Images sind damit noch unvollständig.
+[ADR 0004](adr/0004-wiederaufnahme-von-image-releases.md) setzt deshalb
+für die automatische Übernahme aus anderen Läufen weitere Nachweise voraus.
+
+Vor dem ersten Schreibzugriff prüft die Promotion, ob alle Kandidaten
+erreichbar und die Versionstags konfliktfrei sind. Ein korrekter Tag
+bleibt unberührt und wird erneut gelesen. Ein fehlendes `latest` kann
+unabhängig ergänzt werden, solange keine neuere Version existiert.
+Registry-Schreibvorgänge über mehrere Images sind nicht atomar.
+Bei abweichendem Versionstag die Veröffentlichung stoppen. Keinen
+Versions-Digest ersetzen. Ein Neubau einer bereits veröffentlichten
+Komponente braucht eine neue Version. Nachgelagerte Tests bleiben Pflicht.
+
 ## Release-Eligibility per Dockerfile
 
 By default, `release.yml` ships **only the bare `Dockerfile` (or `Containerfile`)** to GHCR on release-please-driven releases. Any `Dockerfile.*` / `Containerfile.*` variant (e.g. `Dockerfile.dev`, `Dockerfile.debug`) is **excluded** from release builds and only ships via the manual `prerelease.yml` workflow_dispatch path.

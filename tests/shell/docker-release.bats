@@ -24,6 +24,13 @@ setup() {
   cat > "$RUNNER_TEMP/docker" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$3" == inspect ]]; then
+  echo "$4" >> "$RUNNER_TEMP/inspected"
+  if [[ "$4" == *"test/two@"* ]]; then
+    case "${SECOND:-}" in
+      missing) exit 1 ;;
+      swapped) printf 'sha256:%064d\n' 2; exit 0 ;;
+    esac
+  fi
   printf 'sha256:%064d\n' 0 | tr 0 a
 else
   echo "$*" >> "$RUNNER_TEMP/calls"
@@ -31,7 +38,11 @@ fi
 STUB
   cat > "$RUNNER_TEMP/gh" <<'STUB'
 #!/usr/bin/env bash
-jq -nc --arg tag "${EXISTING:-sk-scan}" --arg sha "${EXISTING_DIGEST:-a}" '[[{name:("sha256:"+($sha*64)),metadata:{container:{tags:[$tag]}}}]]'
+if [[ "$*" == *"/container/two/"* && "${SECOND:-}" == conflict ]]; then
+  EXISTING=v1.0.0 EXISTING_DIGEST=b
+fi
+jq -nc --arg tag "${EXISTING:-sk-scan}" --arg sha "${EXISTING_DIGEST:-a}" \
+  '[[{name:("sha256:"+($sha*64)),metadata:{container:{tags:($tag|split(","))}}}]]'
 STUB
   chmod +x "$RUNNER_TEMP/docker" "$RUNNER_TEMP/gh"
   export PATH="$RUNNER_TEMP:$PATH"
@@ -151,6 +162,26 @@ STUB
   run env EXISTING=v1.0.0 EXISTING_DIGEST=b bash "$RUNNER_TEMP/publish"
   [ "$status" -ne 0 ]
   [ ! -s "$RUNNER_TEMP/calls" ]
+}
+
+@test "a missing, replaced or conflicting second candidate prevents even the first write" {
+  bash "$RUNNER_TEMP/plan"
+  for failure in missing swapped conflict; do
+    run env SECOND="$failure" bash "$RUNNER_TEMP/publish"
+    [ "$status" -ne 0 ]
+    [ ! -s "$RUNNER_TEMP/calls" ]
+  done
+}
+
+@test "recovery verifies existing version tags without rewriting them and can repair latest alone" {
+  bash "$RUNNER_TEMP/plan"
+  EXISTING='v1.0.0,latest' bash "$RUNNER_TEMP/publish"
+  [ ! -s "$RUNNER_TEMP/calls" ]
+  [ "$(grep -c ':v1.0.0$' "$RUNNER_TEMP/inspected")" -eq 2 ]
+  [ "$(grep -c ':latest$' "$RUNNER_TEMP/inspected")" -eq 2 ]
+  EXISTING=v1.0.0 bash "$RUNNER_TEMP/publish"
+  [ "$(grep -c -- '--prefer-index=false .*:latest ' "$RUNNER_TEMP/calls")" -eq 2 ]
+  ! grep -q ':v1.0.0' "$RUNNER_TEMP/calls"
 }
 
 @test "out-of-scope successful builds never enter the promotion plan" {

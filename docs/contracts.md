@@ -200,8 +200,11 @@ release-please outputs including releases and paths_released. Manual single-imag
 recovery can pass expected_tag from the independent release resolver. Missing evidence, advisory scans and mismatched platform or digest outputs block promotion.
 Each released component needs a successful build and scan before any
 version or latest alias changes. Unreleased pairs must both be skipped.
-The scan reads the signed manifest by digest. Promotion copies that digest
-to the version tag. Only a stable, non-superseded version can advance `latest`. A registry error during a multi-image promotion can still
+Deferred builds check the registry index against the child digest of each
+requested platform before handing it to the scanner, even with `sbom: false`.
+The scan reads the manifest by digest. Promotion verifies every candidate
+is still readable before writing any alias. Correct version tags are read
+back without rewriting them. A retry can repair a missing `latest` alone. Only a stable, non-superseded version can advance `latest`. A registry error during a multi-image promotion can still
 leave a partial update. Retry the failed promotion with the original digests.
 GHCR retains the per-run staging alias on the manifest. Direct builds
 keep their existing publication behavior by default.
