@@ -1,0 +1,31 @@
+name: scan-local-image
+description: Scan one immutable local Docker image with the catalog's installed Trivy CLI.
+inputs:
+  image_id:
+    description: Full sha256 image ID from the local Docker daemon.
+    required: true
+  platform:
+    description: Expected linux/amd64 or linux/arm64 platform.
+    required: true
+  timeout_minutes:
+    description: Trivy timeout in whole minutes.
+    required: false
+    default: '60'
+outputs:
+  image_id:
+    description: Exact local ID that passed the blocking scan.
+    value: ${{ steps.scan.outputs.image_id }}
+runs:
+  using: composite
+  steps:
+    - name: Verify the local image and scan it without a registry fallback
+      id: scan
+      shell: bash
+      env:
+        IMAGE_ID: ${{ inputs.image_id }}
+        PLATFORM: ${{ inputs.platform }}
+        TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scan.sh" docker
+        echo "image_id=$IMAGE_ID" >> "$GITHUB_OUTPUT"

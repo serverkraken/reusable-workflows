@@ -173,17 +173,20 @@ import os, pathlib, subprocess, sys, yaml
 job = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())["jobs"]["verify"]
 step, = [s for s in job["steps"] if s.get("id") == "scan"]
 assert step["env"]["TIMEOUT_MINUTES"] == job["timeout-minutes"] == "${{ inputs.timeout_minutes }}"
+pathlib.Path(".catalog").symlink_to(pathlib.Path(sys.argv[1]).resolve().parents[2], target_is_directory=True)
 stub = pathlib.Path("trivy")
 stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > arguments\necho "scan $SCAN_STATUS" >&2\nexit "$SCAN_STATUS"\n')
 stub.chmod(0o755)
 for limit, status in (("19", 0), ("60", 1), ("25", 2), ("23", 124)):
     env = dict(os.environ, PATH=f"{os.getcwd()}:{os.environ['PATH']}",
-               RUNNER_TEMP=os.getcwd(), TIMEOUT_MINUTES=limit, SCAN_STATUS=str(status))
+               RUNNER_TEMP=os.getcwd(), GITHUB_OUTPUT="timing", TIMEOUT_MINUTES=limit, SCAN_STATUS=str(status))
     # Match the runner's default shell. The step must enable pipefail itself.
     result = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True)
+    key, value = pathlib.Path("timing").read_text().splitlines()[-1].split("=")
+    assert key == "seconds" and value.isdigit()
     assert result.stderr == pathlib.Path("trivy-image.log").read_bytes() == f"scan {status}\n".encode()
     args = pathlib.Path("arguments").read_text().splitlines()
-    assert args[:1] == ["image"]
+    assert args[:1] == ["image"] and args[-2:] == ["--input", os.getcwd() + "/check.tar"]
     for flag, value in (("--timeout", limit + "m"), ("--exit-code", "1"),
                         ("--scanners", "vuln,secret,misconfig"), ("--severity", "HIGH,CRITICAL")):
         assert args.count(flag) == 1 and args[args.index(flag) + 1] == value
@@ -349,4 +352,42 @@ PY
   DRAFT=true GITHUB_STEP_SUMMARY=draft bash decision
   grep -F 'full verification pending' draft
   ! grep -F 'Passed' draft
+}
+
+@test "image decisions list selected and skipped targets without echoing build arguments" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" decision > decision
+  export HEAD=abc SOURCE=def DRAFT=false SELECT=success VERIFY=success FAILURE_JOB= DECISION=success
+  export GITHUB_SERVER_URL=https://example.com GITHUB_REPOSITORY=org/repo GITHUB_RUN_ID=99 GITHUB_STEP_SUMMARY=summary
+  export REQUESTED='[{"name":"web","platforms":"linux/arm64","build_args":"HIDDEN=yes"},{"name":"api"}]'
+  export REASONS='{"web":"build: changed input","api":"skip: only other inputs changed"}'
+  bash decision
+  grep -Fx -- "- web · linux/arm64 · build: changed input" summary
+  grep -Fx -- "- api · linux/amd64,linux/arm64 · skip: only other inputs changed" summary
+  ! grep -F HIDDEN summary
+  SELECT=skipped REQUESTED='[{"name":"web"}]' GITHUB_STEP_SUMMARY=direct bash decision
+  grep -F "build: single image" direct
+  DRAFT=true SELECT=skipped GITHUB_STEP_SUMMARY=draft bash decision
+  [ "$(grep -c 'skip: draft' draft)" = 2 ]
+  REQUESTED='[{"name":"bad\n# fake"},{"name":"web","platforms":"linux/amd64\n# fake"}]' GITHUB_STEP_SUMMARY=invalid bash decision
+  ! grep -F fake invalid
+}
+
+@test "platform summary reports measured durations and only a valid digest for a built archive" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" platform_report > report
+  export NAME=web PLATFORM=linux/arm64 HEAD=abc SOURCE=def BUILD=success SCAN=failure
+  export BUILD_TIME=13 SCAN_TIME=0 GITHUB_STEP_SUMMARY=summary
+  touch check.tar
+  digest="sha256:$(printf 'a%.0s' {1..64})"
+  jq -n --arg digest "$digest" '{"containerimage.digest":$digest}' > local-build.json
+  bash report
+  grep -F "$digest" summary
+  grep -F "check.tar" summary
+  grep -F "success · 13s" summary
+  grep -F "failure · 0s" summary
+  echo '{"containerimage.digest":"untrusted"}' > local-build.json
+  GITHUB_STEP_SUMMARY=invalid bash report
+  ! grep -F "untrusted" invalid
+  BUILD=failure SCAN=skipped SCAN_TIME= GITHUB_STEP_SUMMARY=failed bash report
+  ! grep -F 'check.tar' failed
+  grep -F '| Trivy | skipped |' failed
 }
