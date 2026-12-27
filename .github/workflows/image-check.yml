@@ -32,6 +32,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       selected: ${{ steps.plan.outputs.selected }}
+      reasons: ${{ steps.plan.outputs.reasons }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -99,12 +100,14 @@ jobs:
           NAME: ${{ matrix.name || fromJSON(steps.direct.outputs.spec || '{}').name }}
         run: |
           set -euo pipefail
+          trap 'echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"' EXIT
           [[ "$(realpath -e "$CONTEXT")/" == "$PWD/"* && "$(realpath -e "$FILE")" == "$PWD/"* ]]
           args=()
           while IFS= read -r arg; do
             [[ -z "$arg" ]] || args+=(--build-arg "$arg")
           done <<< "$ARGUMENTS"
           docker buildx build --pull --platform "$PLATFORM" --file "$FILE" "${args[@]}" \
+            --metadata-file "$RUNNER_TEMP/local-build.json" \
             --output "type=docker,dest=$RUNNER_TEMP/check.tar" -- "$CONTEXT"
       - name: Scan the local artifact
         id: scan
@@ -112,6 +115,7 @@ jobs:
           TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         run: |
           set -euo pipefail
+          trap 'echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"' EXIT
           bash .catalog/actions/scan-local-image/scan.sh archive
       - name: Identify the failing platform job
         if: failure()
@@ -120,12 +124,15 @@ jobs:
           CHECK_ID: ${{ job.check_run_id }}
         run: echo "job=$CHECK_ID" >> "$GITHUB_OUTPUT"
       - name: Summary
+        id: platform_report
         if: always()
         env:
           NAME: ${{ matrix.name || fromJSON(steps.direct.outputs.spec || '{}').name }}
           PLATFORM: ${{ matrix.platform }}
           BUILD: ${{ steps.build.outcome }}
           SCAN: ${{ steps.scan.outcome }}
+          BUILD_TIME: ${{ steps.build.outputs.seconds }}
+          SCAN_TIME: ${{ steps.scan.outputs.seconds }}
           SOURCE: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -139,8 +146,15 @@ jobs:
             echo "| Image | $NAME · $PLATFORM |"
             echo "| PR head | $HEAD |"
             echo "| Source | $SOURCE |"
-            echo "| Build | $BUILD |"
-            echo "| Trivy | $SCAN |"
+            echo "| Build | $BUILD${BUILD_TIME:+ · ${BUILD_TIME}s} |"
+            echo "| Trivy | $SCAN${SCAN_TIME:+ · ${SCAN_TIME}s} |"
+            if [[ "$BUILD" == success && -f "$RUNNER_TEMP/check.tar" ]]; then
+              echo "| Local archive | check.tar · discarded after this job |"
+              if digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' \
+                "$RUNNER_TEMP/local-build.json" 2>/dev/null); then
+                echo "| Build digest | $digest |"
+              fi
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   summary:
@@ -195,6 +209,8 @@ jobs:
           VERIFY: ${{ needs.verify.result }}
           FAILURE_JOB: ${{ needs.verify.outputs.failure_job }}
           DECISION: ${{ steps.gate.outcome }}
+          REQUESTED: ${{ inputs.images }}
+          REASONS: ${{ needs.select.outputs.reasons }}
         run: |
           set -euo pipefail
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -211,4 +227,18 @@ jobs:
             fi
             echo
             echo "Revision $HEAD · tested commit $SOURCE"
+            # Report only validated fields. Build arguments may contain sensitive values.
+            if [[ -n "${REQUESTED:-}" && ( "$SELECT" == success || "$SELECT" == skipped ) ]]; then
+              echo
+              jq -r --arg draft "$DRAFT" --arg selection "$SELECT" --arg reasons "${REASONS:-}" '
+                (if $reasons == "" then {} else ($reasons | fromjson) end) as $why |
+                .[] | select(.name | type == "string" and test("^[a-zA-Z0-9_./-]+\\z")) |
+                (.platforms // "linux/amd64,linux/arm64" | gsub(" "; "")) as $platforms |
+                select($platforms | test("^linux/(amd64|arm64(/v8)?)(,linux/(amd64|arm64(/v8)?))*\\z")) |
+                (if $draft == "true" then "skip: draft"
+                 elif $selection == "skipped" then "build: single image"
+                 else ($why[.name] // "selection unavailable") end) as $reason |
+                "- \(.name) · \($platforms) · \($reason)"' <<< "$REQUESTED" ||
+                echo "Image details unavailable. See the selection job."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
