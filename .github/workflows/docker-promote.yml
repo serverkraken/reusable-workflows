@@ -200,6 +200,13 @@ jobs:
             digest=${ref#*@}
             [[ -z "${seen[$image]:-}" && "$tag" != latest ]] || exit 1
             seen[$image]=1
+            # A registry may have garbage-collected a staged candidate since the
+            # scan. Check every immutable reference before touching any alias.
+            actual=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')
+            if [[ "$actual" != "$digest" ]]; then
+              echo "::error::Cannot verify staged candidate $ref"
+              exit 1
+            fi
             path=${image#ghcr.io/}
             owner=${path%%/*}
             package=${path#*/}
@@ -222,15 +229,32 @@ jobs:
                 moving=yes
               fi
             fi
-            printf '%s\t%s\t%s\n' "$ref" "$tag" "$moving" >> "$RUNNER_TEMP/approved.tsv"
+            # Recheck existing aliases after the operation, but never rewrite
+            # a confirmed version. A partial retry may need only latest.
+            write_version=yes
+            write_latest=$moving
+            if jq -e --arg tag "$tag" 'any(.[][]; .metadata.container.tags | index($tag) != null)' \
+                 "$RUNNER_TEMP/versions.json" >/dev/null; then
+              write_version=no
+            fi
+            if jq -e --arg digest "$digest" 'any(.[][]; .name == $digest and (.metadata.container.tags | index("latest") != null))' \
+                 "$RUNNER_TEMP/versions.json" >/dev/null; then
+              write_latest=no
+            fi
+            printf '%s\t%s\t%s\t%s\t%s\n' "$ref" "$tag" "$moving" "$write_version" "$write_latest" >> "$RUNNER_TEMP/approved.tsv"
           done < "$RUNNER_TEMP/promote.tsv"
-          while IFS=$'\t' read -r ref tag moving; do
+          while IFS=$'\t' read -r ref tag moving write_version write_latest; do
             image=${ref%@*}
             tags=("$tag")
             [[ "$moving" != yes ]] || tags+=(latest)
             args=()
-            for name in "${tags[@]}"; do args+=(-t "$image:$name"); done
-            docker buildx imagetools create "${args[@]}" "$ref"
+            [[ "$write_version" != yes ]] || args+=(-t "$image:$tag")
+            [[ "$write_latest" != yes ]] || args+=(-t "$image:latest")
+            if (( ${#args[@]} )); then
+              docker buildx imagetools create --prefer-index=false "${args[@]}" "$ref"
+            else
+              echo "- Already published $image:$tag at ${ref#*@}. Verifying without writes." >> "$GITHUB_STEP_SUMMARY"
+            fi
             for name in "${tags[@]}"; do
               for wait in 0 1 2 4 8; do
                 sleep "$wait"

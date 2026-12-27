@@ -365,18 +365,30 @@ jobs:
           jq empty /tmp/att.json
           echo "Cosign SLSA attestation verifies for $IMG_REF"
 
-      - name: Assert the attestation names the commit that was built
+      - name: Match a verified attestation to this run, source and manifest
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DIGEST: ${{ needs.test-docker-build.outputs.digest }}
         run: |
           set -euo pipefail
-          attested=$(head -n1 /tmp/att.json | jq -r '.payload' | base64 -d \
-            | jq -r '.predicate.invocation.configSource.digest.sha1')
-          echo "attested=$attested  built=$EXPECTED_SHA"
-          if [[ "$attested" != "$EXPECTED_SHA" ]]; then
-            echo "::error::attestation names $attested, but the image was built from $EXPECTED_SHA"
+          # Identical builds may have multiple valid attestations in the registry.
+          jq -se --arg sha "$EXPECTED_SHA" --arg digest "${DIGEST#sha256:}" \
+            --arg run "$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '
+            any(.[] | .payload | @base64d | fromjson;
+              any(.subject[]; .digest.sha256 == $digest) and
+              (.predicate |
+                .invocation.configSource.digest.sha1 == $sha and .metadata.buildInvocationId == $run and
+                .metadata.completeness.parameters == false and
+                .invocation.parameters.dockerfile == "tests/fixtures/minimal-go/Dockerfile" and
+                (.invocation.environment |
+                  (.workflowSha | test("^[a-f0-9]{40}$")) and .workflowSha == .catalogSha and
+                  .mergeAttempt >= 1 and .signingAttempt >= .mergeAttempt and
+                  (.runtimeManifests | map(.platform)) == ["linux/amd64","linux/arm64"] and
+                  all(.runtimeManifests[]; .digest | test("^sha256:[a-f0-9]{64}$")))))
+          ' /tmp/att.json >/dev/null || {
+            echo "::error::No verified provenance matches this run, commit, image digest and platform evidence"
             exit 1
-          fi
+          }
 
       - name: Assert the moving tag resolves to the signed digest
         # Phase 2 of the two-phase publish. The moving tag is pushed only
