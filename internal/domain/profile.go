@@ -33,6 +33,7 @@ type Profile struct {
 type CISpec struct {
 	Atoms                    []string `json:"atoms"`
 	IntegrationTask          string   `json:"integration_task,omitempty"`
+	ImageLab                 bool     `json:"image_lab,omitempty"`
 	MiseTask                 string   `json:"mise_task,omitempty"`
 	CoverageThreshold        *int     `json:"coverage_threshold,omitempty"`
 	ToolsFromMise            bool     `json:"tools_from_mise,omitempty"`

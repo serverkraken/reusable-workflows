@@ -127,6 +127,7 @@ jobs:
         id: platform_report
         if: always()
         env:
+          CHECK_ID: ${{ job.check_run_id }}
           NAME: ${{ matrix.name || fromJSON(steps.direct.outputs.spec || '{}').name }}
           PLATFORM: ${{ matrix.platform }}
           BUILD: ${{ steps.build.outcome }}
@@ -136,6 +137,7 @@ jobs:
           SOURCE: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          digest=""
           if [[ -f .catalog/scripts/trivy-module-warnings.sh ]]; then
             bash .catalog/scripts/trivy-module-warnings.sh "$RUNNER_TEMP/trivy-image.log"
           fi
@@ -156,6 +158,22 @@ jobs:
               fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${CHECK_ID:-}" =~ ^[0-9]+$ ]]; then
+            jq -nc --arg name "$NAME" --arg platform "$PLATFORM" --arg source "$SOURCE" \
+              --arg job "$CHECK_ID" --arg digest "$digest" --arg build "$BUILD" --arg scan "$SCAN" \
+              --arg bt "$BUILD_TIME" --arg st "$SCAN_TIME" \
+              '{name:$name,platform:$platform,source:$source,job:$job,digest:$digest,build:$build,scan:$scan,bt:$bt,st:$st}' \
+              > "$RUNNER_TEMP/platform.json"
+          fi
+      - name: Share only the platform report with the decision job
+        if: always() && !cancelled()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: image-report-${{ github.run_attempt }}-${{ job.check_run_id }}
+          path: ${{ runner.temp }}/platform.json
+          retention-days: 1
+          compression-level: 0
 
   summary:
     name: ${{ github.event.pull_request.draft && 'draft' || !needs.verify.outputs.failure_job && contains(needs.*.result, 'cancelled') && 'cancelled' || 'required' }}
@@ -198,6 +216,14 @@ jobs:
             [[ "$VERIFY" == success ]]
           fi
 
+      - name: Collect this attempt's platform reports
+        id: reports
+        if: always() && !cancelled() && needs.verify.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: image-report-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/image-reports
       - name: Report the decision for this revision
         id: decision
         if: always() && !cancelled()
@@ -209,6 +235,7 @@ jobs:
           VERIFY: ${{ needs.verify.result }}
           FAILURE_JOB: ${{ needs.verify.outputs.failure_job }}
           DECISION: ${{ steps.gate.outcome }}
+          ATTEMPT: ${{ github.run_attempt }}
           REQUESTED: ${{ inputs.images }}
           REASONS: ${{ needs.select.outputs.reasons }}
         run: |
@@ -240,5 +267,28 @@ jobs:
                  else ($why[.name] // "selection unavailable") end) as $reason |
                 "- \(.name) · \($platforms) · \($reason)"' <<< "$REQUESTED" ||
                 echo "Image details unavailable. See the selection job."
+            fi
+            if [[ -n "${ATTEMPT:-}" && "$VERIFY" != skipped ]]; then
+              echo
+              echo "| Image | Platform | Build | Trivy | Digest | Report |"
+              echo "|---|---|---|---|---|---|"
+              shopt -s nullglob
+              reports=("$RUNNER_TEMP"/image-reports/image-report-"$ATTEMPT"-*/platform.json)
+              if (( ${#reports[@]} )); then
+                # Reports are display-only. Refuse untrusted Markdown or a different commit.
+                jq -sr --arg source "$SOURCE" --arg url "$run" --arg attempt "$ATTEMPT" --argjson requested "$REQUESTED" '
+                  def status: type=="string" and test("^(success|failure|skipped|cancelled)\\z");
+                  def seconds: type=="string" and test("^[0-9]{0,8}\\z");
+                  def duration: if . == "" then "" else " · " + . + "s" end;
+                  map(select(.source == $source and (.name as $n | any($requested[]; .name==$n)) and
+                    (.name|test("^[A-Za-z0-9_./-]+\\z")) and (.platform|test("^linux/(amd64|arm64)\\z")) and
+                    (.job|test("^[0-9]+\\z")) and (.digest|test("^(sha256:[a-f0-9]{64})?\\z")) and
+                    (.build|status) and (.scan|status) and (.bt|seconds) and (.st|seconds))) |
+                  sort_by(.name,.platform)[] |
+                  "| \(.name) | \(.platform) | \(.build)\(.bt|duration) | \(.scan)\(.st|duration) | \(.digest) | [image-report-\($attempt)-\(.job)](\($url)/job/\(.job)) |"
+                ' "${reports[@]}" || echo "Incomplete report. See the platform jobs."
+              else
+                echo "Reports unavailable. See the platform jobs."
+              fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"
