@@ -5,8 +5,42 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+type reachableGitHub struct{}
+
+func (reachableGitHub) DefaultBranch(context.Context, string) (string, error) {
+	return "stable", nil
+}
+func (reachableGitHub) LatestStableRelease(context.Context, string) (string, error) {
+	return "v2.1.0", nil
+}
+func (reachableGitHub) ReleaseTags(context.Context, string) ([]string, error) {
+	return []string{"api-v1.0.0", "v2.1.0"}, nil
+}
+func (reachableGitHub) Topics(context.Context, string) ([]string, error) {
+	return []string{"kubernetes"}, nil
+}
+
+func TestTolerantMetadataPreservesSuccessfulResponses(t *testing.T) {
+	client := tolerantMetadata{inner: reachableGitHub{}}
+	ctx := t.Context()
+	const repo = "acme/api"
+	if got, err := client.DefaultBranch(ctx, repo); got != "stable" || err != nil {
+		t.Errorf("branch %q, err %v", got, err)
+	}
+	if got, err := client.LatestStableRelease(ctx, repo); got != "v2.1.0" || err != nil {
+		t.Errorf("release %q, err %v", got, err)
+	}
+	if got, err := client.ReleaseTags(ctx, repo); !slices.Equal(got, []string{"api-v1.0.0", "v2.1.0"}) || err != nil {
+		t.Errorf("tags %v, err %v", got, err)
+	}
+	if got, err := client.Topics(ctx, repo); !slices.Equal(got, []string{"kubernetes"}) || err != nil {
+		t.Errorf("topics %v, err %v", got, err)
+	}
+}
 
 // unreachableGitHub stands in for `gh` without credentials: every call fails.
 type unreachableGitHub struct{}

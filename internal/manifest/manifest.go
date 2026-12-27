@@ -876,10 +876,8 @@ func validateCronField(field string, min, max int, names map[string]int) error {
 		if part == "" {
 			return fmt.Errorf("empty list entry in %q", field)
 		}
-		body := part
-		if slash := strings.IndexByte(part, '/'); slash >= 0 {
-			body = part[:slash]
-			step := part[slash+1:]
+		body, step, hasStep := strings.Cut(part, "/")
+		if hasStep {
 			n, err := strconv.Atoi(step)
 			if err != nil || n < 1 {
 				return fmt.Errorf("step %q must be a positive number", step)
@@ -891,15 +889,12 @@ func validateCronField(field string, min, max int, names map[string]int) error {
 		if body == "*" {
 			continue
 		}
-		lo, hi := body, ""
-		if dash := strings.IndexByte(body, '-'); dash >= 0 {
-			lo, hi = body[:dash], body[dash+1:]
-		}
+		lo, hi, isRange := strings.Cut(body, "-")
 		lov, err := cronValue(lo, min, max, names)
 		if err != nil {
 			return err
 		}
-		if hi == "" {
+		if !isRange {
 			continue
 		}
 		hiv, err := cronValue(hi, min, max, names)

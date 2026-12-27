@@ -172,6 +172,10 @@ workflows:
 	if _, err := Parse([]byte(src)); err == nil || !strings.Contains(err.Error(), "package image") {
 		t.Fatalf("adapter err=%v", err)
 	}
+	other := strings.Replace(src, "./images/adapter/Containerfile", "images/tool/Containerfile", 1)
+	if _, err := Parse([]byte(other)); err != nil {
+		t.Fatalf("independent Dockerfile rejected: %v", err)
+	}
 }
 
 func TestPackageWithSeveralComponentsIsRefused(t *testing.T) {

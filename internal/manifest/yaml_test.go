@@ -5,6 +5,32 @@ import (
 	"testing"
 )
 
+func TestYAMLRejectsAmbiguousAndIncompleteValues(t *testing.T) {
+	for src, hint := range map[string]string{
+		"schema: 1\n- path: .":        "sequence item inside mapping",
+		"components:\nrelease: false": "has no value",
+		": missing":                   "expected",
+		"path: |":                     "block scalars",
+		"path: >-":                    "block scalars",
+		"path: '":                     "unterminated quoted string",
+	} {
+		if _, err := parseYAML(src); err == nil || !strings.Contains(err.Error(), hint) {
+			t.Errorf("%q: want %q, got %v", src, hint, err)
+		}
+	}
+}
+
+func TestYAMLQuotedSequenceItemsPreserveColonAndHash(t *testing.T) {
+	root, err := parseYAML("items:\n- 'key: one'\n- \"key: two\"\n- image#\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := root.Map["items"].Seq
+	if len(items) != 3 || items[0].Scalar != "key: one" || items[1].Scalar != "key: two" || items[2].Scalar != "image#" {
+		t.Fatalf("scalar sequence parsed incorrectly: %+v", items)
+	}
+}
+
 func TestParseYAMLMappingSequenceScalars(t *testing.T) {
 	src := `schema: 1
 # comment line
