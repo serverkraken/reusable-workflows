@@ -39,8 +39,7 @@ jobs:
         # commit and the file@ref of that workflow (measured in a probe run;
         # package.yml reads them in the step `catalog-ref`).
         run: |
-          bash scripts/verified-download.sh "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" "$RUNNER_TEMP/actionlint.tar.gz"
-          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" actionlint
+          bash scripts/install-actionlint.sh
       - name: Run actionlint
         run: |
           ./actionlint \
@@ -132,8 +131,7 @@ jobs:
         run: |
           set -euo pipefail
           pipx install "yamllint==$YAMLLINT_VERSION"
-          bash scripts/verified-download.sh "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" "$RUNNER_TEMP/actionlint.tar.gz"
-          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" actionlint
+          bash scripts/install-actionlint.sh
           sudo install -m 0755 actionlint /usr/local/bin/actionlint
           yamllint --version
           actionlint -version

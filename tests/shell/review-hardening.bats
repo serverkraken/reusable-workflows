@@ -26,19 +26,56 @@ SH
   [ ! -e next ]
 }
 
-@test "platform evidence rejects a missing SBOM and records its parent index" {
-  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" sbom |
-    sed 's@/tmp/digests/@digests/@g' > check
-  mkdir digests
-  export EXPECTED=linux/amd64,linux/arm64 GITHUB_OUTPUT=out GITHUB_STEP_SUMMARY=summary ARTIFACT=app INDEX=index
-  printf 'linux/amd64 sha256:%064d\n' 1 > digests/a
+@test "platform evidence rejects missing, swapped and duplicate SPDX receipts before the merge" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" sbom > check
+  export EXPECTED=linux/amd64,linux/arm64 GITHUB_STEP_SUMMARY=summary ARTIFACT=app SBOM=true
+  a="evidence/amd64/$(printf '%064d' 1)"
+  b="evidence/arm64/$(printf '%064d' 2)"
+  mkdir -p evidence/{amd64,arm64}
+  printf 'linux/amd64 sha256:%064d 11\n' 1 > "$a"
   run bash check
   [ "$status" -ne 0 ]
+  rmdir digests
   EXPECTED=linux/amd64 bash check
-  printf 'linux/arm64 sha256:%064d\n' 2 > digests/b
+  for record in 'linux/amd64 sha256:%064d 12' 'linux/arm64 sha256:%064d 11' 'linux/arm64 sha256:%064d' 'linux/arm64 bogus 12'; do
+    rm -rf digests
+    printf "$record\n" 2 > "$b"
+    run bash check
+    [ "$status" -ne 0 ]
+  done
+  rm -rf digests
+  printf 'linux/arm64 sha256:%064d 12\n' 2 > "$b"
   bash check
-  grep 'SPDX coverage' summary
-  grep 'sbom-spdx-arm64-app' sbom-map
+  grep 'Platform coverage' summary
+  grep 'sbom-spdx-arm64-app.*artifact 12' sbom-map
+  [ -f "digests/${a##*/}" ] && [ -f "digests/${b##*/}" ]
+  rm -rf digests
+  echo 'linux/amd64  ' > "$a"
+  echo 'linux/arm64  ' > "$b"
+  SBOM=false bash check
+  [ ! -s sbom-map ]
+}
+
+@test "SPDX must describe the exact image digest and platform, upload failure withholds the index" {
+  for step in spdx evidence; do
+    python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" "$step" > "$step"
+  done
+  export IMG=ghcr.io/test/repo ARCH=amd64 CHILD="sha256:$(printf '%064d' 1)"
+  export INDEX="sha256:$(printf '%064d' 2)" PLATFORM=linux/amd64 SBOM=true RECEIPT=''
+  jq -n --arg digest "$CHILD" --arg name "$IMG" '{
+    spdxVersion:"SPDX-2.3",packages:[{name:$name,primaryPackagePurpose:"CONTAINER",versionInfo:$digest,
+      externalRefs:[{referenceType:"purl",referenceLocator:"pkg:oci/test?arch=amd64"}]}]}' > sbom-amd64.spdx.json
+  bash spdx
+  cp sbom-amd64.spdx.json sbom-arm64.spdx.json
+  for mismatch in ARCH=arm64 IMG=other CHILD="$INDEX"; do
+    run env "$mismatch" bash spdx
+    [ "$status" -ne 0 ]
+  done
+  run bash evidence
+  [ "$status" -ne 0 ]
+  [ ! -e digests ]
+  RECEIPT=234 bash evidence
+  grep -Fx "$PLATFORM $CHILD 234" "digests/${INDEX#sha256:}"
 }
 
 @test "seed replay reproduces test order and exposes an order-dependent suite" {

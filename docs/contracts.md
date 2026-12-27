@@ -170,8 +170,8 @@ with:
 |---|---|---|
 | `version` | `contents: read` | always |
 | `id-token-check` | none declared, inherits the caller | always; fails when `sign` or `attest` is set and the caller grants no `id-token: write` |
-| `build` (per arch) | `contents: read`, `packages: write` | after `version` |
-| `merge` | `contents: read`, `packages: write` | after `version`, `build`, `id-token-check`; pushes the version tag and the SBOM, and the moving tags when neither `sign` nor `attest` is set |
+| `build` (per arch) | `contents: read`, `packages: write` | after `version`, generates, verifies and uploads the requested SPDX SBOM at the platform digest |
+| `merge` | `contents: read`, `packages: write` | after `version`, `build`, `id-token-check`; checks platform coverage and SBOM upload receipts before pushing the version tag and the moving tags when neither `sign` nor `attest` is set |
 | `sign` | none declared, inherits the caller (needs `id-token: write`) | only with `sign` or `attest`, after `merge`; signs, attests, then pushes the moving tags |
 | `post-comment` | `contents: read`, `pull-requests: write` | prerelease on `pull_request` |
 
