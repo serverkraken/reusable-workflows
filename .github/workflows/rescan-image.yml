@@ -7,7 +7,7 @@ on:
         required: true
         type: string
       source:
-        description: Tracked Dockerfile or deployment file containing a literal pin.
+        description: Tracked file paths, one per line. All pins must agree.
         required: true
         type: string
       platforms:
@@ -52,10 +52,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$SOURCE" =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$ && "/$SOURCE/" != *"/../"* ]]
           [[ "$PLATFORMS" =~ ^linux/(amd64(,linux/arm64)?|arm64)$ ]]
-          ref=$(gh api -H 'Accept: application/vnd.github.raw+json' \
-            "repos/$GITHUB_REPOSITORY/contents/$SOURCE?ref=$GITHUB_SHA" | python3 scripts/pinned-image.py "$IMAGE")
+          ref=''
+          while IFS= read -r source; do
+            [[ -n "$source" ]] || continue
+            [[ "$source" =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$ && "/$source/" != *"/../"* ]]
+            pin=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/$source?ref=$GITHUB_SHA" | python3 scripts/pinned-image.py "$IMAGE")
+            [[ -z "$ref" || "$pin" == "$ref" ]] || { echo "::error::Conflicting consumer pins"; exit 1; }
+            ref=$pin
+          done <<< "$SOURCE"
+          [[ -n "$ref" ]]
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
   scan:
     needs: pin

@@ -1,0 +1,59 @@
+name: Run browser journey
+description: Run the repository's Playwright script once and retain only a bounded failure report.
+inputs:
+  directory:
+    description: npm workspace root.
+    default: '.'
+  script:
+    description: Project script that runs the browser tests.
+    default: 'test'
+  results:
+    description: Relative path to the Playwright output directory.
+    default: 'test-results'
+runs:
+  using: composite
+  steps:
+    - name: Run Playwright
+      id: journey
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        SCRIPT: ${{ inputs.script }}
+        RESULTS: ${{ inputs.results }}
+      run: |
+        set -euo pipefail
+        [[ "$SCRIPT" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.:-]*$ ]]
+        for p in "$DIRECTORY" "$RESULTS"; do
+          [[ "$p" =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$ && "/$p/" != */../* ]]
+        done
+        cd "$GITHUB_WORKSPACE/$DIRECTORY"
+        [[ "$(pwd -P)/" == "$GITHUB_WORKSPACE/"* ]]
+        marker=$(mktemp "$RUNNER_TEMP/browser-start.XXXXXXXX")
+        start=$SECONDS
+        rc=0
+        npm run "$SCRIPT" || rc=$?
+        elapsed=$((SECONDS-start))
+        printf '## Playwright · %s · %ss · exit %s\n' "$SCRIPT" "$elapsed" "$rc" >> "$GITHUB_STEP_SUMMARY"
+        if (( rc > 0 && rc < 128 )); then
+          report=$(mktemp -d "$RUNNER_TEMP/browser-failure.XXXXXXXX")
+          ids='[]'
+          list="$RESULTS/.last-run.json"
+          if [[ -f "$list" && ! -L "$list" && "$list" -nt "$marker" &&
+                "$(realpath "$list")" == "$GITHUB_WORKSPACE/"* ]]; then
+            ids=$(head -c 262144 "$list" | jq -cs '
+              .[0].failedTests | map(select(type == "string" and test("^[a-f0-9]{20}-[a-f0-9]{20}\\z")))[:100]
+            ' 2>/dev/null) || ids='[]'
+          fi
+          jq -n --arg sha "$GITHUB_SHA" --argjson seconds "$elapsed" --argjson code "$rc" \
+            --argjson tests "$ids" '{sha:$sha,seconds:$seconds,exit_code:$code,failed_tests:$tests}' > "$report/failure.json"
+          echo "report=$report/failure.json" >> "$GITHUB_OUTPUT"
+        fi
+        exit "$rc"
+    - name: Retain sanitized failure report
+      if: failure() && !cancelled() && steps.journey.outputs.report != ''
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: browser-${{ github.run_attempt }}-${{ job.check_run_id }}
+        path: ${{ steps.journey.outputs.report }}
+        retention-days: 2
+        if-no-files-found: error

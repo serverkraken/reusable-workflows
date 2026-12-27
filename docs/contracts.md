@@ -417,7 +417,7 @@ the most recent attempt can update the issue. Grant `contents: read`,
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
 | input | `image` | string | **yes** | — | GHCR repository, without tag or digest. |
-| input | `source` | string | **yes** | — | Consumer Dockerfile or Kubernetes YAML file at the triggering SHA. |
+| input | `source` | string | **yes** | — | Consumer Dockerfiles or Kubernetes YAML files at the triggering SHA, one path per line. Each must pin the same digest. |
 | input | `platforms` | string | no | `'linux/amd64,linux/arm64'` | Canonical CSV or a single supported platform. |
 | secret | `release_please_app_client_id` | string | **yes** | — | App client ID for the catalog. |
 | secret | `release_please_app_private_key` | string | **yes** | — | App private key. |
@@ -1396,6 +1396,36 @@ caller. A fork driving its own org has to change that constant.
 | Kind  | Name      | Type   | Required | Default | Description |
 |-------|-----------|--------|----------|---------|-------------|
 | input | `version` | string | no       | `''`    | Trivy version to install; empty → uses pinned default |
+
+### `actions/npm-check`
+
+Invoke in a read-only job after checking out the source. Use an exact Node
+patch to pin its bundled npm. Existing projects can retain their Node major.
+A single clean installation serves the whole sequence. Each script must
+exist and pass, including the repository's configured coverage thresholds.
+The npm download cache never replaces `npm ci`.
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `node_version` | string | yes | — | Node major or exact version |
+| input | `directory` | string | no | `'.'` | Relative workspace root with package-lock.json |
+| input | `scripts` | string | no | `'["lint","typecheck","test","build"]'` | Ordered JSON array of npm script names. Empty only for Chromium setup. |
+| input | `ignore_scripts` | string | no | `'true'` | Suppress lifecycle scripts during installation |
+| input | `chromium` | string | no | `'false'` | Install Chromium and OS dependencies via the locked Playwright CLI |
+
+### `actions/browser-test`
+
+Use once per job after `npm-check` with `chromium: 'true'` and service setup.
+Keep teardown in a caller step with `if: always()`. Failed tests retain only
+the commit, duration, exit code and up to 100 failed Playwright IDs for two
+days. No traces, screenshots, environment, URLs or browser storage are uploaded.
+Tests run once. Configure Playwright retries in the repository.
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `directory` | string | no | `'.'` | Relative npm workspace root |
+| input | `script` | string | no | `'test'` | npm script name |
+| input | `results` | string | no | `'test-results'` | Relative Playwright output directory under the workspace root |
 
 ### `actions/scan-local-image`
 

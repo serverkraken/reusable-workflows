@@ -1,0 +1,79 @@
+name: Check npm project
+description: Install one locked dependency tree and run the requested project scripts in order.
+inputs:
+  node_version:
+    description: Node version including its bundled npm.
+    required: true
+  directory:
+    description: Workspace root containing package-lock.json.
+    default: '.'
+  scripts:
+    description: JSON list of npm script names. An empty list requires browser setup.
+    default: '["lint","typecheck","test","build"]'
+  ignore_scripts:
+    description: Disable lifecycle scripts during installation.
+    default: 'true'
+  chromium:
+    description: Install Chromium through the locked Playwright CLI.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Validate workspace and tasks
+      id: validate
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        NODE_VERSION: ${{ inputs.node_version }}
+        SCRIPTS: ${{ inputs.scripts }}
+        IGNORE: ${{ inputs.ignore_scripts }}
+        BROWSER: ${{ inputs.chromium }}
+      run: |
+        set -euo pipefail
+        [[ "$NODE_VERSION" =~ ^[0-9]+(\.[0-9]+\.[0-9]+)?$ ]]
+        [[ "$IGNORE" =~ ^(true|false)$ && "$BROWSER" =~ ^(true|false)$ ]]
+        [[ "$DIRECTORY" == . || "$DIRECTORY" =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$ ]]
+        [[ "/$DIRECTORY/" != */../* ]]
+        cd "$GITHUB_WORKSPACE/$DIRECTORY"
+        [[ "$(pwd -P)/" == "$GITHUB_WORKSPACE/"* && -f package-lock.json && ! -L package-lock.json ]]
+        jq -se --arg browser "$BROWSER" '
+          length == 1 and (.[0] |
+          type == "array" and (length > 0 or $browser == "true") and
+          all(.[]; type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.:-]*\\z")))
+        ' <<< "$SCRIPTS" >/dev/null
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node_version }}
+        cache: npm
+        cache-dependency-path: ${{ inputs.directory }}/package-lock.json
+    - name: Install dependencies and run project checks
+      id: checks
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        SCRIPTS: ${{ inputs.scripts }}
+        IGNORE: ${{ inputs.ignore_scripts }}
+        BROWSER: ${{ inputs.chromium }}
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE/$DIRECTORY"
+        timed() {
+          local start=$SECONDS rc=0 name=$1
+          shift
+          echo "::group::$name"
+          "$@" || rc=$?
+          echo "::endgroup::"
+          printf -- '- %s · %ss · exit %s\n' "$name" "$((SECONDS-start))" "$rc" >> "$GITHUB_STEP_SUMMARY"
+          return "$rc"
+        }
+        echo "## Node $(node --version) · npm $(npm --version)" >> "$GITHUB_STEP_SUMMARY"
+        timed 'npm ci' npm ci "--ignore-scripts=$IGNORE" --no-fund
+        if [[ "$BROWSER" == true ]]; then
+          timed Chromium ./node_modules/.bin/playwright install --with-deps chromium
+        fi
+        tasks=$(jq -r '.[]' <<< "$SCRIPTS")
+        if [[ -n "$tasks" ]]; then
+          while IFS= read -r task; do
+            timed "$task" npm run "$task" </dev/null
+          done <<< "$tasks"
+        fi
