@@ -2,6 +2,10 @@ name: verified-release-ref
 on:
   workflow_call:
     inputs:
+      component:
+        type: string
+        default: ''
+        description: Optional fixed release-please component prefix before -vX.Y.Z.
       tag:
         type: string
         required: true
@@ -26,11 +30,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          COMPONENT: ${{ inputs.component }}
           BRANCH: ${{ github.event.repository.default_branch }}
           EXPECTED: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          version=$TAG
+          if [[ -n "${COMPONENT:-}" ]]; then
+            [[ "$COMPONENT" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && "$TAG" == "$COMPONENT-"* ]]
+            version=${TAG#"$COMPONENT-"}
+          fi
+          [[ "$version" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
           [[ "$GITHUB_REF" == "refs/heads/$BRANCH" ]]
           api="repos/$GITHUB_REPOSITORY"
           sha=$(gh api "$api/commits/refs/tags/$TAG" --jq .sha)

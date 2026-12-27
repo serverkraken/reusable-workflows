@@ -35,6 +35,10 @@ on:
         required: false
         type: string
         default: '.'
+      release_evidence:
+        description: Require platform materials, SPDX archive checksums and verified keyless signing for a staged release or prerelease.
+        type: boolean
+        default: false
       defer_publication:
         description: 'Stage a release for digest-based scanning and separate promotion.'
         type: boolean
@@ -136,6 +140,9 @@ on:
       image_ref:
         description: 'Pushed image reference with tag.'
         value: ${{ jobs.merge.outputs.image_ref }}
+      verified_release:
+        description: Same-run receipt bound to the signed digest and its inputs. Empty unless release_evidence succeeds.
+        value: ${{ jobs.sign.outputs.verified_release }}
       signed:
         description: 'True when the signing step succeeded.'
         value: ${{ jobs.sign.outputs.signed }}
@@ -252,6 +259,15 @@ jobs:
             exit 1
           fi
 
+
+      - name: Require evidence prerequisites before any build
+        if: >-
+          inputs.release_evidence && (!inputs.sbom || !inputs.sign || !inputs.attest ||
+          !(inputs.defer_publication || inputs.prerelease) || inputs.build_secret_repos != '' ||
+          (inputs.catalog_ref != '' && inputs.catalog_ref != job.workflow_sha))
+        run: |
+          echo "::error::Release evidence requires staging, signature, provenance, SPDX and public inputs from the same catalog."
+          exit 1
 
       - name: Validate the complete platform list before scheduling builds
         id: platforms
@@ -731,6 +747,13 @@ jobs:
           SBOM: ${{ inputs.sbom }}
           DEFER: ${{ inputs.defer_publication }}
           RECEIPT: ${{ steps.upload-spdx.outputs.artifact-id }}
+          STRICT: ${{ inputs.release_evidence }}
+          BUILD_METADATA: ${{ inputs.release_evidence && steps.build.outputs.metadata || '' }}
+          SBOM_CHECKSUM: ${{ steps.upload-spdx.outputs.artifact-digest }}
+          SOURCE: ${{ needs.version.outputs.source_sha }}
+          PUBLIC_ARGS: |
+            ${{ inputs.release_evidence && inputs.build_args || '' }}
+            ${{ inputs.release_evidence && inputs.daily_apt_refresh && format('APT_REFRESH={0}', needs.version.outputs.day) || '' }}
         run: |
           set -euo pipefail
           [[ "$INDEX" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -741,7 +764,11 @@ jobs:
             [[ "$RECEIPT" =~ ^[1-9][0-9]*$ ]]
           fi
           mkdir "$RUNNER_TEMP/digests"
-          printf '%s %s %s\n' "$PLATFORM" "$CHILD" "$RECEIPT" > "$RUNNER_TEMP/digests/${INDEX#sha256:}"
+          details=''
+          if [[ "${STRICT:-false}" == true ]]; then
+            details=$(python3 -I .catalog/scripts/release-materials.py)
+          fi
+          printf '%s %s %s%s\n' "$PLATFORM" "$CHILD" "$RECEIPT" "${details:+ $details}" > "$RUNNER_TEMP/digests/${INDEX#sha256:}"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -915,6 +942,7 @@ jobs:
         env:
           EXPECTED: ${{ needs.version.outputs.built_platforms }}
           ARTIFACT: ${{ needs.version.outputs.digest_artifact }}
+          STRICT: ${{ inputs.release_evidence }}
           SBOM: ${{ inputs.sbom }}
           DEFER: ${{ inputs.defer_publication }}
         run: |
@@ -937,11 +965,21 @@ jobs:
             mapfile -t record < "$file"
             [[ ${#record[@]} == 1 ]]
             read -r actual digest receipt extra <<< "${record[0]}"
-            [[ "$actual" == "$platform" && -z "$extra" ]]
+            [[ "$actual" == "$platform" ]]
+            if [[ "${STRICT:-false}" == true ]]; then
+              jq -e --arg receipt "$receipt" '
+                .spdx.id == $receipt and (.spdx.sha256 | test("^[a-f0-9]{64}$")) and
+                .target == "default" and (.arguments | type == "object") and
+                (.bases | type == "array" and length > 0 and all(.[]; test("^sha256:[a-f0-9]{64}$")))
+              ' <<< "$extra" >/dev/null
+            else
+              [[ -z "$extra" ]]
+            fi
             if [[ "$SBOM" == true || "${DEFER:-false}" == true ]]; then
               [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-              jq -nc --arg platform "$platform" --arg digest "$digest" \
-                '{platform:$platform,digest:$digest}' >> "$RUNNER_TEMP/runtime.jsonl"
+              jq -nc --arg platform "$platform" --arg digest "$digest" --arg details "$extra" \
+                '{platform:$platform,digest:$digest} + (if $details == "" then {} else {build:($details|fromjson)} end)' \
+                >> "$RUNNER_TEMP/runtime.jsonl"
             fi
             if [[ "$SBOM" == true ]]; then
               [[ "$receipt" =~ ^[1-9][0-9]*$ ]]
@@ -1034,7 +1072,7 @@ jobs:
               ($expected | map(.platform) | join(",")) == $platforms and
               ($expected | map(.digest) | unique | length) == ($expected | length) and
               (.[0] | .schemaVersion == 2 and
-                (if has("manifests") then ([.manifests[] | runtime] | sort_by(.platform)) == $expected
+                (if has("manifests") then ([.manifests[] | runtime] | sort_by(.platform)) == ($expected | map({platform,digest}))
                  else (.config.digest != null and ($expected|length) == 1 and $expected[0].digest == $digest)
                  end))
             ' >/dev/null || {
@@ -1188,6 +1226,7 @@ jobs:
     name: sign and publish moving tags
     outputs:
       signed: ${{ steps.signature.outcome == 'success' }}
+      verified_release: ${{ steps.confirm.outputs.verified_release }}
     if: inputs.sign || inputs.attest
     needs: [version, merge]
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
@@ -1273,8 +1312,8 @@ jobs:
               all(.[]; .digest | test("^sha256:[0-9a-f]{64}$"))
             ' <<< "$RUNTIME" >/dev/null
           fi
-          # Never serialize the job environment, build args or secret names.
-          # Unresolved base images and private inputs preclude automatic reuse.
+          # Never serialize raw arguments, secrets or the job environment.
+          # Strict mode adds only validated public platform receipts.
           jq -n --arg uri "git+https://github.com/$REPO@$REF" \
             --arg sha "$SHA" --arg started "$STARTED" --arg tag "$TAG" \
             --arg workflow "$WORKFLOW_SHA" --arg catalog "$CATALOG_SHA" \
@@ -1298,6 +1337,32 @@ jobs:
               }' > predicate.json
           cosign attest --yes --type slsaprovenance \
             --predicate predicate.json "${IMG}@${DIGEST}"
+      - name: Confirm keyless identity and the exact signed platform evidence
+        if: inputs.release_evidence
+        id: confirm
+        env:
+          IMG: ghcr.io/${{ needs.version.outputs.image_name }}
+          DIGEST: ${{ needs.merge.outputs.digest }}
+        run: |
+          set -euo pipefail
+          identity=(--certificate-oidc-issuer https://token.actions.githubusercontent.com
+            --certificate-identity-regexp '^https://github\.com/serverkraken/reusable-workflows/\.github/workflows/docker-build\.yml@')
+          cosign verify "${identity[@]}" "$IMG@$DIGEST" >/dev/null
+          cosign verify-attestation --type slsaprovenance "${identity[@]}" "$IMG@$DIGEST" |
+            jq -se --slurpfile expected predicate.json --arg digest "${DIGEST#sha256:}" '
+              any(.[] | .payload | @base64d | fromjson;
+                any(.subject[]; .digest.sha256 == $digest) and
+                .predicate.metadata.buildInvocationId == $expected[0].metadata.buildInvocationId and
+                .predicate.invocation == $expected[0].invocation and
+                (.predicate.invocation.environment.runtimeManifests |
+                  length > 0 and (map(.build.arguments) | unique | length) == 1 and
+                  all(.[]; .build.spdx.id != null and (.build.bases | length > 0))))
+            ' >/dev/null
+          receipt=$(jq -c --arg ref "$IMG@$DIGEST" '
+            {run:.metadata.buildInvocationId, ref:$ref, source:.invocation.configSource.digest.sha1,
+             catalog:.invocation.environment.catalogSha, tag:.invocation.parameters.tag,
+             platforms:.invocation.parameters.platforms}' predicate.json)
+          echo "verified_release=$receipt" >> "$GITHUB_OUTPUT"
 
       # `docker/setup-buildx-action` legt einen Builder an, der sein Image von
       # Docker Hub zieht; ohne Anmeldung zaehlt das gegen die geteilte

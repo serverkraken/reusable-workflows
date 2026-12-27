@@ -2,6 +2,14 @@ name: docker-promote
 on:
   workflow_call:
     inputs:
+      require_evidence:
+        type: boolean
+        default: false
+        description: Require verified signatures and provenance from this run and catalog revision. Direct builds only.
+      expected_sha:
+        type: string
+        default: ''
+        description: Independently resolved source commit for single-image recovery.
       expected_tag:
         type: string
         default: ''
@@ -58,6 +66,14 @@ jobs:
             echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
             exit 1
           fi
+      - name: Reject unsupported evidence modes
+        if: >-
+          ((inputs.require_evidence || inputs.expected_sha != '') &&
+          (inputs.batch_tag != '' || inputs.batch_platforms != '')) ||
+          (inputs.expected_sha != '' && inputs.components != '{}')
+        run: |
+          echo "::error::Use direct jobs for release evidence and a single build for expected_sha."
+          exit 1
       - name: Validate every build and scan before moving any tag
         id: plan
         if: inputs.batch_tag == '' && inputs.batch_platforms == ''
@@ -66,6 +82,9 @@ jobs:
           SCAN_JOBS: ${{ inputs.scan_jobs }}
           COMPONENTS: ${{ inputs.components }}
           EXPECTED_TAG: ${{ inputs.expected_tag }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          REQUIRE_EVIDENCE: ${{ inputs.require_evidence }}
+          CATALOG_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
           jq -er --argjson components "$COMPONENTS" --argjson scans "$SCAN_JOBS" --arg expected "${EXPECTED_TAG:-}" '
@@ -120,6 +139,20 @@ jobs:
                    ($wanted == null and ($single|not)) or
                    ($versions[$path].sha != null and .source_sha != $versions[$path].sha)
                 then error("release version or source mismatch for " + $id) else . end |
+                if (env.EXPECTED_SHA // "") != "" and
+                  (.source_sha != env.EXPECTED_SHA or (env.EXPECTED_SHA | test("^[a-f0-9]{40}\\z") | not))
+                then error("unexpected release commit for " + $id) else . end |
+                if env.REQUIRE_EVIDENCE == "true" then
+                  (.verified_release | fromjson) as $proof |
+                  if .signed == "true" and $proof == {
+                    run:(env.GITHUB_REPOSITORY + "/actions/runs/" + env.GITHUB_RUN_ID),
+                    ref:.image_ref, source:.source_sha, catalog:env.CATALOG_SHA, tag:.tag, platforms:.built_platforms
+                  } and (.source_sha | test("^[a-f0-9]{40}\\z")) and
+                  (env.CATALOG_SHA | test("^[a-f0-9]{40}\\z")) and
+                  (($single and (env.EXPECTED_SHA // "") != "") or
+                   (($single|not) and $versions[$path].sha == .source_sha))
+                  then . else error("missing or inconsistent signed release evidence for " + $id) end
+                else . end |
                 if .image_ref == $scan.outputs.scanned_ref and
                    ((.built_platforms // "") | test("^linux/(amd64(,linux/arm64)?|arm64)$")) and
                    (.digest | test("^sha256:[a-f0-9]{64}$")) and
