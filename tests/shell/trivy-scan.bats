@@ -212,3 +212,14 @@ PY
   GITHUB_STEP_SUMMARY=summary bash "$ROOT/scripts/trivy-module-warnings.sh" log log
   [ "$(cat summary)" = '- Trivy skipped enable_logging.rego (requires 0.72.0)' ]
 }
+
+@test "private filesystem summary identifies the scanned directory and actual SARIF artifact" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/trivy-fs.yml" summary > summary.sh
+  export COUNT=1 REPORT=report.json FINDINGS_REPORT=/usr/bin/true SARIF_UPLOADED=false
+  export SCAN_PATH=services/api ARTIFACT=trivy-fs-sarif-api GITHUB_STEP_SUMMARY=summary
+  echo '{"Results":[]}' > "$REPORT"
+  bash -e summary.sh
+  grep -F 'services/api' summary
+  grep -F 'trivy-fs-sarif-api' summary
+  ! grep -F 'open Trivy alerts' summary
+}

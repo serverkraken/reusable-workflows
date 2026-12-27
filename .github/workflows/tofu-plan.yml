@@ -192,24 +192,11 @@ permissions:
   pull-requests: write
 
 concurrency:
-  # cancel-in-progress bewusst FALSE, abweichend von den Lint-Atomen: ein
-  # abgebrochener Plan kann einen State-Lock hinterlassen, und der blockiert
-  # den naechsten CI-Lauf UND den Apply am Laptop.
-  #
-  # Die Gruppe benennt den STATE, nicht den Workflow. Zwei Konsequenzen:
-  #
-  #   Kein `github.workflow` — sonst serialisierten Plan und Apply nicht,
-  #   obwohl sie denselben State anfassen, und liefen sich am Backend-Lock in
-  #   die Quere statt in der Warteschlange.
-  #
-  #   Kein `github.ref` — sonst liefe ein PR-Plan unter refs/pull/… und ein
-  #   Apply unter refs/heads/main, also in verschiedenen Gruppen. Der Preis:
-  #   zwei PRs am selben Stack planen nacheinander statt parallel.
-  #
-  # `observe` und nicht `mutate`: lesende Laeufe (plan, drift) sollen nicht
-  # hinter schreibenden (apply, destroy, unlock) warten muessen.
+  # Serialize plans and drift for one state across PRs. Mutations use their
+  # own group and rely on the backend lock when a reader overlaps a write.
   group: tofu-observe-${{ github.repository }}-${{ inputs.concurrency_key || inputs.working_directory }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   plan:

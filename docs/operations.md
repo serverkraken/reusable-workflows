@@ -729,7 +729,7 @@ Three reusable atoms validate a GitOps repository's Kubernetes manifests and sca
 | `kube-lint` | `kube-linter lint → SARIF`; counts findings, uploads to code-scanning, gates on count. Empty `config_path` → catalog baseline (`configs/kube-linter.yaml`, upstream defaults). | `manifests_path`, `config_path`, `fail_on_findings`, `upload_sarif` | `findings_count` |
 | `secret-scan` | `gitleaks detect → SARIF`; counts findings, uploads to code-scanning, gates on count. | `config_path`, `fail_on_findings`, `upload_sarif`, `fetch_depth`, `no_git`, `scan_path` | `findings_count` |
 
-**`secret-scan` is general-purpose** — callable by any adopter, not just GitOps repos. By default it is git-history-aware: a `pull_request` event scans the PR diff (`base..head`), a `push` event scans the tip commit, and a manual/scheduled run scans full history (so `fetch_depth: 0` is the default). Setting `no_git: true` switches it to a filesystem scan of `scan_path` (gitleaks `--no-git`), used for one-off directory scans and deterministic fixture tests where git history is irrelevant.
+**`secret-scan` is general-purpose** — callable by any adopter, not just GitOps repos. By default it is git-history-aware: a `pull_request` event scans the PR diff (`base..head`), a `push` event scans `before..head` (all history reachable from the head when the previous commit is unknown), and a manual/scheduled run scans full history (so `fetch_depth: 0` is the default). Setting `no_git: true` switches it to a filesystem scan of `scan_path` (gitleaks `--no-git`), used for one-off directory scans and deterministic fixture tests where git history is irrelevant.
 
 All three mint a catalog-scoped App token (`secrets: inherit` covers it) to check out the catalog's composite actions, exactly like the existing security atoms. SARIF upload is auto-skipped on forks and on private repos (code-scanning there would need the paid GitHub Code Security SKU, which the org leaves disabled).
 
@@ -1688,7 +1688,7 @@ Alle Jobs checken `scripts/package-*.sh` am Commit des aufgerufenen `package.yml
 
 ### Betriebshinweis: Concurrency
 
-Die Gruppe des Atoms lautet `package-<repo>-<inputs.tag oder github.ref>`. Bei einem Tag-Push ist `github.ref` `refs/tags/v1.2.3`, bei der Eingabe `tag` steht `v1.2.3`. Zwei Läufe für denselben Release, einer per Tag-Push und einer mit gesetzter Eingabe `tag`, liegen deshalb in **verschiedenen** Gruppen und sperren sich nicht. Daraus folgen zwei Paket-Digests für denselben Tag; maßgeblich ist der Lauf, dessen Pins ein Abnehmer übernimmt. Darum einen Release nie parallel auf beiden Wegen auslösen. Läuft ein Lauf, wartet ein zweiter derselben Gruppe. GitHub hält je Gruppe aber nur **einen** wartenden Lauf: ein dritter ersetzt den wartenden, der dann abgebrochen wird. Ein begonnener Lauf wird nie abgebrochen (`cancel-in-progress: false`).
+Die Gruppe verwendet den effektiven Image-Präfix (standardmäßig das Repository) und den Tag aus der Eingabe oder aus `github.ref_name`. So landen ein Tag-Push und ein manueller Lauf für denselben Tag und Präfix in derselben Warteschlange. Die Einstellung `queue: max` erhält weitere wartende Aufträge bis zur Kapazitätsgrenze. Laufende Veröffentlichungen bleiben geschützt.
 
 ## Trivy verification and reports
 
@@ -1894,3 +1894,23 @@ Vor dem Merge den vollständigen Diff einschließlich der Rechte prüfen,
 `actionlint` und `python3 tests/conventions/check-scan-covers-build.py ../mein-projekt`
 ausführen und den realen PR im Entwurf und nach Bereit-Markierung prüfen.
 Schutzregeln bleiben unangetastet.
+
+### Veröffentlichung und Badge-Pflege
+
+Im Katalog meldet der Job `promote` den Zeitpunkt in UTC, sobald beide
+beweglichen Tags nach dem CLI-Smoke-Test auf dem Remote den geprüften
+Commit bestätigen. Erst dann startet `version-badges`. Seine Zusammenfassung
+nennt den Abschlusszeitpunkt und das tatsächliche Ergebnis eines Pushs.
+Ein Fehler in der Badge-Pflege verlangt eine Korrektur der Anzeige.
+Er ist kein Grund, den bereits verifizierten Release neu zu bauen.
+
+Bei `semantic-release` werden die Aliase gemeinsam mit den zuvor gelesenen
+Referenzen als Schreibbedingung aktualisiert. Ein verspäteter Patch darf
+seine eigene Minor-Reihe fortschreiben. Existiert schon eine neuere Version
+derselben Major-Reihe, bleibt ihr Major-Alias unverändert. Kann der Workflow
+die Referenzen anschließend nicht auf dem Remote bestätigen, schlägt er fehl.
+
+Für OpenTofu teilen sich Plan und Drift je State eine Warteschlange mit
+`queue: max`. Schreibende Aufträge behalten ihre eigene Sperre. Gegen
+gleichzeitiges Lesen und Schreiben schützt der Backend-Lock. Bei
+`kube-validate` gehört die Liste der Manifestpfade zum Prüfauftrag.
