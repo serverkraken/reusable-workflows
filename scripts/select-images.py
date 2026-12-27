@@ -111,6 +111,7 @@ def main():
     jobs = matrix(images, reasons, fork)
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print("selected=" + json.dumps(sorted({job["name"] for job in jobs})), file=out)
+        print("reasons=" + json.dumps(reasons, separators=(",", ":")), file=out)
         print("matrix=" + json.dumps({"include": jobs}, separators=(",", ":")), file=out)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print("## Image selection", file=summary)
