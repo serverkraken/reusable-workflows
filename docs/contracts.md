@@ -170,8 +170,8 @@ with:
 |---|---|---|
 | `version` | `contents: read` | always |
 | `id-token-check` | none declared, inherits the caller | always; fails when `sign` or `attest` is set and the caller grants no `id-token: write` |
-| `build` (per arch) | `contents: read`, `packages: write` | after `version` |
-| `merge` | `contents: read`, `packages: write` | after `version`, `build`, `id-token-check`; pushes the version tag and the SBOM, and the moving tags when neither `sign` nor `attest` is set |
+| `build` (per arch) | `contents: read`, `packages: write` | after `version`, generates, verifies and uploads the requested SPDX SBOM at the platform digest |
+| `merge` | `contents: read`, `packages: write` | after `version`, `build`, `id-token-check`; checks platform coverage and SBOM upload receipts before pushing the version tag and the moving tags when neither `sign` nor `attest` is set |
 | `sign` | none declared, inherits the caller (needs `id-token: write`) | only with `sign` or `attest`, after `merge`; signs, attests, then pushes the moving tags |
 | `post-comment` | `contents: read`, `pull-requests: write` | prerelease on `pull_request` |
 
@@ -414,7 +414,9 @@ result. The same required gate checks both paths.
 Exact paths and directory prefixes ending in `/` describe
 exclusive inputs. Shared or unknown inputs, missing declarations, renames
 across components and unverified diffs expand the selection. Main builds
-every image. Drafts skip selection, checkout and verification. Only the
+every image. A failing PR matrix stops remaining work and blocks the required
+gate. Other events collect all platform results. Drafts skip selection,
+checkout and verification. Only the
 `draft` summary runs. Require `image-check / required` for merges when
 the caller job is named `image-check`. A cancelled run releases its PR
 concurrency group without waiting for a queued summary.
@@ -1348,6 +1350,17 @@ caller. A fork driving its own org has to change that constant.
 | Kind  | Name      | Type   | Required | Default | Description |
 |-------|-----------|--------|----------|---------|-------------|
 | input | `version` | string | no       | `''`    | Trivy version to install; empty → uses pinned default |
+
+### `actions/scan-local-image`
+
+Run `actions/install-trivy` first. Supply the immutable ID from a local Docker build and pass the successful output to subsequent tests. The action checks the ID and platform with Docker. It scans only that local image, without loading scanner settings or ignore files from the checkout. Findings at HIGH or CRITICAL with the catalog's `--ignore-unfixed` policy and all scanner errors block the job.
+
+| Kind | Name | Type | Required | Default | Description |
+|------|------|------|----------|---------|-------------|
+| input | `image_id` | string | yes | — | Full local Docker ID with sha256 prefix |
+| input | `platform` | string | yes | — | Expected `linux/amd64` or `linux/arm64` |
+| input | `timeout_minutes` | string | no | `60` | Positive whole minutes for the scan |
+| output | `image_id` | string | — | — | Verified local ID, available only on success |
 
 ### `actions/install-gitleaks`
 

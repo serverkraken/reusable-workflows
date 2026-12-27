@@ -64,7 +64,7 @@ extract_step() {
   # Schlaegt die Extraktion fehl, sind alle folgenden Tests wertlos gruen.
   run wc -l < "$STEP"
   [ "$output" -gt 20 ]
-  grep -q 'git rev-list -n1 "\$NEW_TAG"' "$STEP"
+  bash -n "$STEP"
 }
 
 @test "floats onto the release commit, not the checked-out HEAD" {
@@ -112,4 +112,60 @@ extract_step() {
   [[ "$output" == *"not found"* ]]
   run git -C "$ORIGIN" rev-parse --verify -q v9
   [ "$status" -ne 0 ]
+}
+
+@test "does not trust stale local tags when origin is missing the release" {
+  git tag v1.2.3 "$C4"
+  NEW_TAG=v1.2.3 run bash "$STEP"
+  [ "$status" -ne 0 ]
+  [ -z "$(git ls-remote origin refs/tags/v1)" ]
+}
+
+@test "a late patch advances only its own minor, a retry cannot roll either alias back" {
+  git tag v1.3.0 "$C4"
+  git tag v1.2.4 HEAD~1
+  git tag v1.2.3 "$C1"
+  git push -q origin --tags
+  NEW_TAG=v1.3.0 bash "$STEP"
+  NEW_TAG=v1.2.4 bash "$STEP"
+  NEW_TAG=v1.2.3 bash "$STEP"
+  [ "$(git -C "$ORIGIN" rev-parse v1)" = "$C4" ]
+  [ "$(git -C "$ORIGIN" rev-parse v1.2)" = "$(git rev-parse HEAD~1)" ]
+}
+
+@test "a competing writer blocks the entire atomic push" {
+  git tag v1.2.3 "$C4"
+  git push -q origin v1.2.3
+  export ORIGIN C1
+  cat > "$TMP/git" <<'STUB'
+#!/usr/bin/env bash
+if [[ $1 == push ]]; then
+  command "$GIT_EXE" -C "$ORIGIN" update-ref refs/tags/v1 "$C1"
+fi
+exec "$GIT_EXE" "$@"
+STUB
+  chmod +x "$TMP/git"
+  export GIT_EXE="$(command -v git)"
+  PATH="$TMP:$PATH" NEW_TAG=v1.2.3 run bash "$STEP"
+  [ "$status" -ne 0 ]
+  [ "$(git -C "$ORIGIN" rev-parse v1)" = "$C1" ]
+  [ -z "$(git ls-remote origin refs/tags/v1.2)" ]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "unreadable remote after push cannot be verified from local refs" {
+  git tag -a v1.2.3 -m release "$C4"
+  git push -q origin v1.2.3
+  cat > "$TMP/git" <<'STUB'
+#!/usr/bin/env bash
+if [[ $1 == push ]]; then touch pushed; fi
+if [[ -f pushed && ( $1 == ls-remote || $1 == fetch ) ]]; then exit 128; fi
+exec "$GIT_EXE" "$@"
+STUB
+  chmod +x "$TMP/git"
+  export GIT_EXE="$(command -v git)"
+  PATH="$TMP:$PATH" NEW_TAG=v1.2.3 run bash "$STEP"
+  [ -f pushed ]
+  [ "$status" -ne 0 ]
+  [ ! -s "$GITHUB_OUTPUT" ]
 }

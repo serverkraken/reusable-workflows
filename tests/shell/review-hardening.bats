@@ -26,19 +26,56 @@ SH
   [ ! -e next ]
 }
 
-@test "platform evidence rejects a missing SBOM and records its parent index" {
-  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" sbom |
-    sed 's@/tmp/digests/@digests/@g' > check
-  mkdir digests
-  export EXPECTED=linux/amd64,linux/arm64 GITHUB_OUTPUT=out GITHUB_STEP_SUMMARY=summary ARTIFACT=app INDEX=index
-  printf 'linux/amd64 sha256:%064d\n' 1 > digests/a
+@test "platform evidence rejects missing, swapped and duplicate SPDX receipts before the merge" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" sbom > check
+  export EXPECTED=linux/amd64,linux/arm64 GITHUB_STEP_SUMMARY=summary ARTIFACT=app SBOM=true
+  a="evidence/amd64/$(printf '%064d' 1)"
+  b="evidence/arm64/$(printf '%064d' 2)"
+  mkdir -p evidence/{amd64,arm64}
+  printf 'linux/amd64 sha256:%064d 11\n' 1 > "$a"
   run bash check
   [ "$status" -ne 0 ]
+  rmdir digests
   EXPECTED=linux/amd64 bash check
-  printf 'linux/arm64 sha256:%064d\n' 2 > digests/b
+  for record in 'linux/amd64 sha256:%064d 12' 'linux/arm64 sha256:%064d 11' 'linux/arm64 sha256:%064d' 'linux/arm64 bogus 12'; do
+    rm -rf digests
+    printf "$record\n" 2 > "$b"
+    run bash check
+    [ "$status" -ne 0 ]
+  done
+  rm -rf digests
+  printf 'linux/arm64 sha256:%064d 12\n' 2 > "$b"
   bash check
-  grep 'SPDX coverage' summary
-  grep 'sbom-spdx-arm64-app' sbom-map
+  grep 'Platform coverage' summary
+  grep 'sbom-spdx-arm64-app.*artifact 12' sbom-map
+  [ -f "digests/${a##*/}" ] && [ -f "digests/${b##*/}" ]
+  rm -rf digests
+  echo 'linux/amd64  ' > "$a"
+  echo 'linux/arm64  ' > "$b"
+  SBOM=false bash check
+  [ ! -s sbom-map ]
+}
+
+@test "SPDX must describe the exact image digest and platform, upload failure withholds the index" {
+  for step in spdx evidence; do
+    python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" "$step" > "$step"
+  done
+  export IMG=ghcr.io/test/repo ARCH=amd64 CHILD="sha256:$(printf '%064d' 1)"
+  export INDEX="sha256:$(printf '%064d' 2)" PLATFORM=linux/amd64 SBOM=true RECEIPT=''
+  jq -n --arg digest "$CHILD" --arg name "$IMG" '{
+    spdxVersion:"SPDX-2.3",packages:[{name:$name,primaryPackagePurpose:"CONTAINER",versionInfo:$digest,
+      externalRefs:[{referenceType:"purl",referenceLocator:"pkg:oci/test?arch=amd64"}]}]}' > sbom-amd64.spdx.json
+  bash spdx
+  cp sbom-amd64.spdx.json sbom-arm64.spdx.json
+  for mismatch in ARCH=arm64 IMG=other CHILD="$INDEX"; do
+    run env "$mismatch" bash spdx
+    [ "$status" -ne 0 ]
+  done
+  run bash evidence
+  [ "$status" -ne 0 ]
+  [ ! -e digests ]
+  RECEIPT=234 bash evidence
+  grep -Fx "$PLATFORM $CHILD 234" "digests/${INDEX#sha256:}"
 }
 
 @test "seed replay reproduces test order and exposes an order-dependent suite" {
@@ -113,6 +150,8 @@ PY
   python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" gate > gate
   export DRAFT=false SELECT=success IMAGES='["api"]' VERIFY=success
   bash gate
+  FAILURE_JOB=321 run bash gate
+  [ "$status" -ne 0 ]
   for state in skipped cancelled failure; do
     run env VERIFY="$state" bash gate
     [ "$status" -ne 0 ]
@@ -134,17 +173,20 @@ import os, pathlib, subprocess, sys, yaml
 job = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())["jobs"]["verify"]
 step, = [s for s in job["steps"] if s.get("id") == "scan"]
 assert step["env"]["TIMEOUT_MINUTES"] == job["timeout-minutes"] == "${{ inputs.timeout_minutes }}"
+pathlib.Path(".catalog").symlink_to(pathlib.Path(sys.argv[1]).resolve().parents[2], target_is_directory=True)
 stub = pathlib.Path("trivy")
 stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > arguments\necho "scan $SCAN_STATUS" >&2\nexit "$SCAN_STATUS"\n')
 stub.chmod(0o755)
 for limit, status in (("19", 0), ("60", 1), ("25", 2), ("23", 124)):
     env = dict(os.environ, PATH=f"{os.getcwd()}:{os.environ['PATH']}",
-               RUNNER_TEMP=os.getcwd(), TIMEOUT_MINUTES=limit, SCAN_STATUS=str(status))
+               RUNNER_TEMP=os.getcwd(), GITHUB_OUTPUT="timing", TIMEOUT_MINUTES=limit, SCAN_STATUS=str(status))
     # Match the runner's default shell. The step must enable pipefail itself.
     result = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True)
+    key, value = pathlib.Path("timing").read_text().splitlines()[-1].split("=")
+    assert key == "seconds" and value.isdigit()
     assert result.stderr == pathlib.Path("trivy-image.log").read_bytes() == f"scan {status}\n".encode()
     args = pathlib.Path("arguments").read_text().splitlines()
-    assert args[:1] == ["image"]
+    assert args[:1] == ["image"] and args[-2:] == ["--input", os.getcwd() + "/check.tar"]
     for flag, value in (("--timeout", limit + "m"), ("--exit-code", "1"),
                         ("--scanners", "vuln,secret,misconfig"), ("--severity", "HIGH,CRITICAL")):
         assert args.count(flag) == 1 and args[args.index(flag) + 1] == value
@@ -160,6 +202,9 @@ with open(sys.argv[1]) as source:
 assert "github.event_name != 'pull_request' || !github.event.pull_request.draft" in jobs["select"]["if"]
 assert "!github.event.pull_request.draft" in jobs["verify"]["if"]
 assert jobs["verify"]["needs"] == "select"
+assert jobs["verify"]["strategy"]["fail-fast"] == "${{ github.event_name == 'pull_request' }}"
+assert "failure_job" in jobs["verify"]["outputs"]
+assert "!needs.verify.outputs.failure_job" in jobs["summary"]["name"]
 gate = jobs["summary"]
 assert set(gate["needs"]) == {"select", "verify"}
 assert gate["if"] == "!cancelled()"
@@ -294,4 +339,55 @@ for error in ("mapping","dependency"):
     except ValueError: pass
     else: raise AssertionError(error)
 PY
+}
+
+@test "the image decision links a failed leg even when its siblings were cancelled" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" decision > decision
+  export HEAD=abc SOURCE=def DRAFT=false SELECT=success VERIFY=cancelled FAILURE_JOB=123 DECISION=failure
+  export GITHUB_SERVER_URL=https://example.com GITHUB_REPOSITORY=org/repo GITHUB_RUN_ID=99 GITHUB_STEP_SUMMARY=summary
+  bash decision
+  grep -F 'Blocked' summary
+  grep -F '/actions/runs/99/job/123' summary
+  grep -F 'Revision abc · tested commit def' summary
+  DRAFT=true GITHUB_STEP_SUMMARY=draft bash decision
+  grep -F 'full verification pending' draft
+  ! grep -F 'Passed' draft
+}
+
+@test "image decisions list selected and skipped targets without echoing build arguments" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" decision > decision
+  export HEAD=abc SOURCE=def DRAFT=false SELECT=success VERIFY=success FAILURE_JOB= DECISION=success
+  export GITHUB_SERVER_URL=https://example.com GITHUB_REPOSITORY=org/repo GITHUB_RUN_ID=99 GITHUB_STEP_SUMMARY=summary
+  export REQUESTED='[{"name":"web","platforms":"linux/arm64","build_args":"HIDDEN=yes"},{"name":"api"}]'
+  export REASONS='{"web":"build: changed input","api":"skip: only other inputs changed"}'
+  bash decision
+  grep -Fx -- "- web · linux/arm64 · build: changed input" summary
+  grep -Fx -- "- api · linux/amd64,linux/arm64 · skip: only other inputs changed" summary
+  ! grep -F HIDDEN summary
+  SELECT=skipped REQUESTED='[{"name":"web"}]' GITHUB_STEP_SUMMARY=direct bash decision
+  grep -F "build: single image" direct
+  DRAFT=true SELECT=skipped GITHUB_STEP_SUMMARY=draft bash decision
+  [ "$(grep -c 'skip: draft' draft)" = 2 ]
+  REQUESTED='[{"name":"bad\n# fake"},{"name":"web","platforms":"linux/amd64\n# fake"}]' GITHUB_STEP_SUMMARY=invalid bash decision
+  ! grep -F fake invalid
+}
+
+@test "platform summary reports measured durations and only a valid digest for a built archive" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" platform_report > report
+  export NAME=web PLATFORM=linux/arm64 HEAD=abc SOURCE=def BUILD=success SCAN=failure
+  export BUILD_TIME=13 SCAN_TIME=0 GITHUB_STEP_SUMMARY=summary
+  touch check.tar
+  digest="sha256:$(printf 'a%.0s' {1..64})"
+  jq -n --arg digest "$digest" '{"containerimage.digest":$digest}' > local-build.json
+  bash report
+  grep -F "$digest" summary
+  grep -F "check.tar" summary
+  grep -F "success · 13s" summary
+  grep -F "failure · 0s" summary
+  echo '{"containerimage.digest":"untrusted"}' > local-build.json
+  GITHUB_STEP_SUMMARY=invalid bash report
+  ! grep -F "untrusted" invalid
+  BUILD=failure SCAN=skipped SCAN_TIME= GITHUB_STEP_SUMMARY=failed bash report
+  ! grep -F 'check.tar' failed
+  grep -F '| Trivy | skipped |' failed
 }

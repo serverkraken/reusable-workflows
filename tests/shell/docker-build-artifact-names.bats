@@ -24,7 +24,7 @@ artifact_names() {
   run artifact_names
   [ "$status" -eq 0 ]
   [ "$(grep -c '^digests-' <<<"$output")" -eq 3 ]
-  [ "$(grep -c '^sbom-spdx-' <<<"$output")" -eq 2 ]
+  [ "$(grep -c '^sbom-spdx-' <<<"$output")" -eq 1 ]
 }
 
 @test "jeder Artefaktname kommt aus needs.version.outputs.digest_artifact (Image + Tag)" {
@@ -42,4 +42,24 @@ artifact_names() {
   [ "$(grep -c 'digest_artifact=' "$WF")" -eq 1 ]
   grep -q 'ART="${IMG//\\//-}-${TAG//\[^A-Za-z0-9._-\]/-}"' "$WF"
   grep -q 'digest_artifact: ${{ steps.resolve.outputs.digest_artifact }}' "$WF"
+}
+
+@test "platform SBOM is verified and uploaded before the digest becomes available" {
+  python3 - "$WF" <<'PY'
+import sys, yaml
+with open(sys.argv[1]) as f:
+    jobs = yaml.safe_load(f)["jobs"]
+steps = jobs["build"]["steps"]
+ids = [s.get("id") for s in steps]
+generator, = [s for s in steps if s.get("uses","").startswith("anchore/sbom-action@")]
+assert generator["with"]["image"].endswith("@${{ steps.child.outputs.digest }}")
+assert ids.index("child") < steps.index(generator) < ids.index("spdx") < ids.index("upload-spdx") < ids.index("evidence")
+assert all(s.get("if") == "inputs.sbom" for s in steps[ids.index("child"):ids.index("evidence")])
+assert "matrix.arch" in steps[ids.index("upload-spdx")]["with"]["name"]
+merge = jobs["merge"]
+assert "build" in merge["needs"]
+assert not any("sbom-action" in s.get("uses","") for s in merge["steps"])
+ids = [s.get("id") for s in merge["steps"]]
+assert ids.index("sbom") < ids.index("merge_step")
+PY
 }

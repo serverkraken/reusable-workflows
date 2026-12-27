@@ -22,12 +22,10 @@
 # Der Exit-Code allein trennt also nicht - erst rc zusammen mit der Ausgabe.
 
 setup() {
-  if ! command -v kube-linter >/dev/null 2>&1; then
-    skip "kube-linter nicht installiert"
-  fi
   BATS_TEST_DIRNAME="$(cd "$(dirname "$BATS_TEST_FILENAME")" && pwd)"
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
-  WORK="$(mktemp -d)"
+  WORK="$BATS_TEST_TMPDIR"
+  export GITHUB_OUTPUT="$WORK/out"
 
   python3 - "$REPO_ROOT/.github/workflows/kube-lint.yml" > "$WORK/body.sh" <<'PY'
 import sys
@@ -51,6 +49,7 @@ sys.exit("no run block under that step")
 PY
   [ -s "$WORK/body.sh" ]
 
+  echo "{}" > "$WORK/default.yaml"
   mkdir -p "$WORK/manifests"
   cat > "$WORK/manifests/dep.yaml" <<'EOF'
 apiVersion: apps/v1
@@ -70,31 +69,34 @@ spec:
 EOF
 }
 
-teardown() {
-  rm -rf "$WORK"
+require_binary() {
+  command -v kube-linter >/dev/null || skip "kube-linter nicht installiert"
 }
 
 # `bash -e` ist Absicht: GitHub startet run-Bloecke so. Eine erste Fassung
 # dieses Harness rief `bash` ohne -e auf und war deshalb gruen, waehrend der
 # echte Schritt in CI abbrach - der Test gab falsche Sicherheit.
 run_body() {
-  ( cd "$WORK" && MANIFESTS_PATH="$1" CFG_ARGS="$2" bash -e "$WORK/body.sh" )
+  ( cd "$WORK" && MANIFESTS_PATH="$1" CONFIG_PATH="${2:-$WORK/default.yaml}" bash -e "$WORK/body.sh" )
 }
 
 @test "ein nicht existierender Pfad ist ein Fehler, keine 'null Funde'" {
+  require_binary
   run run_body "$WORK/gibtsnicht" ""
   [ "$status" -ne 0 ]
   [[ "$output" == *"did not lint anything"* ]]
 }
 
 @test "eine kaputte Konfiguration ist ein Fehler" {
+  require_binary
   echo 'invalid: [yaml' > "$WORK/bad.yaml"
-  run run_body "$WORK/manifests" "--config $WORK/bad.yaml"
+  run run_body "$WORK/manifests" "$WORK/bad.yaml"
   [ "$status" -ne 0 ]
   [[ "$output" == *"did not lint anything"* ]]
 }
 
 @test "echte Funde lassen den Schritt weiterlaufen und schreiben SARIF" {
+  require_binary
   # Gegenprobe: kube-linter beendet bei Funden ebenfalls mit rc=1. Wuerde der
   # Schritt darauf abbrechen, koennte das Gate nie greifen und die SARIF nie
   # hochgeladen werden.
@@ -105,13 +107,45 @@ run_body() {
 }
 
 @test "null Funde bleiben null Funde" {
+  require_binary
   # Zweite Gegenprobe: der legitime Leerfall darf nicht als Absturz gelten.
   # Ohne aktive Checks beendet kube-linter mit rc=0 und schreibt 0 Byte.
   cat > "$WORK/nochecks.yaml" <<'EOF'
 checks:
   doNotAutoAddDefaults: true
 EOF
-  run run_body "$WORK/manifests" "--config $WORK/nochecks.yaml"
+  run run_body "$WORK/manifests" "$WORK/nochecks.yaml"
   [ "$status" -eq 0 ]
-  [ ! -s "$WORK/kube-linter.sarif" ]
+  grep -qx "findings_count=0" "$GITHUB_OUTPUT"
+  jq -e '.runs[0].results == []' "$WORK/kube-linter.sarif"
+}
+
+@test "invalid, incomplete or contradictory SARIF never counts as a clean scan" {
+  export PATH="$WORK:$PATH"
+  cat > "$WORK/kube-linter" <<'STUB'
+#!/usr/bin/env bash
+printf '%s' "$REPORT"
+exit "$RC"
+STUB
+  chmod +x "$WORK/kube-linter"
+  valid='{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"kube-linter"}},"results":[{"ruleId":"bad","message":{"text":"bad"}}]}]}'
+  clean=$(jq -c '.runs[0].results=[]' <<< "$valid")
+  export RC REPORT
+  for RC in 0 1; do
+    for REPORT in ' ' '{' '{}' '{"runs":[]}' "$valid$valid" "$(jq -c '.runs[0].results=[{}]' <<< "$valid")"; do
+      run run_body . ""
+      [ "$status" -ne 0 ]
+    done
+  done
+  REPORT=$clean RC=1 run run_body . ""
+  [ "$status" -ne 0 ]
+  REPORT=$valid
+  for RC in 0 2 124; do
+    run run_body . ""
+    [ "$status" -ne 0 ]
+  done
+  [ ! -s "$GITHUB_OUTPUT" ]
+  RC=1 run run_body . ""
+  [ "$status" -eq 0 ]
+  grep -qx 'findings_count=1' "$GITHUB_OUTPUT"
 }

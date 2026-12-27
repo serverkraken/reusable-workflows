@@ -2488,6 +2488,19 @@ jobs:
     permissions:
       issues: write
     steps:
+      - name: Summarize assertion results separately from expected failures
+        id: assertions
+        env:
+          CHECKS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -er '
+            to_entries | select(length > 0) |
+            map(select(.value.result != "success")) as $bad |
+            "## Nightly assertions · \(length - ($bad|length))/\(length) passed",
+            "The intentionally failing fixture jobs are excluded.",
+            ($bad[] | "- \(.key) · \(.value.result)")' <<< "$CHECKS" >> "$GITHUB_STEP_SUMMARY"
+          echo "[$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" >> "$GITHUB_STEP_SUMMARY"
       - name: Open or comment on regression issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
