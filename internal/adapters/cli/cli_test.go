@@ -392,9 +392,29 @@ func TestPreviewErrors(t *testing.T) {
 }
 
 func TestDelimiterAvoidsPayloadCollision(t *testing.T) {
-	payload := []byte("EOF_MTI_0")
-	if got := delimiter(payload); strings.Contains(string(payload), got) {
-		t.Fatalf("delimiter collides: %s", got)
+	// The seed is base64(raw byte length). Force collisions with both 0 and 1.
+	payload := []byte("EOF_MjA_0 EOF_MjA_1!")
+	if got := delimiter(payload); got != "EOF_MjA_2" {
+		t.Fatalf("expected the next unused delimiter, got %s", got)
+	}
+}
+
+func TestExplicitFlagsTakePrecedenceOverPositionals(t *testing.T) {
+	t.Setenv("TARGET_REPO", "")
+	source := repoFixture(t, "go-repo")
+	var out, errb bytes.Buffer
+	args := []string{"detect", "--repo-path", source, "--language-override", "go", "missing", "python"}
+	if code := Run(context.Background(), args, &out, &errb); code != 0 || !strings.Contains(out.String(), "language=go\n") {
+		t.Fatalf("detect code=%d stdout=%s stderr=%s", code, out.String(), errb.String())
+	}
+	prependFakeGomplate(t)
+	preview := filepath.Join(t.TempDir(), "preview")
+	args = []string{"preview", "--catalog", repoRoot(t), "--repo-path", source, "--out", preview,
+		"--pin", "v4", "missing", filepath.Join(t.TempDir(), "ignored")}
+	out.Reset()
+	errb.Reset()
+	if code := Run(context.Background(), args, &out, &errb); code != 0 || !strings.Contains(out.String(), "preview_out="+preview+"\n") {
+		t.Fatalf("preview code=%d stdout=%s stderr=%s", code, out.String(), errb.String())
 	}
 }
 
