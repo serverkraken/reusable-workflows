@@ -610,10 +610,30 @@ Digest. Die Cosign-Provenance enthält bei aktivierter Attestierung
 Commit, Quell-Ref, Workflow- und Katalog-SHA, Tag, Dockerfile, Kontext,
 Plattformen, Lauf sowie die Versuche für Index und Attestierung. Sie
 verzeichnet die geprüften Plattform-Digests bei gestaffelter Veröffentlichung
-oder aktivierter SBOM. Build-Argumente und Geheimnisse bleiben außen vor.
-Die Eingaben und aufgelösten Basis-Images sind damit noch unvollständig.
-[ADR 0004](adr/0004-wiederaufnahme-von-image-releases.md) setzt deshalb
-für die automatische Übernahme aus anderen Läufen weitere Nachweise voraus.
+oder aktivierter SBOM.
+
+Für den strengeren Modus `release_evidence: true` am Build und
+`require_evidence: true` an der Promotion setzen. Beide Jobs müssen
+denselben Katalog-Commit verwenden. `verified-release-ref.yml` kann
+zusätzlich einen festen Komponentennamen wie `controller` prüfen.
+Bei einem einzelnen Image dessen geprüfte SHA als `expected_sha`
+übergeben. Für mehrere Komponenten muss jeder Eintrag der Release-Matrix
+die unabhängig geprüfte SHA enthalten. Einen Neubau-Tag einmal bei der
+Auflösung festlegen. Beim Wiederholen einzelner Jobs darf sich seine
+Versuchsnummer nicht ändern.
+
+Der strenge Modus verlangt pro Plattform die aufgelösten Docker-Digests
+aus BuildKit, die Prüfsumme und ID des SPDX-Archivs sowie die Nummer des
+Build-Versuchs. Er erlaubt für diese Piloten ausschließlich das Standardziel
+und die öffentlichen Argumente `GIT_SHA` und `APT_REFRESH` in geprüften
+Formaten. Private Build-Quellen, unbekannte Argumente und fehlende Belege
+sperren die Übernahme. Cosign prüft die Signatur und die attestierte
+Zuordnung vor Ausgabe der Quittung. Die Promotion vergleicht diese mit
+Lauf, Quelle, Katalog, Tag, Plattformen und Scan-Digest. Bei fehlendem
+unveröffentlichtem Kandidaten einen vollständigen Neubau mit allen Belegen
+starten. Kein Import über frei wählbare Digests oder fremde Läufe.
+[ADR 0004](adr/0004-wiederaufnahme-von-image-releases.md) gilt für die
+Prüfung und für die Trennung von Wiederholung und Neubau.
 
 Vor dem ersten Schreibzugriff prüft die Promotion, ob alle Kandidaten
 erreichbar und die Versionstags konfliktfrei sind. Ein korrekter Tag

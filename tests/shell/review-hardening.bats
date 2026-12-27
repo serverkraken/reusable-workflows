@@ -339,7 +339,10 @@ SH
   chmod +x gh
   bash verify
   grep -Fx "sha=$SHA" out
-  for invalid in TAG=main REF=other EXPECTED=other CONCLUSION=cancelled CONCLUSION=failure; do
+  COMPONENT=api TAG=api-v1.0.0 bash verify
+  COMPONENT=api TAG=worker-v1.0.0 run bash verify
+  [ "$status" -ne 0 ]
+  for invalid in TAG=main TAG=api-v1.0.0 REF=other EXPECTED=other CONCLUSION=cancelled CONCLUSION=failure; do
     run env "$invalid" bash verify
     [ "$status" -ne 0 ]
   done
@@ -519,4 +522,27 @@ PY
   grep -F 'web | linux/arm64 | success · 13s | failure · 0s | sha256:aaa' combined
   grep -F 'image-report-2-42](https://github.com/org/repo/actions/runs/123/job/42)' combined
   ! grep -Eq 'fake|image-report-1-10|image-report-2-99|image-report-2-33' combined
+}
+
+@test "release materials bind BuildKit bases, platform index and SPDX without copying untrusted metadata" {
+  export GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=1 RECEIPT=77
+  export SOURCE="$(printf '%040d' 1)" INDEX="sha256:$(printf '%064d' 2)"
+  export PUBLIC_ARGS="GIT_SHA=$SOURCE" SBOM_CHECKSUM="$(printf '%064d' 3)"
+  export BUILD_METADATA
+  BUILD_METADATA=$(jq -nc '{"containerimage.digest":env.INDEX,"buildx.build.provenance":{
+    materials:[{uri:"pkg:docker/demo@private",digest:{sha256:("a"*64)}}]},"extra":"private"}')
+  for schema in v02 v1; do
+    if [[ "$schema" == v1 ]]; then
+      BUILD_METADATA=$(jq -c '.["buildx.build.provenance"] |= {buildDefinition:{resolvedDependencies:.materials}}' <<< "$BUILD_METADATA")
+    fi
+    python3 "$ROOT/scripts/release-materials.py" > receipt
+    jq -e '.arguments.GIT_SHA==env.SOURCE and .spdx.id=="77" and .spdx.sha256==env.SBOM_CHECKSUM and
+      .bases==[("sha256:"+("a"*64))]' receipt
+    ! grep -q private receipt
+  done
+  for mismatch in 'PUBLIC_ARGS=TOKEN=private' PUBLIC_ARGS=GIT_SHA=wrong 'BUILD_METADATA={}' SBOM_CHECKSUM='' INDEX=other; do
+    run env "$mismatch" python3 "$ROOT/scripts/release-materials.py"
+    [ "$status" -ne 0 ]
+    [[ "$output" != *private* ]]
+  done
 }
