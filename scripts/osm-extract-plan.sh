@@ -13,7 +13,7 @@
 #   SOURCE_SHA256  erwartete sha256 der Quelle; leer = keine Vorgabe
 #   BBOX           West,Sued,Ost,Nord in Dezimalgrad
 #   ARTIFACT_NAME  Paketpfad unter ghcr.io/<owner>/
-#   OSMIUM_IMAGE, ORAS_IMAGE   Images als name:tag@sha256:<64 hex>
+#   OSMIUM_IMAGE and optional ORAS_IMAGE must be pinned by tag and digest.
 #   REPO_OWNER     Eigentuemer des aufrufenden Repos
 #   GITHUB_OUTPUT  Ausgabedatei
 # Ausgabe: date, tag, url, source_label, image
@@ -29,7 +29,6 @@ SOURCE_SHA256="${SOURCE_SHA256:-}"
 : "${BBOX:?BBOX is required}"
 : "${ARTIFACT_NAME:?ARTIFACT_NAME is required}"
 : "${OSMIUM_IMAGE:?OSMIUM_IMAGE is required}"
-: "${ORAS_IMAGE:?ORAS_IMAGE is required}"
 : "${REPO_OWNER:?REPO_OWNER is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
@@ -115,7 +114,8 @@ image="ghcr.io/${owner}/${ARTIFACT_NAME}"
 
 # --- Image-Pins -----------------------------------------------------------------
 pin='^[^[:space:]@]+:[^[:space:]@:]+@sha256:[0-9a-f]{64}$'
-for pair in "osmium_image:${OSMIUM_IMAGE}" "oras_image:${ORAS_IMAGE}"; do
+for pair in "osmium_image:${OSMIUM_IMAGE}" "oras_image:${ORAS_IMAGE:-}"; do
+  [[ "$pair" != oras_image: ]] || continue
   if [[ ! "${pair#*:}" =~ $pin ]]; then
     fail "${pair%%:*} must be pinned as name:tag@sha256:<64 hex>, got: ${pair#*:}"
   fi
