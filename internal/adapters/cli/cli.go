@@ -59,10 +59,12 @@ func runDetect(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *repoPath == "" && fs.NArg() > 0 {
+	// FlagSet.Arg returns an empty string for a missing positional. Detect
+	// treats an empty language override and "auto" identically.
+	if *repoPath == "" {
 		*repoPath = fs.Arg(0)
 	}
-	if *override == "auto" && fs.NArg() > 1 {
+	if *override == "auto" {
 		*override = fs.Arg(1)
 	}
 	if fs.NArg() > 2 {
@@ -132,16 +134,16 @@ func runRender(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if catalogPath == "" && fs.NArg() > 0 {
+	if catalogPath == "" {
 		catalogPath = fs.Arg(0)
 	}
-	if targetPath == "" && fs.NArg() > 1 {
+	if targetPath == "" {
 		targetPath = fs.Arg(1)
 	}
-	if profilePath == "" && fs.NArg() > 2 {
+	if profilePath == "" {
 		profilePath = fs.Arg(2)
 	}
-	if pinVersion == "" && fs.NArg() > 3 {
+	if pinVersion == "" {
 		pinVersion = fs.Arg(3)
 	}
 	if fs.NArg() > 4 {
@@ -171,10 +173,10 @@ func runDrift(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *targetPath == "" && fs.NArg() > 0 {
+	if *targetPath == "" {
 		*targetPath = fs.Arg(0)
 	}
-	if *catalogPath == "" && fs.NArg() > 1 {
+	if *catalogPath == "" {
 		*catalogPath = fs.Arg(1)
 	}
 	if fs.NArg() > 2 {
@@ -279,10 +281,10 @@ func runPreview(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *repoPath == "" && fs.NArg() > 0 {
+	if *repoPath == "" {
 		*repoPath = fs.Arg(0)
 	}
-	if *outPath == "" && fs.NArg() > 1 {
+	if *outPath == "" {
 		*outPath = fs.Arg(1)
 	}
 	if fs.NArg() > 2 {

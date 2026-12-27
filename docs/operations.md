@@ -1796,6 +1796,21 @@ Ein auf diesem Stand fehlender Name kann auch von einem bedingten Job stammen.
 Commit-Status ohne belegte App-ID erscheinen unter `app_unknown`. Bei einem
 API-Fehler endet die Abfrage mit Fehlerstatus. Das Werkzeug schreibt keine Regeln.
 
+Beispiel für einen schreibgeschützten Soll-Ist-Abgleich mit GitHub Actions
+als erwarteter App. `--expect` lässt sich pro Repo und Status wiederholen.
+
+```bash
+python3 scripts/adopter-checks.py serverkraken/authentik-theme serverkraken/wartung \
+  --expect 'serverkraken/authentik-theme:15368:Freigabe' \
+  --expect 'serverkraken/authentik-theme:15368:image-check / required' \
+  --expect 'serverkraken/wartung:15368:image-check / required'
+```
+
+`observed` verlangt die passende App, `passed` genau ein erfolgreiches
+Ergebnis dieser App. `required` prüft den Namen, `bound` zusätzlich die
+App-Bindung. Eine Regel ohne Bindung genügt dafür nicht. Das Werkzeug
+diagnostiziert Unterschiede und erteilt keine Freigabe.
+
 Die neue Prüfung zuerst als optionalen Check auf demselben PR im Entwurf und
 nach Bereit-Markierung erproben. Bei Rückkehr zum Entwurf muss der Status für
 die vollständige Freigabe wieder offen sein. Vorhandene App-Bindungen und
@@ -1822,6 +1837,21 @@ Phase bezieht sich auf den Auslösezeitpunkt. Für jede Gruppe die einzelnen
 Läufe einschließlich Fehlversuchen, Wartezeiten und Wiederholungen aufheben.
 Unter 20 Beobachtungen ist die Gruppe als kleine Stichprobe markiert.
 Ein anderer Prüfumfang erfordert eine eigene Gruppe.
+
+Mit `--gate 'validate / summary'` den verbindlichen Job benennen. Für mehrere
+Pflichten `--gate` je Job wiederholen. `decision_s` reicht vom Anlegen des
+Laufs bis zum ersten gescheiterten Pflichtjob oder zum letzten Erfolg aller
+Pflichten. Ohne vollständigen Erfolgsbeleg oder verbindlichen Fehler bleibt
+der Wert offen. `first_failure_s` nutzt das erste gemeldete Ende eines
+fehlgeschlagenen Schritts oder Jobs. `last_job_s` endet mit dem letzten
+gestarteten Job. Nicht gestartete und abgebrochene Jobs sind getrennt
+ausgewiesen und können sich überschneiden. Ein abgebrochener Job mit
+`runner_id` 0 oder `null` und leerer Schrittliste zählt auch dann als
+nicht gestartet, wenn GitHub eine Startzeit liefert. Seine Wartezeit
+erhöht die Laufzeit des Workflows, er verbraucht dabei keine aktiven
+Jobminuten. Der Vergleich gruppiert nach
+aufgelöster Katalog-SHA und Pflichtjobs. Unbekannte Versionen und kleine
+Gruppen sind kein Nachweis einer Beschleunigung.
 
 Der öffentliche Render-Schritt erwartet Git, Python 3, yq v4 und Zugriff
 auf das Katalog-Remote. Er liest die angeforderte Version vor dem ersten
