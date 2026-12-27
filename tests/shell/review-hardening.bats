@@ -135,18 +135,20 @@ job = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())["jobs"]["verify"]
 step, = [s for s in job["steps"] if s.get("id") == "scan"]
 assert step["env"]["TIMEOUT_MINUTES"] == job["timeout-minutes"] == "${{ inputs.timeout_minutes }}"
 stub = pathlib.Path("trivy")
-stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > arguments\nexit "$SCAN_STATUS"\n')
+stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > arguments\necho "scan $SCAN_STATUS" >&2\nexit "$SCAN_STATUS"\n')
 stub.chmod(0o755)
-for limit, status in (("19", 0), ("60", 1), ("23", 124)):
+for limit, status in (("19", 0), ("60", 1), ("25", 2), ("23", 124)):
     env = dict(os.environ, PATH=f"{os.getcwd()}:{os.environ['PATH']}",
-               TIMEOUT_MINUTES=limit, SCAN_STATUS=str(status))
-    result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env)
+               RUNNER_TEMP=os.getcwd(), TIMEOUT_MINUTES=limit, SCAN_STATUS=str(status))
+    # Match the runner's default shell. The step must enable pipefail itself.
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True)
+    assert result.stderr == pathlib.Path("trivy-image.log").read_bytes() == f"scan {status}\n".encode()
     args = pathlib.Path("arguments").read_text().splitlines()
     assert args[:1] == ["image"]
     for flag, value in (("--timeout", limit + "m"), ("--exit-code", "1"),
                         ("--scanners", "vuln,secret,misconfig"), ("--severity", "HIGH,CRITICAL")):
         assert args.count(flag) == 1 and args[args.index(flag) + 1] == value
-    assert result.returncode == status
+    assert result.returncode == status, (status, result.returncode)
 PY
 }
 
