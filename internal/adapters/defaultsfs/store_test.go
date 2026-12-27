@@ -200,3 +200,20 @@ workflows:
 		}
 	})
 }
+
+func TestFailedLockReplacementIsReportedAndCleansUpTemporaryFile(t *testing.T) {
+	// The target turned into a directory after reading the lock. Creating
+	// and writing a sibling file is still possible, replacing the target is not.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "onboard.lock.json")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLockAtomically(path, []byte("{}\n")); err == nil {
+		t.Fatal("failed replacement was reported as successful")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != filepath.Base(path) {
+		t.Fatalf("target changed or temporary file left behind: %v, %v", entries, err)
+	}
+}

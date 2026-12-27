@@ -553,6 +553,8 @@ func TestNormalizeGitHubOrigin(t *testing.T) {
 	tests := map[string]string{
 		"git@github.com:serverkraken/reusable-workflows.git":     "serverkraken/reusable-workflows",
 		"https://github.com/serverkraken/reusable-workflows.git": "serverkraken/reusable-workflows",
+		"github.com/serverkraken/reusable-workflows.git":         "serverkraken/reusable-workflows",
+		"github.com:serverkraken/example.git":                    "serverkraken/example",
 		"https://github.com/serverkraken/reusable-workflows":     "serverkraken/reusable-workflows",
 		"": "",
 		"https://example.com/serverkraken/reusable-workflows": "",
@@ -630,4 +632,13 @@ func appendFile(t *testing.T, path, content string) {
 func hashString(content string) string {
 	sum := sha256.Sum256([]byte(content))
 	return hex.EncodeToString(sum[:])
+}
+
+func TestDriftUsesLockPinWithoutVersionOverride(t *testing.T) {
+	renderer := &fakeRenderer{files: renderedFixtureFiles()}
+	svc := Service{Detector: &fakeDetector{profile: []byte(`{"schema_version":1}`)}, Renderer: renderer}
+	res, err := svc.Drift(context.Background(), Request{TargetPath: fixtureRepo(t, "v4"), CatalogPath: t.TempDir()})
+	if err != nil || res.Status != domain.DriftClean || renderer.pin != "v4" {
+		t.Fatalf("pin=%q result=%+v err=%v", renderer.pin, res, err)
+	}
 }
