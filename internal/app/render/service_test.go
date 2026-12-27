@@ -318,6 +318,16 @@ func TestRenderNoFlutterAndroidOmitsCIAndroid(t *testing.T) {
 }
 
 func TestRenderErrors(t *testing.T) {
+	for _, missing := range []Request{
+		{TargetPath: "target", ProfileJSONPath: "profile", PinVersion: "v5"},
+		{CatalogPath: "catalog", ProfileJSONPath: "profile", PinVersion: "v5"},
+		{CatalogPath: "catalog", TargetPath: "target", PinVersion: "v5"},
+		{CatalogPath: "catalog", TargetPath: "target", ProfileJSONPath: "profile"},
+	} {
+		if err := (Service{}).Render(t.Context(), missing); err == nil || !strings.Contains(err.Error(), "usage: sk-workflows render") {
+			t.Errorf("incomplete render request %+v: %v", missing, err)
+		}
+	}
 	catalog := renderCatalog(t, allTemplateFiles()...)
 	target := t.TempDir()
 	profile := writeProfile(t, target, `{"schema_version":1,"components":[{"path":".","release_signals":{}}]}`)

@@ -153,6 +153,16 @@ func TestPreviewKeepsExplicitTargetRepo(t *testing.T) {
 }
 
 func TestPreviewValidationAndDependencyErrors(t *testing.T) {
+	for _, missing := range []Request{
+		{RepoPath: "src", OutPath: "out", PinVersion: "v5"},
+		{CatalogPath: "catalog", OutPath: "out", PinVersion: "v5"},
+		{CatalogPath: "catalog", RepoPath: "src", PinVersion: "v5"},
+		{CatalogPath: "catalog", RepoPath: "src", OutPath: "out"},
+	} {
+		if _, err := (Service{}).Preview(t.Context(), missing); err == nil || !strings.Contains(err.Error(), "usage: sk-workflows preview") {
+			t.Errorf("incomplete preview request %+v: %v", missing, err)
+		}
+	}
 	valid := Request{
 		CatalogPath: "/catalog",
 		RepoPath:    filepath.Join(t.TempDir(), "repo"),
@@ -333,13 +343,15 @@ func TestPreviewRefusesASymlinkIntoTheCatalog(t *testing.T) {
 	if err := os.Symlink(catalog, link); err != nil {
 		t.Fatal(err)
 	}
-	_, err := (Service{Detector: &fakeDetector{}, Renderer: &fakeRenderer{}}).
-		Preview(context.Background(), Request{
-			RepoPath: repo, CatalogPath: catalog, OutPath: filepath.Join(link, "vorschau"),
-			PinVersion: "v4",
-		})
-	if err == nil || !strings.Contains(err.Error(), "must not be inside the catalog") {
-		t.Fatalf("Symlink in den Katalog muss abgewiesen werden, bekam: %v", err)
+	for root, output := range map[string]string{catalog: link, link: catalog} {
+		_, err := (Service{Detector: &fakeDetector{}, Renderer: &fakeRenderer{}}).
+			Preview(t.Context(), Request{
+				RepoPath: repo, CatalogPath: root, OutPath: filepath.Join(output, "vorschau"),
+				PinVersion: "v5",
+			})
+		if err == nil || !strings.Contains(err.Error(), "must not be inside the catalog") {
+			t.Fatalf("catalog %s, output %s: %v", root, output, err)
+		}
 	}
 }
 
