@@ -254,7 +254,8 @@ jobs:
             leases+=("--force-with-lease=refs/tags/$alias:$prev")
           done
           git push --atomic "${leases[@]}" origin "HEAD:refs/tags/$major" "HEAD:refs/tags/$minor"
-          echo "published=true" >> "$GITHUB_OUTPUT"
           for tag in "$major" "$minor"; do
             test "$(git ls-remote origin "refs/tags/$tag" | cut -f1)" = "$CANDIDATE"
           done
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "Verified $TAG ($CANDIDATE) via $major and $minor at $(date -u +%FT%TZ)" >> "$GITHUB_STEP_SUMMARY"

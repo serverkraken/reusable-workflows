@@ -154,3 +154,38 @@ assert key("package")!=key("package",image_prefix="org/worker")
 assert len({key("package",tag=f"v0.0.{i}") for i in [31,32,33]})==3
 PY
 }
+
+@test "independent manifest roots do not collide and queued state readers are preserved" {
+  [[ "$(yq -r '.concurrency.group' .github/workflows/kube-validate.yml)" == *'inputs.manifests_paths'* ]]
+  plan=$(yq -r '.concurrency.group' .github/workflows/tofu-plan.yml)
+  [[ "$plan" == tofu-observe-* && "$plan" == *'inputs.concurrency_key || inputs.working_directory'* ]]
+  for atom in tofu-plan tofu-drift; do
+    file=".github/workflows/$atom.yml"
+    [ "$(yq -r '.concurrency.group' "$file")" = "$plan" ]
+    [ "$(yq -r '.concurrency.queue' "$file")" = max ]
+    [ "$(yq -r '.concurrency.cancel-in-progress' "$file")" = false ]
+  done
+}
+
+@test "nightly summary only credits assertions that actually passed" {
+  export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" GITHUB_SERVER_URL=https://example.com
+  export GITHUB_SHA=abc GITHUB_RUN_ID=123 GITHUB_REPOSITORY=o/r
+  python3 tests/shell/lib/extract-run-body.py .github/workflows/failure-paths-nightly.yml assertions > "$BATS_TEST_TMPDIR/body"
+  CHECKS='{"a":{"result":"success"},"b":{"result":"cancelled"},"c":{"result":"failure"}}' bash -e "$BATS_TEST_TMPDIR/body"
+  grep -F '1/3 passed' "$GITHUB_STEP_SUMMARY"
+  grep -F 'b · cancelled' "$GITHUB_STEP_SUMMARY"
+  grep -F 'c · failure' "$GITHUB_STEP_SUMMARY"
+  CHECKS='{}' run bash -e "$BATS_TEST_TMPDIR/body"
+  [ "$status" -ne 0 ]
+}
+
+@test "badge summary never announces a failed push as successful" {
+  export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" RENDER_OUTCOME=success CHANGED=true COMMIT=true
+  python3 tests/shell/lib/extract-run-body.py .github/workflows/version-badges.yml summary > "$BATS_TEST_TMPDIR/body"
+  PUSH_OUTCOME=failure bash -e "$BATS_TEST_TMPDIR/body"
+  grep -F 'push failure' "$GITHUB_STEP_SUMMARY"
+  ! grep -F 'updated and pushed' "$GITHUB_STEP_SUMMARY"
+  PUSH_OUTCOME=success bash -e "$BATS_TEST_TMPDIR/body"
+  grep -F 'updated and pushed' "$GITHUB_STEP_SUMMARY"
+  grep -E 'Finished at [0-9-]+T[0-9:]+Z' "$GITHUB_STEP_SUMMARY"
+}

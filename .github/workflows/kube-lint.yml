@@ -140,70 +140,42 @@ jobs:
         uses: ./.catalog/actions/install-kube-linter
         with:
           version: ${{ inputs.kube_linter_version }}
-      - name: Resolve config args
-        id: cfg
-        env:
-          CONFIG_PATH: ${{ inputs.config_path }}
-        run: |
-          if [[ -n "$CONFIG_PATH" ]]; then
-            echo "args=--config $CONFIG_PATH" >> "$GITHUB_OUTPUT"
-          else
-            echo "args=--config .catalog/configs/kube-linter.yaml" >> "$GITHUB_OUTPUT"
-          fi
       - name: Run kube-linter (SARIF)
+        id: count
         env:
           MANIFESTS_PATH: ${{ inputs.manifests_path }}
-          CFG_ARGS: ${{ steps.cfg.outputs.args }}
-        # kube-linter exits non-zero on findings, also der Job darf daran nicht
-        # sterben - SARIF soll hochgeladen und das Gate deterministisch laufen.
-        # `|| true` warf dafuer aber JEDEN Exit-Code weg, und ein Absturz sah
-        # danach aus wie "null Funde" (Audit F-3).
-        #
-        # An kube-linter 0.8.3 gemessen:
-        #
-        #   keine Funde        rc=0   SARIF 0 Byte
-        #   Funde              rc=1   SARIF ~27 KB
-        #   Pfad gibt es nicht rc=1   SARIF 0 Byte
-        #   kaputte Konfig     rc=1   SARIF 0 Byte
-        #
-        # Der Exit-Code allein trennt die Faelle also NICHT - die Kombination
-        # aus Code und Ausgabe schon: rc != 0 bei leerer Ausgabe heisst, dass
-        # gar nicht geprueft wurde.
+          CONFIG_PATH: ${{ inputs.config_path || '.catalog/configs/kube-linter.yaml' }}
         run: |
-          # `set +e` ist hier nicht Bequemlichkeit, sondern noetig: GitHub
-          # startet run-Bloecke mit `bash -e`, und kube-linter beendet bei
-          # FUNDEN mit rc=1. Ohne +e stirbt der Schritt, bevor `rc=$?`
-          # ueberhaupt laeuft - genau daran ist der erste Anlauf dieses Fixes in
-          # test-kube-lint-findings gescheitert.
-          set +e
-          # shellcheck disable=SC2086
-          kube-linter lint $CFG_ARGS --format sarif "$MANIFESTS_PATH" \
-            > kube-linter.sarif 2> kube-linter.err
-          rc=$?
-          set -e
-          cat kube-linter.err >&2 || true
-          if [[ "$rc" -ne 0 && ! -s kube-linter.sarif ]]; then
-            echo "::error::kube-linter exited $rc without producing a report — it did not lint anything: $(tr -d '\n' < kube-linter.err)" >&2
+          set -euo pipefail
+          rc=0
+          kube-linter lint --config "$CONFIG_PATH" --format sarif -- "$MANIFESTS_PATH" \
+            > kube-linter.sarif || rc=$?
+          # kube-linter 0.8.3 emits no bytes for a clean run. Materialize a
+          # valid empty report so Code Scanning can clear previous findings.
+          if [[ ! -s kube-linter.sarif ]]; then
+            if (( rc != 0 )); then
+              echo "::error::kube-linter exited $rc without a report and did not lint anything" >&2
+              exit 1
+            fi
+            echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"kube-linter"}},"results":[]}]}' > kube-linter.sarif
+          fi
+          count=$(jq -se '
+            select(length == 1) | .[0] |
+            select(.version == "2.1.0" and (.runs | type == "array" and length > 0)) |
+            select(all(.runs[];
+              .tool.driver.name == "kube-linter" and (.results | type == "array") and
+              all(.results[]; (.ruleId | type == "string" and length > 0) and
+                (.message.text | type == "string" and length > 0)))) |
+            [.runs[].results | length] | add' kube-linter.sarif) || {
+              echo "::error::Invalid or incomplete kube-linter SARIF" >&2
+              exit 1
+            }
+          if ! (( (rc == 0 && count == 0) || (rc == 1 && count > 0) )); then
+            echo "::error::Inconsistent kube-linter exit $rc with $count findings" >&2
             exit 1
           fi
-      - name: Count findings
-        id: count
-        # kube-linter writes a 0-byte file when there are no findings; jq on an
-        # empty file yields no output (exit 0), so guard on a non-empty file and
-        # coerce a blank result to 0 — otherwise findings_count is "" not "0".
-        #
-        # Eine leere Datei heisst hier nur deshalb "null Funde", weil der
-        # Schritt davor den Absturzfall bereits abgefangen hat (rc != 0 UND
-        # leere Ausgabe). Ohne diese Vorpruefung waere "0" auch die Antwort
-        # nach einem Absturz.
-        run: |
-          COUNT=0
-          if [[ -s kube-linter.sarif ]]; then
-            COUNT=$(jq '[.runs[].results[]] | length' kube-linter.sarif 2>/dev/null || echo 0)
-          fi
-          COUNT=${COUNT:-0}
-          echo "findings_count=$COUNT" >> "$GITHUB_OUTPUT"
-          echo "kube-linter findings: $COUNT"
+          echo "findings_count=$count" >> "$GITHUB_OUTPUT"
+          echo "kube-linter findings: $count"
       - name: Derive report slug
         id: slug
         env:
@@ -245,7 +217,9 @@ jobs:
           COUNT: ${{ steps.count.outputs.findings_count }}
           FAIL_ON_FINDINGS: ${{ inputs.fail_on_findings }}
         run: |
-          if [[ "$COUNT" == "0" ]]; then
+          if [[ -z "$COUNT" ]]; then
+            result="✗ no verified scan result"
+          elif [[ "$COUNT" == "0" ]]; then
             result="✓ no findings"
           elif [[ "$FAIL_ON_FINDINGS" == "true" ]]; then
             result="✗ ${COUNT} findings"
