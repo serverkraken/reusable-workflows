@@ -55,3 +55,47 @@ observed[0]["app_id"] = 4
 assert compare(required, observed)["app_conflicts"] == required[:1]
 PY
 }
+
+@test "first failed step, binding decision, last job and retries are different milestones" {
+  python3 -B - <<'PY'
+import runpy
+tools = runpy.run_path("scripts/ci-timing.py")
+def t(n):
+    return f"2026-12-24T05:30:{n:02d}Z"
+def job(name, end, result="success"):
+    return dict(name=name, started_at=t(1), completed_at=t(end), conclusion=result)
+run = dict(html_url="link", head_sha="sha", created_at=t(0), updated_at=t(40), conclusion="failure",
+           referenced_workflows=[dict(path="serverkraken/reusable-workflows/.github/workflows/image-check.yml@v5",sha="resolved")])
+jobs=[job("scan",12,"failure"),job("gate",17,"failure"),job("cleanup",34),job("cancel",22,"cancelled")]
+jobs[0]["steps"]=[job("Trivy",5,"failure")]
+jobs[3]["started_at"]=None
+m=tools["measure"](run,jobs,{},["gate"])
+assert (m["first_failure_s"],m["decision_s"],m["last_job_s"],m["elapsed_s"]) == (5,17,34,40)
+assert m["not_started"] == m["cancelled_jobs"] == 1
+assert m["catalog"] == "resolved"
+assert tools["report"]([m])["failed_decision_s"]["median"] == 17
+jobs[1]["conclusion"]="success"
+for gates in ([],["gate","absent"],["cancel"]):
+    assert tools["measure"](run,jobs,{},gates)["decision_s"] is None
+assert tools["measure"](run,jobs,{},["cleanup","gate"])["decision_s"] == 34
+sample=dict(m,repo="a",workflow="ci",event="pull_request",phase="ready",scope="v1",cohort="before")
+assert len(tools["grouped"]([sample,dict(sample,catalog="other"),dict(sample,gates=["other"])])) == 3
+PY
+}
+
+@test "an intended app binding needs an observed successful producer and a matching rule" {
+  python3 -B - <<'PY'
+import runpy
+compare = runpy.run_path("scripts/adopter-checks.py")["compare"]
+rules = [dict(name="lab",app_id=1),dict(name="unbound",app_id=-1),dict(name="missing",app_id=1)]
+checks = [dict(name="lab",app_id=1,result="success"),dict(name="unbound",app_id=1,result="skipped"),
+          dict(name="image",app_id=1,result="success"),dict(name="wrong",app_id=2,result="success")]
+items = compare(rules,checks,dict.fromkeys(["lab","unbound","missing","image","wrong"],1))["expected"]
+by_name = {row["name"]:row for row in items}
+assert by_name["lab"]["bound"] and by_name["lab"]["passed"]
+assert by_name["unbound"]["required"] and not by_name["unbound"]["bound"] and not by_name["unbound"]["passed"]
+assert by_name["missing"]["bound"] and not by_name["missing"]["observed"]
+assert by_name["image"]["passed"] and not by_name["image"]["required"]
+assert not by_name["wrong"]["observed"] and by_name["wrong"]["observed_apps"] == [2]
+PY
+}

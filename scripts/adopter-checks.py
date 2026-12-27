@@ -12,7 +12,24 @@ def api(path):
     return pages
 
 
-def compare(required, checks):
+def expectations(required, checks, expected):
+    """Distinguish a required name from enforcement by the intended producer."""
+    results = []
+    for name, app in sorted(expected.items()):
+        observed = [c for c in checks if c["name"] == name]
+        matching = [c for c in observed if c["app_id"] == app]
+        bindings = [r for r in required if r["name"] == name]
+        results.append(dict(name=name, app_id=app,
+                            observed=bool(matching),
+                            observed_apps=[c["app_id"] for c in observed],
+                            conclusions=[c.get("result") for c in matching],
+                            passed=len(matching) == 1 and matching[0].get("result") == "success",
+                            required=bool(bindings),
+                            bound=any(r["app_id"] == app for r in bindings)))
+    return results
+
+
+def compare(required, checks, expected=None):
     observed = {}
     for job in checks:
         observed.setdefault(job["name"], set()).add(job["app_id"])
@@ -20,14 +37,15 @@ def compare(required, checks):
     conflicts = [r for r in required if r["name"] in observed and r["app_id"] not in (None, -1)
                  and None not in observed[r["name"]] and r["app_id"] not in observed[r["name"]]]
     overlaps = [n for n in names if len({r["app_id"] for r in required if r["name"] == n}) > 1]
-    return {"required_unobserved": sorted(names - observed.keys()),
+    return {"expected": expectations(required, checks, expected or {}),
+            "required_unobserved": sorted(names - observed.keys()),
             "observed_optional": sorted(observed.keys() - names),
             "app_unknown": sorted(k for k in names if None in observed.get(k, set())),
             "app_conflicts": conflicts, "multiple_bindings": sorted(overlaps),
             "no_required_checks": not required}
 
 
-def inventory(repo):
+def inventory(repo, expected=None):
     if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo):
         raise ValueError(f"invalid repo {repo}")
     root = "repos/" + repo
@@ -69,16 +87,29 @@ def inventory(repo):
                  for w in p["workflows"] if w["state"] == "active"]
     return dict(repository=repo, branch=branch, head=sha, required=required,
                 workflows=workflows, events=triggers, checks=checks,
-                rules=[r["type"] for r in rules], classic=classic, **compare(required, checks))
+                rules=[r["type"] for r in rules], classic=classic, **compare(required, checks, expected))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repositories", nargs="+")
+    parser.add_argument("--expect", action="append", default=[], metavar="REPO:APP_ID:CHECK",
+                        help="Expected check and producer, repeat per repository and check")
+    args = parser.parse_args()
+    policy = {}
+    for value in args.expect:
+        parts = value.split(":", 2)
+        if (len(parts) != 3 or parts[0] not in args.repositories or not parts[1].isascii()
+                or not parts[1].isdecimal() or int(parts[1]) <= 0 or not parts[2].strip()):
+            parser.error("expected REPO:APP_ID:CHECK for one of the selected repositories")
+        repo, app, check = parts
+        if check in policy.setdefault(repo, {}):
+            parser.error(f"duplicate expectation for {repo} {check}")
+        policy[repo][check] = int(app)
     failed = False
-    for name in parser.parse_args().repositories:
+    for name in args.repositories:
         try:
-            print(json.dumps(inventory(name)), flush=True)
+            print(json.dumps(inventory(name, policy.get(name))), flush=True)
         except (subprocess.CalledProcessError, KeyError, ValueError, TypeError) as error:
             failed = True
             print(json.dumps({"repository": name, "incomplete": str(error)}), flush=True)
