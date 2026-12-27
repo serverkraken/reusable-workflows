@@ -27,8 +27,8 @@
 #   outputs: samples_total, samples_failed, failure_reason
 #
 # Fork-PRs: der Job laeuft auf eigenen Runnern und fuehrt Aufrufer-Code
-# (Parser/Szenarien/Proben) aus. Der Aufrufer schliesst Fork-PRs am Job aus:
-#   if: github.event_name != 'pull_request' ||
+# (Parser/Szenarien/Proben) aus. Atom und Aufrufer schliessen Fork-PRs aus:
+#   if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') ||
 #       github.event.pull_request.head.repo.full_name == github.repository
 name: crowdsec-test
 on:
@@ -104,6 +104,9 @@ concurrency:
 
 jobs:
   test:
+    if: >-
+      (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     outputs:
@@ -176,7 +179,8 @@ jobs:
           LOG_TYPE: ${{ inputs.log_type }}
           IMAGE: ${{ inputs.crowdsec_image }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
+          export LC_ALL=C
           reject() {
             echo "failure_reason=$1" >> "$GITHUB_OUTPUT"
             echo "::error::$2" >&2
@@ -265,14 +269,19 @@ jobs:
               printf '%s|%s|%s|%s\n' "$name" "crowdsec failed" "-" "-" >> "$results"
               continue
             fi
-            expected="$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SAMPLES_DIR}/${name}.expect" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u || true)"
-            fired="$(grep -v '^$' "${out_dir}/${name}.fired" || true)"
+            expected="$(tr -d '\r' < "${SAMPLES_DIR}/${name}.expect" |
+              sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^#/d; /^$/d' | sort -u)" ||
+              reject crowdsec_failed "sample ${name}: cannot read or sort expected scenarios"
+            fired="$(sed '/^$/d' "${out_dir}/${name}.fired")" ||
+              reject crowdsec_failed "sample ${name}: cannot read fired scenarios"
             if [[ "$expected" == "$fired" ]]; then
               printf '%s|%s|%s|%s\n' "$name" "ok" "${fired//$'\n'/, }" "${expected//$'\n'/, }" >> "$results"
             else
               failed=$((failed + 1))
-              missing="$(comm -13 <(printf '%s\n' "$fired") <(printf '%s\n' "$expected") | grep -v '^$' || true)"
-              unexpected="$(comm -23 <(printf '%s\n' "$fired") <(printf '%s\n' "$expected") | grep -v '^$' || true)"
+              missing="$(comm -13 <(printf '%s\n' "$fired") <(printf '%s\n' "$expected") | sed '/^$/d')" ||
+                reject crowdsec_failed "sample ${name}: cannot compare missing scenarios"
+              unexpected="$(comm -23 <(printf '%s\n' "$fired") <(printf '%s\n' "$expected") | sed '/^$/d')" ||
+                reject crowdsec_failed "sample ${name}: cannot compare unexpected scenarios"
               echo "::error::sample ${name}: expected [${expected//$'\n'/, }], fired [${fired//$'\n'/, }]; did not fire: [${missing//$'\n'/, }]; unexpected: [${unexpected//$'\n'/, }]" >&2
               printf '%s|%s|%s|%s\n' "$name" "mismatch" "${fired//$'\n'/, }" "${expected//$'\n'/, }" >> "$results"
             fi

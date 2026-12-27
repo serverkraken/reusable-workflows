@@ -79,12 +79,14 @@ Spielt Beispiel-Logs durch die CrowdSec-Parser und -Szenarien des Aufrufers und 
 
 Der Standard-Runner ist `["self-hosted","low-performance"]` (nie `["self-hosted","Linux"]` allein, das trifft auch ARM-Runner). Das Image wird per Tag und Digest gepinnt; Den Katalog-Default pflegt Renovate über den Marker am Input (Tag und Digest ziehen gemeinsam nach); einen überschriebenen Wert pflegt der Aufrufer selbst.
 
-**Fork-PRs führen Aufrufer-Code auf eigenen Runnern aus.** Der Aufrufer schließt sie am Job aus:
+Das Atom schließt Fork-PRs vor der Runner-Zuweisung aus. Ein übersprungener Job liefert keinen Prüfnachweis. Auch der Aufrufer grenzt den Job auf interne PRs ein.
 
 ```yaml
 jobs:
   crowdsec:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') ||
+      github.event.pull_request.head.repo.full_name == github.repository
     uses: serverkraken/reusable-workflows/.github/workflows/crowdsec-test.yml@v5
     with:
       config_dir: deploy/crowdsec        # parsers/<stage>/*.yaml, scenarios/*.yaml
