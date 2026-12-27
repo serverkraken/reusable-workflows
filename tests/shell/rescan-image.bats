@@ -1,0 +1,73 @@
+#!/usr/bin/env bats
+
+setup() {
+  export ROOT="$BATS_TEST_DIRNAME/../.." RUNNER_TEMP="$BATS_TEST_TMPDIR"
+  cd "$RUNNER_TEMP"
+  export PATH="$PWD:$PATH" GH_REPO=org/demo DEFAULT_BRANCH=main GITHUB_SHA=sha
+  export GITHUB_STEP_SUMMARY=summary GITHUB_SERVER_URL=https://github.com GITHUB_RUN_ID=123
+  export EXPECTED=linux/amd64,linux/arm64 ACTUAL=linux/amd64,linux/arm64 RESULT=success COUNT=0
+  export REF="ghcr.io/org/demo@sha256:$(printf '%064d' 1)"
+  export SCANNED="$REF"
+  mkdir scripts
+  cp "$ROOT"/scripts/report-regression.sh scripts/
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/rescan-image.yml" decision > decision
+  cat > gh <<'GH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  'api repos/org/demo/git/ref/heads/main') echo "${CURRENT:-sha}" ;;
+  'api repos/org/demo/actions/runs/123') echo '{"run_attempt":2,"conclusion":"success","status":"completed"}' ;;
+  'issue list') echo "${ISSUES:-[]}" ;;
+  'api repos/org/demo/labels/ci-nightly') exit 0 ;;
+  'issue '*) echo "$*" >> issued ;;
+  *) exit 92 ;;
+esac
+GH
+  chmod +x gh
+}
+
+@test "pin lookup reads a consumer digest and rejects ambiguous, missing and floating references" {
+  repo=ghcr.io/org/demo
+  target="$repo:v1.2.3@${REF#*@}"
+  for line in "ARG BASE_IMAGE=$target" "FROM $target AS build" "  image: \"$target\""; do
+    run python3 "$ROOT/scripts/pinned-image.py" "$repo" <<< "$line"
+    [ "$status" -eq 0 ] && [ "$output" = "$REF" ]
+  done
+  for line in "# image: $target" "image: $repo:latest" "FROM $target-extra" "image: other" \
+              "$(printf 'FROM %s\nFROM %s@sha256:%064d\n' "$target" "$repo" 2)"; do
+    run python3 "$ROOT/scripts/pinned-image.py" "$repo" <<< "$line"
+    [ "$status" -ne 0 ]
+  done
+}
+
+@test "incomplete, superseded or failed scans can never close a finding" {
+  export ISSUES='[{"number":9,"title":"CI auf main · Trivy ghcr.io/org/demo"}]'
+  for invalid in RESULT=failure RESULT=skipped RESULT=cancelled COUNT='' COUNT=unknown ACTUAL=linux/amd64 SCANNED=other CURRENT=new; do
+    run env "$invalid" bash decision
+    [ "$status" -ne 0 ]
+    [ ! -e issued ]
+  done
+  bash decision
+  grep -F 'issue close 9' issued
+}
+
+@test "findings open or update the same image issue and fail the run" {
+  COUNT=1 run bash decision
+  [ "$status" -ne 0 ]
+  grep -F 'issue create' issued
+  export ISSUES='[{"number":9,"title":"CI auf main · Trivy ghcr.io/org/demo"}]'
+  COUNT=3 run bash decision
+  [ "$status" -ne 0 ]
+  grep -F 'issue comment 9' issued
+  grep -F "$REF" issued
+}
+
+@test "main workflow regression tracking ignores older attempts and only accepts this branch head" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/report-main.yml" track > track
+  export CHECK_NAME=ci SHA=sha RUN=123 ATTEMPT=2 RUN_URL=run
+  export ISSUES='[{"number":3,"title":"CI auf main · ci"}]'
+  CURRENT=new bash track
+  ATTEMPT=1 bash track
+  [ ! -e issued ]
+  bash track
+  grep -F 'issue close 3' issued
+}

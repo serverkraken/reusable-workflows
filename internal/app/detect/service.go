@@ -220,6 +220,16 @@ func (s Service) Detect(ctx context.Context, req Request) (Result, error) {
 	}
 
 	ciSpec := ciSpecFrom(man, hasManifest)
+	if ciSpec != nil && ciSpec.ImageLab {
+		if len(components) != 1 || components[0].Path != "." || len(components[0].Dockerfiles) != 1 ||
+			!components[0].Dockerfiles[0].ReleaseEligible || components[0].Dockerfiles[0].Path != "Dockerfile" {
+			return Result{}, errors.New("ci.image_lab requires a single release Dockerfile at repository root")
+		}
+		file, statErr := os.Lstat(filepath.Join(req.RepoPath, ".github", "workflows", "checks.yml"))
+		if statErr != nil || !file.Mode().IsRegular() {
+			return Result{}, errors.New("ci.image_lab requires a regular .github/workflows/checks.yml")
+		}
+	}
 	profile := domain.Profile{
 		SchemaVersion:  1,
 		TargetRepo:     req.TargetRepo,

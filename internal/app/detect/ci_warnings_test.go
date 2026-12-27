@@ -255,3 +255,33 @@ func TestCIWarnings(t *testing.T) {
 		})
 	}
 }
+
+func TestImageLabRequiresOneReleaseAndKeptSource(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, contents string) {
+		t.Helper()
+		full := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".github/onboard.yml", "schema: 1\nworkflows:\n  keep:\n    - checks.yml\nci:\n  atoms: []\n  image_lab: true\n")
+	write("package.json", `{"name":"lab","version":"1.0.0"}`)
+	detect := func() (Result, error) {
+		return (Service{}).Detect(context.Background(), Request{RepoPath: dir})
+	}
+	if _, err := detect(); err == nil || !strings.Contains(err.Error(), "single release Dockerfile") {
+		t.Fatalf("no release image: %v", err)
+	}
+	write("Dockerfile", "FROM scratch\n")
+	if _, err := detect(); err == nil || !strings.Contains(err.Error(), "checks.yml") {
+		t.Fatalf("missing workflow: %v", err)
+	}
+	write(".github/workflows/checks.yml", "on: workflow_call\n")
+	if result, err := detect(); err != nil || !result.Profile.CI.ImageLab {
+		t.Fatalf("real workflow: %v", err)
+	}
+}

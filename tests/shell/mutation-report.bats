@@ -3,7 +3,7 @@
 @test "weekly mutations are advisory, survivors are tasks and malformed results fail" {
   export RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
   file=.github/workflows/weekly-mutation.yml
-  yq -o=json '.on' "$file" | jq -e 'keys == ["schedule","workflow_dispatch"]'
+  yq -o=json '.on' "$file" | jq -e 'keys == ["schedule","workflow_call","workflow_dispatch"]'
   python3 tests/shell/lib/extract-run-body.py "$file" checklist > "$RUNNER_TEMP/check"
   echo '{"schema_version":1,"files":[{"mutations":[{"status":"KILLED","id":"a"},{"status":"LIVED","id":"b"}]}]}' > "$RUNNER_TEMP/mutation.json"
   bash "$RUNNER_TEMP/check"

@@ -460,6 +460,9 @@ func decode(root *Node) (*Manifest, error) {
 		if m.CI, err = decodeCI(n); err != nil {
 			return nil, err
 		}
+		if m.CI.ImageLab && (m.Workflows == nil || !contains(m.Workflows.Keep, "checks.yml")) {
+			return nil, fmt.Errorf("line %d: ci.image_lab requires checks.yml in workflows.keep", n.Line)
+		}
 	}
 	return m, nil
 }

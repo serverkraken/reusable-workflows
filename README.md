@@ -119,6 +119,9 @@ jobs:
 | `docker-build.yml`           | Multi-Arch-Build + Cosign + Attestation + SBOM                 |
 | `docker-promote.yml`         | Geprüfte Image-Digests mit Versions-Tag und latest versehen |
 | `verified-release-ref.yml` | Release-Tag und zugehörigen Hauptbranch-Lauf vor dem Nachliefern von Assets prüfen |
+| `report-main.yml` | Fehler des aktuellen Hauptbranch-Laufs in einem fortlaufenden Issue verfolgen |
+| `rescan-image.yml` | Tatsächlich im Verbraucher-Repo gepinnte Image-Digests regelmäßig nachprüfen |
+| `weekly-mutation.yml` | Go-Mutationen mit wöchentlichem Bericht prüfen |
 | `image-check.yml` | Betroffene Images lokal bauen und je Plattform mit Trivy prüfen |
 | `image-ci.yml`               | Umfang für Image-PRs prüfen und gescannte Digests gemeinsam melden |
 | `docker-build-multi.yml`     | Matrix über mehrere Dockerfiles pro Repo                       |

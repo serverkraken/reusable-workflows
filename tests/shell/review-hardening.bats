@@ -312,7 +312,12 @@ assert set(gate["needs"]) == {"select", "verify"}
 assert gate["if"] == "!cancelled()"
 assert "contains(needs.*.result, 'cancelled') && 'cancelled'" in gate["name"]
 assert "draft' ||" in gate["name"] and gate["name"].endswith("'required' }}")
-assert all("uses" not in step for step in gate["steps"])
+actions = [s for s in gate["steps"] if "uses" in s]
+assert len(actions) == 1 and actions[0]["uses"].startswith("actions/download-artifact@")
+assert "needs.verify.result != 'skipped'" in actions[0]["if"]
+assert "!cancelled()" in actions[0]["if"] and actions[0]["continue-on-error"]
+upload, = [s for s in jobs["verify"]["steps"] if s.get("uses","").startswith("actions/upload-artifact@")]
+assert upload["with"]["path"] == "${{ runner.temp }}/platform.json" and upload["with"]["retention-days"] == 1
 PY
 }
 
@@ -492,4 +497,26 @@ PY
   BUILD=failure SCAN=skipped SCAN_TIME= GITHUB_STEP_SUMMARY=failed bash report
   ! grep -F 'check.tar' failed
   grep -F '| Trivy | skipped |' failed
+}
+
+@test "decision merges measured platform reports and excludes other attempts, sources and injected content" {
+  for step in platform_report decision; do
+    python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/image-check.yml" "$step" > "$step"
+  done
+  export NAME=web PLATFORM=linux/arm64 HEAD=abc SOURCE=def BUILD=success SCAN=failure
+  export BUILD_TIME=13 SCAN_TIME=0 GITHUB_STEP_SUMMARY=summary CHECK_ID=42
+  export GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=org/repo GITHUB_RUN_ID=123
+  export ATTEMPT=2 DRAFT=false SELECT=skipped VERIFY=failure FAILURE_JOB=42 DECISION=failure REQUESTED='[{"name":"web"}]'
+  mkdir -p image-reports/image-report-{1-10,2-42,2-99,2-33}
+  touch check.tar
+  jq -n '{"containerimage.digest":("sha256:"+("a"*64))}' > local-build.json
+  bash platform_report
+  cp platform.json image-reports/image-report-2-42/
+  jq '.job="10"' platform.json > image-reports/image-report-1-10/platform.json
+  jq '.job="99"|.source="other"' platform.json > image-reports/image-report-2-99/platform.json
+  jq '.job="33"|.bt="bad\n# fake"' platform.json > image-reports/image-report-2-33/platform.json
+  GITHUB_STEP_SUMMARY=combined bash decision
+  grep -F 'web | linux/arm64 | success · 13s | failure · 0s | sha256:aaa' combined
+  grep -F 'image-report-2-42](https://github.com/org/repo/actions/runs/123/job/42)' combined
+  ! grep -Eq 'fake|image-report-1-10|image-report-2-99|image-report-2-33' combined
 }

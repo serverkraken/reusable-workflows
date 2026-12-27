@@ -1,5 +1,6 @@
 name: weekly-mutation
 on:
+  workflow_call:
   schedule:
     - cron: '37 1 * * 0'
   workflow_dispatch:
@@ -10,10 +11,13 @@ permissions:
 concurrency:
   group: weekly-mutation-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   mutation:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -59,7 +63,9 @@ jobs:
 
   report:
     needs: mutation
-    if: always() && github.ref == 'refs/heads/main'
+    if: >-
+      !cancelled() && (needs.mutation.result == 'success' || needs.mutation.result == 'failure') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -73,6 +79,8 @@ jobs:
           RESULT: ${{ needs.mutation.result }}
         run: |
           set -euo pipefail
+          echo "## weekly-mutation" >> "$GITHUB_STEP_SUMMARY"
+          echo "Weekly test execution · $RESULT" >> "$GITHUB_STEP_SUMMARY"
           title="Mutationstests $(date -u +%G-W%V)"
           printf '[Lauf](%s/%s/actions/runs/%s) · %s · %s\n\n' \
             "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$RESULT" > report.md
@@ -82,7 +90,7 @@ jobs:
           fi
           gh label list --limit 500 --json name --jq '.[].name' > labels
           if ! awk '$0=="mutation"{seen=1} END{exit !seen}' labels; then gh label create mutation --color 9E6A03; fi
-          issue=$(gh issue list --state all --label mutation --limit 20 --json title,number |
+          issue=$(gh issue list --state open --label mutation --limit 20 --json title,number |
             jq -r --arg title "$title" 'map(select(.title == $title))[0].number // empty')
           if [[ -z "$issue" ]]; then
             gh issue create --label mutation --title "$title" --body-file report.md
