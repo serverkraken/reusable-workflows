@@ -219,6 +219,7 @@ jobs:
       contents: read
     outputs:
       day: ${{ steps.resolve.outputs.day }}
+      started: ${{ steps.resolve.outputs.started }}
       tag: ${{ steps.resolve.outputs.tag }}
       publish_tag: ${{ steps.resolve.outputs.publish_tag }}
       moving_tag: ${{ steps.resolve.outputs.moving_tag }}
@@ -410,6 +411,7 @@ jobs:
           {
             echo "day=$(date -u +%F)"
             echo "tag=$TAG"
+            echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "publish_tag=$PUBLISH_TAG"
             echo "moving_tag=$PRE_MOVING"
             echo "image_name=$IMG"
@@ -664,7 +666,7 @@ jobs:
           cache-to: type=gha,mode=max,ignore-error=true,scope=build-${{ steps.suffix.outputs.value }}-${{ matrix.arch }}
 
       - name: Resolve the platform manifest below any BuildKit attestation index
-        if: inputs.sbom
+        if: inputs.sbom || inputs.defer_publication
         id: child
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
@@ -727,12 +729,16 @@ jobs:
           CHILD: ${{ steps.child.outputs.digest }}
           PLATFORM: ${{ matrix.platform }}
           SBOM: ${{ inputs.sbom }}
+          DEFER: ${{ inputs.defer_publication }}
           RECEIPT: ${{ steps.upload-spdx.outputs.artifact-id }}
         run: |
           set -euo pipefail
           [[ "$INDEX" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ "$SBOM" == true || "${DEFER:-false}" == true ]]; then
+            [[ "$CHILD" =~ ^sha256:[0-9a-f]{64}$ ]]
+          fi
           if [[ "$SBOM" == true ]]; then
-            [[ "$CHILD" =~ ^sha256:[0-9a-f]{64}$ && "$RECEIPT" =~ ^[1-9][0-9]*$ ]]
+            [[ "$RECEIPT" =~ ^[1-9][0-9]*$ ]]
           fi
           mkdir "$RUNNER_TEMP/digests"
           printf '%s %s %s\n' "$PLATFORM" "$CHILD" "$RECEIPT" > "$RUNNER_TEMP/digests/${INDEX#sha256:}"
@@ -770,6 +776,8 @@ jobs:
       digest_ref: ${{ steps.compose.outputs.digest_ref }}
       moving_ref: ${{ steps.compose.outputs.moving_ref }}
       digest: ${{ steps.merge_step.outputs.digest }}
+      runtime: ${{ steps.verify-index.outputs.runtime }}
+      merge_attempt: ${{ steps.merge_step.outputs.attempt }}
       # Fuer `sign`: der gebaute Commit.
       source_sha: ${{ steps.source.outputs.sha }}
     steps:
@@ -908,10 +916,12 @@ jobs:
           EXPECTED: ${{ needs.version.outputs.built_platforms }}
           ARTIFACT: ${{ needs.version.outputs.digest_artifact }}
           SBOM: ${{ inputs.sbom }}
+          DEFER: ${{ inputs.defer_publication }}
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/digests"
           : > "$RUNNER_TEMP/sbom-map"
+          : > "$RUNNER_TEMP/runtime.jsonl"
           [[ "$EXPECTED" =~ ^linux/(amd64(,linux/arm64)?|arm64)$ ]]
           IFS=, read -ra platforms <<< "$EXPECTED"
           files=("$RUNNER_TEMP"/evidence/*/*)
@@ -928,8 +938,13 @@ jobs:
             [[ ${#record[@]} == 1 ]]
             read -r actual digest receipt extra <<< "${record[0]}"
             [[ "$actual" == "$platform" && -z "$extra" ]]
+            if [[ "$SBOM" == true || "${DEFER:-false}" == true ]]; then
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+              jq -nc --arg platform "$platform" --arg digest "$digest" \
+                '{platform:$platform,digest:$digest}' >> "$RUNNER_TEMP/runtime.jsonl"
+            fi
             if [[ "$SBOM" == true ]]; then
-              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$receipt" =~ ^[1-9][0-9]*$ ]]
+              [[ "$receipt" =~ ^[1-9][0-9]*$ ]]
               [[ "$receipts" != *",$receipt,"* ]]
               receipts+="$receipt,"
               echo "- sbom-spdx-$arch-$ARTIFACT · $digest · artifact $receipt" >> "$RUNNER_TEMP/sbom-map"
@@ -990,6 +1005,44 @@ jobs:
             sleep $(( attempt * 2 ))
           done
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "attempt=${GITHUB_RUN_ATTEMPT:-}" >> "$GITHUB_OUTPUT"
+
+      - name: Match the published index to the platform build receipts
+        id: verify-index
+        if: inputs.defer_publication || inputs.sbom
+        env:
+          IMG: ghcr.io/${{ needs.version.outputs.image_name }}
+          DIGEST: ${{ steps.merge_step.outputs.digest }}
+          EXPECTED: ${{ needs.version.outputs.built_platforms }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          # Only a BuildKit attestation linked to a known child is metadata.
+          # Compare sorted arrays, not sets: duplicates must fail as well.
+          docker buildx imagetools inspect --raw "$IMG@$DIGEST" |
+            jq -se --slurpfile expected "$RUNNER_TEMP/runtime.jsonl" --arg platforms "$EXPECTED" --arg digest "$DIGEST" '
+              def runtime:
+                if .platform.os == "unknown" and .platform.architecture == "unknown" and
+                   .annotations["vnd.docker.reference.type"] == "attestation-manifest" and
+                   (.annotations["vnd.docker.reference.digest"] as $d | any($expected[]; .digest == $d))
+                then empty
+                elif (.platform.variant // "") == "" or
+                     (.platform.architecture == "arm64" and .platform.variant == "v8")
+                then {platform:(.platform.os + "/" + .platform.architecture),digest}
+                else error("unexpected architecture variant") end;
+              length == 1 and ($expected | length > 0) and
+              ($expected | map(.platform) | join(",")) == $platforms and
+              ($expected | map(.digest) | unique | length) == ($expected | length) and
+              (.[0] | .schemaVersion == 2 and
+                (if has("manifests") then ([.manifests[] | runtime] | sort_by(.platform)) == $expected
+                 else (.config.digest != null and ($expected|length) == 1 and $expected[0].digest == $digest)
+                 end))
+            ' >/dev/null || {
+              echo "::error::Registry manifest does not match the platform receipts for $IMG@$DIGEST"
+              exit 1
+            }
+          echo "runtime=$(jq -sc . "$RUNNER_TEMP/runtime.jsonl")" >> "$GITHUB_OUTPUT"
+          echo "- Verified runtime digests for $EXPECTED at $DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record staged digest for matrix consumers
         if: inputs.defer_publication
@@ -1199,41 +1252,50 @@ jobs:
           # "Resolve the commit that was actually built".
           REF: ${{ inputs.ref || github.ref }}
           SHA: ${{ needs.merge.outputs.source_sha }}
-          RUN_ID: ${{ github.run_id }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          CATALOG_SHA: ${{ inputs.catalog_ref || job.workflow_sha }}
+          STARTED: ${{ needs.version.outputs.started }}
+          MERGE_ATTEMPT: ${{ needs.merge.outputs.merge_attempt }}
+          RUNTIME: ${{ needs.merge.outputs.runtime }}
+          PLATFORMS: ${{ needs.version.outputs.built_platforms }}
+          TAG: ${{ needs.version.outputs.tag }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          CONTEXT: ${{ inputs.context }}
+          DEFER: ${{ inputs.defer_publication }}
+          SBOM: ${{ inputs.sbom }}
         run: |
           set -euo pipefail
-          BUILD_STARTED="$(date -u -Iseconds)"
-          cat > predicate.json <<EOF
-          {
-            "buildType": "https://github.com/actions/runner/buildTypes/workflow/v1",
-            "builder": {
-              "id": "https://github.com/serverkraken/reusable-workflows/.github/workflows/docker-build.yml"
-            },
-            "invocation": {
-              "configSource": {
-                "uri": "git+https://github.com/${REPO}@${REF}",
-                "digest": {"sha1": "${SHA}"},
-                "entryPoint": ".github/workflows/docker-build.yml"
-              },
-              "parameters": {},
-              "environment": {}
-            },
-            "metadata": {
-              "buildInvocationId": "${REPO}/actions/runs/${RUN_ID}",
-              "buildStartedOn": "${BUILD_STARTED}",
-              "completeness": {"parameters": true, "environment": false, "materials": false},
-              "reproducible": false
-            },
-            "materials": [
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$CATALOG_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$MERGE_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          if [[ "$DEFER" == true || "$SBOM" == true ]]; then
+            jq -e --arg platforms "$PLATFORMS" '
+              (map(.platform) | join(",")) == $platforms and
+              all(.[]; .digest | test("^sha256:[0-9a-f]{64}$"))
+            ' <<< "$RUNTIME" >/dev/null
+          fi
+          # Never serialize the job environment, build args or secret names.
+          # Unresolved base images and private inputs preclude automatic reuse.
+          jq -n --arg uri "git+https://github.com/$REPO@$REF" \
+            --arg sha "$SHA" --arg started "$STARTED" --arg tag "$TAG" \
+            --arg workflow "$WORKFLOW_SHA" --arg catalog "$CATALOG_SHA" \
+            --arg dockerfile "$DOCKERFILE" --arg context "$CONTEXT" \
+            --arg platforms "$PLATFORMS" --argjson runtime "${RUNTIME:-[]}" \
+            --arg run "$REPO/actions/runs/$GITHUB_RUN_ID" \
+            --argjson mergeAttempt "$MERGE_ATTEMPT" --argjson signingAttempt "$GITHUB_RUN_ATTEMPT" '
+              {uri:$uri,digest:{sha1:$sha}} as $source |
               {
-                "uri": "git+https://github.com/${REPO}@${REF}",
-                "digest": {"sha1": "${SHA}"}
-              }
-            ]
-          }
-          EOF
-          # Defensive: ensure variable expansion produced well-formed JSON.
-          jq empty predicate.json
+                buildType:"https://github.com/actions/runner/buildTypes/workflow/v1",
+                builder:{id:"https://github.com/serverkraken/reusable-workflows/.github/workflows/docker-build.yml"},
+                invocation:{
+                  configSource:($source + {entryPoint:".github/workflows/docker-build.yml"}),
+                  parameters:{tag:$tag,dockerfile:$dockerfile,context:$context,platforms:$platforms},
+                  environment:{workflowSha:$workflow,catalogSha:$catalog,mergeAttempt:$mergeAttempt,
+                    signingAttempt:$signingAttempt,runtimeManifests:$runtime}
+                },
+                metadata:{buildInvocationId:$run,buildStartedOn:$started,
+                  completeness:{parameters:false,environment:false,materials:false},reproducible:false},
+                materials:[$source]
+              }' > predicate.json
           cosign attest --yes --type slsaprovenance \
             --predicate predicate.json "${IMG}@${DIGEST}"
 
