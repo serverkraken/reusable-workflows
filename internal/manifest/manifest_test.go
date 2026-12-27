@@ -998,6 +998,7 @@ func TestValidateCron(t *testing.T) {
 		"5,20,35,50 * * * *", // Zahlenliste
 		"0 9-17 * * 1-5",     // Zahlenspanne
 		"0 */6 1-15 * *",     // Spanne plus Schritt
+		"0 1-1 * JAN MON/1",
 	}
 	for _, expr := range good {
 		if err := validateCron(expr); err != nil {
@@ -1017,6 +1018,11 @@ func TestValidateCron(t *testing.T) {
 		"*/0 * * * *":     "step",
 		"30-10 * * * *":   "starts above its end",
 		"0 3 * * MON-XYZ": "day-of-week",
+		"0 3 * * MON-":    "field 5 (day-of-week)",
+		"0 3 * * 2-/1":    "field 5 (day-of-week)",
+		"/2 3 * * *":      "empty value",
+		"-2 3 * * *":      "empty value",
+		"bad 3 * * *":     "is not a number",
 	}
 	for expr, want := range bad {
 		err := validateCron(expr)
@@ -1180,12 +1186,13 @@ func TestParseManifestE2EScriptAcceptsRealPaths(t *testing.T) {
 // bisher durch Parse() und damit durch die Verdrahtung.
 func TestParseManifestE2EScheduleIsSemanticallyValidated(t *testing.T) {
 	for name, expr := range map[string]string{
-		"minute 61":    "61 25 32 13 8",
-		"stunde 25":    "0 25 * * *",
-		"tag 32":       "0 3 32 * *",
-		"monat 13":     "0 3 * 13 *",
-		"wochentag 8":  "0 3 * * 8",
-		"schritt null": "*/0 3 * * *",
+		"minute 61":     "61 25 32 13 8",
+		"stunde 25":     "0 25 * * *",
+		"tag 32":        "0 3 32 * *",
+		"monat 13":      "0 3 * 13 *",
+		"wochentag 8":   "0 3 * * 8",
+		"schritt null":  "*/0 3 * * *",
+		"offene Spanne": "0 3 * * MON-",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte("schema: 1\nworkflows:\n  e2e:\n    script: t/e.sh\n    schedule: '" + expr + "'\n"))
@@ -1307,10 +1314,39 @@ func TestPythonOptions(t *testing.T) {
 	if c.CoverageSource != "app" || c.TestTimeoutMinutes != 45 || c.CoverageThreshold == nil || *c.CoverageThreshold != 0 {
 		t.Fatalf("%+v", c)
 	}
-	for _, bad := range []string{"coverage_source: ../lib", "coverage_source: /app", "coverage_threshold: 101", "test_timeout_minutes: 0", "test_timeout_minutes: 361"} {
+	for _, timeout := range []int{1, 360} {
+		src := prefix + fmt.Sprintf("coverage_threshold: 100\n    test_timeout_minutes: %d\n", timeout)
+		got, err := Parse([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		component := got.Components[0]
+		if component.TestTimeoutMinutes != timeout || component.CoverageThreshold == nil || *component.CoverageThreshold != 100 {
+			t.Errorf("timeout %d, component %+v", timeout, component)
+		}
+	}
+	for _, bad := range []string{
+		"coverage_source: ../lib", "coverage_source: /app", "coverage_source: app,tests",
+		"coverage_threshold: 101", "coverage_threshold: -1", "coverage_threshold: all",
+		"test_timeout_minutes: 0", "test_timeout_minutes: 361",
+	} {
 		if _, err := Parse([]byte(prefix + bad + "\n")); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+}
+
+func TestIntegrationTaskMustDifferFromEffectiveMiseTask(t *testing.T) {
+	const base = ciHead + "  atoms: []\n  coverage_threshold: 100\n  integration_task: ci\n"
+	if _, err := Parse([]byte(base)); err == nil || !strings.Contains(err.Error(), "ci.integration_task") {
+		t.Fatalf("implicit ci task duplicated, got %v", err)
+	}
+	m, err := Parse([]byte(base + "  mise_task: fast\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.CI.IntegrationTask != "ci" || m.CI.MiseTask != "fast" || m.CI.CoverageThreshold == nil || *m.CI.CoverageThreshold != 100 {
+		t.Fatalf("distinct tasks or full coverage lost: %+v", m.CI)
 	}
 }
 
