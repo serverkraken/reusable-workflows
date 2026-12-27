@@ -6,7 +6,7 @@
 
 [![validate](https://github.com/serverkraken/reusable-workflows/actions/workflows/validate.yml/badge.svg)](https://github.com/serverkraken/reusable-workflows/actions/workflows/validate.yml)
 [![catalog-release](https://github.com/serverkraken/reusable-workflows/actions/workflows/catalog-release.yml/badge.svg)](https://github.com/serverkraken/reusable-workflows/actions/workflows/catalog-release.yml)
-[![failure-paths-nightly](https://github.com/serverkraken/reusable-workflows/actions/workflows/failure-paths-nightly.yml/badge.svg)](https://github.com/serverkraken/reusable-workflows/actions/workflows/failure-paths-nightly.yml)
+[![nightly-report](https://github.com/serverkraken/reusable-workflows/actions/workflows/nightly-report.yml/badge.svg)](https://github.com/serverkraken/reusable-workflows/actions/workflows/nightly-report.yml)
 ![go](docs/badges/go.svg)
 ![license](docs/badges/license.svg)
 
@@ -242,7 +242,11 @@ bis zur Bereit-Markierung ausstehend. Die vollständige Regression läuft auf
 `main`. Einzelheiten zur Prüfung des Release-Commits stehen im
 [Betriebshandbuch](docs/operations.md#catalog-release-gate).
 
-Die Self-CI besteht aus vier Schichten: `validate` (actionlint + yamllint + Konventions-Gates), `self-ci` (jedes Inspektions-Atom gegen Fixtures), `integration` (Build-/Release-Atome end-to-end) und `failure-paths-nightly` (die designten Rot-Fälle, nächtlich, damit der PR-Check grün bleibt). Commits folgen [Conventional Commits](https://www.conventionalcommits.org/); alle Actions sind auf SHA-Digests gepinnt (Renovate pflegt die Pins). Details in [CONTRIBUTING.md](CONTRIBUTING.md).
+Im PR prüfen `validate` die Syntax und Konventionen, `self-ci` die Inspektions-Atome an Testdaten und `integration` den vollständigen Build- und Release-Ablauf.
+
+Der [Nachtlauf](https://github.com/serverkraken/reusable-workflows/actions/workflows/failure-paths-nightly.yml) löst gezielt Fehler aus. Das Badge `nightly-report` zeigt die getrennte Auswertung der Kontrolljobs auf `main`. Der Bericht verlinkt den geprüften Versuch und zählt fehlgeschlagene Testjobs und Probleme mit den Kontrollen getrennt. Bei einer Teilwiederholung können alte Ergebnisse übernommen worden sein. Für einen vollständigen Nachweis deshalb den ganzen Nachtlauf wiederholen.
+
+Commits folgen [Conventional Commits](https://www.conventionalcommits.org/). Alle Actions sind auf SHA-Digests gepinnt. Renovate pflegt die Pins. Details stehen in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Abhängigkeiten zu anderen Repos
 

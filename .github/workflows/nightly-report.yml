@@ -1,0 +1,44 @@
+name: nightly-report
+on:
+  workflow_run:
+    workflows: [failure-paths-nightly]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  assertions:
+    if: >-
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/failure-paths-nightly.yml' &&
+      (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only execute code from the trusted default branch. The source run
+      # supplies a workflow definition as data, never scripts or artifacts.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Check the controls from exactly this nightly attempt
+        id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          STARTED: ${{ github.event.workflow_run.run_started_at }}
+          SOURCE: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$ATTEMPT" =~ ^[1-9][0-9]*$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          echo "[$SOURCE · attempt $ATTEMPT]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT)" >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/failure-paths-nightly.yml?ref=$SOURCE" \
+            -H 'Accept: application/vnd.github.raw+json' | yq -o=json '.jobs | keys' > "$RUNNER_TEMP/expected.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            > "$RUNNER_TEMP/jobs.json"
+          python3 scripts/nightly-report.py "$RUNNER_TEMP/expected.json" "$RUNNER_TEMP/jobs.json" >> "$GITHUB_STEP_SUMMARY"
