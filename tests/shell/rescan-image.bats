@@ -71,3 +71,27 @@ GH
   bash track
   grep -F 'issue close 3' issued
 }
+
+@test "all deployed consumers must independently resolve the same digest" {
+  cp "$ROOT/scripts/pinned-image.py" scripts/
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/rescan-image.yml" resolve > resolve
+  export IMAGE=ghcr.io/org/demo GITHUB_REPOSITORY=org/demo GITHUB_OUTPUT=out PLATFORMS=linux/amd64
+  export SOURCE=$'check.yaml\nfull.yaml'
+  cat > gh <<'GH'
+#!/usr/bin/env bash
+case "$4" in
+  repos/org/demo/contents/check.yaml?ref=sha) echo "image: $REF" ;;
+  repos/org/demo/contents/full.yaml?ref=sha) echo "image: $SCANNED" ;;
+  *) exit 92 ;;
+esac
+GH
+  bash resolve
+  [ "$(cat out)" = "ref=$REF" ]
+  : > out
+  export SCANNED="$IMAGE@sha256:$(printf '%064d' 2)"
+  run bash resolve
+  [ "$status" -ne 0 ]
+  [ ! -s out ]
+  SOURCE='' run bash resolve
+  [ "$status" -ne 0 ]
+}
