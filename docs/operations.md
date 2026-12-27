@@ -1022,6 +1022,16 @@ Semantics:
   `test-rust`, `lint-helm`, `lint-flutter`, `test-flutter`, `lint-shell`. A name applies
   to every component of the repo, and an atom that is not listed is left out, not
   commented out.
+- **Ein einziges lokales Image-Labor.** `ci.image_lab: true` setzt ein
+  Release-Dockerfile im Wurzelverzeichnis sowie eine reguläre, unter
+  `workflows.keep` geschützte `checks.yml` voraus. Diese lokale
+  `workflow_call`-Datei führt pro Architektur den blockierenden Scan aus
+  `actions/scan-local-image` und den Test an derselben Docker-ID aus.
+  Sie muss `required` bei vollständiger Prüfung und `draft` im Entwurf
+  melden. Die erzeugte CI ruft das Labor als `image-check` auf. Die
+  `Freigabe` verlangt auch alle übrigen Prüfungen. Bei der Einführung
+  beide Checknamen und deren Produzenten am PR überprüfen. Ohne diese
+  Option bleibt das eigenständige `image-check.yml` aktiv.
 - **`mise-ci` next to atoms only with `ci.mise_task`.** The job appears alongside
   rendered lint and test atoms only when `ci.mise_task` is set. Without it, `mise-ci`
   needs the conditions from § 13 (no rendered atom, task `ci`), and the job never

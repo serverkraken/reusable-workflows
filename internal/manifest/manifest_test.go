@@ -1357,3 +1357,20 @@ func TestBuildArgumentsAreCatalogNames(t *testing.T) {
 		}
 	}
 }
+
+func TestImageLabRequiresExplicitKeptWorkflow(t *testing.T) {
+	const prefix = "schema: 1\nworkflows:\n  keep:\n    - checks.yml\nci:\n  atoms: []\n"
+	for _, raw := range []string{
+		"schema: 1\nci:\n  atoms: []\n  image_lab: true\n",
+		prefix + "  image_lab: falsehood\n",
+		prefix + "  image_lab: true\n  integration_task: integration\n",
+	} {
+		if _, err := Parse([]byte(raw)); err == nil {
+			t.Errorf("accepted invalid lab contract %q", raw)
+		}
+	}
+	m, err := Parse([]byte(prefix + "  image_lab: true\n"))
+	if err != nil || !m.CI.ImageLab {
+		t.Fatalf("valid kept lab rejected: %v", err)
+	}
+}

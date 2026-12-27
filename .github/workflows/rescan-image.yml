@@ -1,0 +1,119 @@
+name: rescan-image
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: GHCR repository without tag or digest.
+        required: true
+        type: string
+      source:
+        description: Tracked Dockerfile or deployment file containing a literal pin.
+        required: true
+        type: string
+      platforms:
+        type: string
+        default: 'linux/amd64,linux/arm64'
+    secrets:
+      release_please_app_client_id:
+        required: true
+      release_please_app_private_key:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rescan-${{ github.repository }}-${{ inputs.image }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  pin:
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    # timeout-fixed: read one tracked pin only
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Resolve the declared consumer digest at this commit
+        id: resolve
+        env:
+          SOURCE: ${{ inputs.source }}
+          IMAGE: ${{ inputs.image }}
+          PLATFORMS: ${{ inputs.platforms }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE" =~ ^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$ && "/$SOURCE/" != *"/../"* ]]
+          [[ "$PLATFORMS" =~ ^linux/(amd64(,linux/arm64)?|arm64)$ ]]
+          ref=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/$SOURCE?ref=$GITHUB_SHA" | python3 scripts/pinned-image.py "$IMAGE")
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+  scan:
+    needs: pin
+    uses: ./.github/workflows/trivy-image.yml
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+      packages: read
+    with:
+      image_ref: ${{ needs.pin.outputs.ref }}
+      platforms: ${{ inputs.platforms }}
+      upload_sarif: false
+      # Preserve the count and evidence for the mandatory decision below.
+      fail_on_findings: false
+    secrets: inherit
+  report:
+    if: "!cancelled() && needs.pin.result != 'skipped'"
+    needs: [pin, scan]
+    runs-on: ubuntu-latest
+    # timeout-fixed: only update the issue after a complete scan
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Require complete evidence before changing the issue
+        id: decision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REF: ${{ needs.pin.outputs.ref }}
+          EXPECTED: ${{ inputs.platforms }}
+          ACTUAL: ${{ needs.scan.outputs.scanned_platforms }}
+          SCANNED: ${{ needs.scan.outputs.scanned_ref }}
+          RESULT: ${{ needs.scan.result }}
+          COUNT: ${{ needs.scan.outputs.findings_count }}
+        run: |
+          set -euo pipefail
+          echo "## rescan-image" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$RESULT" != success || -z "$REF" || "$REF" != "$SCANNED" || "$ACTUAL" != "$EXPECTED" ||
+                ! "$COUNT" =~ ^(0|[1-9][0-9]*)$ ]]; then
+            echo "Incomplete scan. Existing issues remain open." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          current=$(gh api "repos/$GH_REPO/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)
+          [[ "$current" == "$GITHUB_SHA" ]] || { echo "::error::Superseded revision. No issue updated."; exit 1; }
+          export REPORT_DETAIL="$REF · $ACTUAL · $COUNT HIGH/CRITICAL"
+          export CHECK_NAME="Trivy ${REF%@*}" RUN_URL="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+          echo "$REPORT_DETAIL" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$COUNT" != 0 ]]; then
+            RESULT=failure bash scripts/report-regression.sh
+            exit 1
+          fi
+          RESULT=success bash scripts/report-regression.sh

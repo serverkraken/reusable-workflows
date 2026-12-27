@@ -405,11 +405,45 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ---
 
+### `report-main.yml`
+
+No inputs, outputs or secrets. Call on completion of a trusted push
+workflow via `workflow_run`. Only the current default branch head and
+the most recent attempt can update the issue. Grant `contents: read`,
+`actions: read` and `issues: write`. Cancellation never closes an issue.
+
+### `rescan-image.yml`
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `image` | string | **yes** | — | GHCR repository, without tag or digest. |
+| input | `source` | string | **yes** | — | Consumer Dockerfile or Kubernetes YAML file at the triggering SHA. |
+| input | `platforms` | string | no | `'linux/amd64,linux/arm64'` | Canonical CSV or a single supported platform. |
+| secret | `release_please_app_client_id` | string | **yes** | — | App client ID for the catalog. |
+| secret | `release_please_app_private_key` | string | **yes** | — | App private key. |
+
+Run on schedule or manually on the default branch. Each image gets a
+separate ongoing issue in the consumer repository. A successful scan with
+findings fails the reporting job. Scanner failure, missing or conflicting
+pins and incomplete results fail without closing an issue. No SARIF upload.
+The scan needs `packages: read`, `contents: read`, `actions: read` and
+`security-events: write`. Issue handling requires `issues: write`.
+
+### `weekly-mutation.yml`
+
+No inputs, outputs or secrets. Call on the weekly schedule or by manual
+dispatch on the default branch. The repository needs a root Go module.
+Grant `contents: read`, `actions: read` and `issues: write`. Surviving
+mutations are work items, a malformed report or failed test tool fails the run.
+
 ### `image-check.yml`
 
 Single-image calls with standard platforms skip selection and validate the
 specification in each platform job. Multi-image calls share one selection
-result. The same required gate checks both paths.
+result. The same required gate checks both paths. Its summary links the
+platform jobs and their build and scan times by revision. Only the small JSON
+report is retained for one day. The local Docker archive and build arguments
+are excluded. Missing reports cannot grant approval or change a scan result.
 
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
