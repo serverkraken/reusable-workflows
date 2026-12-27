@@ -47,6 +47,39 @@ concurrency:
   cancel-in-progress: false   # never cancel a running nightly mid-flight
 
 jobs:
+  test-image-check-fail:
+    uses: ./.github/workflows/image-check.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      images: >-
+        [{"name":"planted","platforms":"linux/amd64","context":"tests/fixtures/gitops-planted-secret",
+        "dockerfile":"tests/fixtures/gitops-planted-secret/Dockerfile.scan"}]
+
+  assert-image-check-fail:
+    needs: test-image-check-fail
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Require a successful build, a failed local scan and a red gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.test-image-check-fail.result }}
+        run: |
+          set -euo pipefail
+          [[ "$RESULT" == failure ]]
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -e '
+              [.[] | .jobs[] | select(.name | startswith("test-image-check-fail / "))] |
+              any(.[]; .name == "test-image-check-fail / required" and .conclusion == "failure") and
+              any(.[]; .conclusion == "failure" and
+                any(.steps[]; .name == "Build locally without registry credentials" and .conclusion == "success") and
+                any(.steps[]; .name == "Scan the local artifact" and .conclusion == "failure"))'
+
   # ----- lint-go: fail-path -----
   test-lint-go-fail:
     uses: ./.github/workflows/lint-go.yml
@@ -2409,6 +2442,7 @@ jobs:
       - assert-lint-helm-no-lint-values
       - assert-trivy-fs-gate-fail
       - assert-trivy-image-gate-fail
+      - assert-image-check-fail
       - assert-cleanup-images-destructive
       - assert-goreleaser-publish
       - assert-lint-flutter-no-codegen

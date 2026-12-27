@@ -50,8 +50,13 @@ jobs:
     if: >-
       !cancelled() && !github.event.pull_request.draft &&
       (needs.select.result == 'skipped' || (needs.select.result == 'success' && needs.select.outputs.selected != '[]'))
+    outputs:
+      # Only failing legs set this value. Successful or cancelled siblings
+      # cannot erase it when GitHub combines the matrix outputs.
+      failure_job: ${{ steps.failure.outputs.job }}
     strategy:
-      fail-fast: false
+      # Fail the PR promptly. Main and diagnostic runs collect all results.
+      fail-fast: ${{ github.event_name == 'pull_request' }}
       matrix: >-
         ${{ fromJSON(needs.select.outputs.matrix ||
         (fromJSON(inputs.images)[0].platforms == 'linux/amd64' && '{"platform":["linux/amd64"]}') ||
@@ -106,9 +111,16 @@ jobs:
         env:
           TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         run: |
+          set -euo pipefail
           trivy image --input "$RUNNER_TEMP/check.tar" --timeout "${TIMEOUT_MINUTES}m" \
             --scanners vuln,secret,misconfig \
             --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 2>&1 | tee "$RUNNER_TEMP/trivy-image.log" >&2
+      - name: Identify the failing platform job
+        if: failure()
+        id: failure
+        env:
+          CHECK_ID: ${{ job.check_run_id }}
+        run: echo "job=$CHECK_ID" >> "$GITHUB_OUTPUT"
       - name: Summary
         if: always()
         env:
@@ -134,7 +146,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   summary:
-    name: ${{ github.event.pull_request.draft && 'draft' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'required' }}
+    name: ${{ github.event.pull_request.draft && 'draft' || !needs.verify.outputs.failure_job && contains(needs.*.result, 'cancelled') && 'cancelled' || 'required' }}
     needs: [select, verify]
     # A queued always() job can hold the PR concurrency group after cancellation.
     # Ordinary failures must still reach the gate.
@@ -153,9 +165,14 @@ jobs:
           SELECT: ${{ needs.select.result }}
           IMAGES: ${{ needs.select.outputs.selected }}
           VERIFY: ${{ needs.verify.result }}
+          FAILURE_JOB: ${{ needs.verify.outputs.failure_job }}
           DIRECT: ${{ needs.select.result == 'skipped' && inputs.images || '' }}
         run: |
           set -euo pipefail
+          if [[ -n "${FAILURE_JOB:-}" ]]; then
+            echo "::error::Image verification failed in job $FAILURE_JOB"
+            exit 1
+          fi
           if [[ "$DRAFT" == true ]]; then
             [[ "$SELECT" == skipped && -z "$IMAGES" && "$VERIFY" == skipped ]]
             echo "Draft PR. Image builds and scans start on ready_for_review." >> "$GITHUB_STEP_SUMMARY"
@@ -168,3 +185,32 @@ jobs:
             fi
             [[ "$VERIFY" == success ]]
           fi
+
+      - name: Report the decision for this revision
+        id: decision
+        if: always() && !cancelled()
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE: ${{ github.sha }}
+          SELECT: ${{ needs.select.result }}
+          VERIFY: ${{ needs.verify.result }}
+          FAILURE_JOB: ${{ needs.verify.outputs.failure_job }}
+          DECISION: ${{ steps.gate.outcome }}
+        run: |
+          set -euo pipefail
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "## image-check"
+            if [[ "$DRAFT" == true ]]; then
+              echo "Draft · full verification pending"
+            elif [[ "$FAILURE_JOB" =~ ^[0-9]+$ ]]; then
+              echo "Blocked · [failed platform job]($run/job/$FAILURE_JOB)"
+            elif [[ "$DECISION" != success ]]; then
+              echo "Blocked · [selection $SELECT, verification $VERIFY]($run)"
+            else
+              echo "Passed · [all selected platforms]($run)"
+            fi
+            echo
+            echo "Revision $HEAD · tested commit $SOURCE"
+          } >> "$GITHUB_STEP_SUMMARY"

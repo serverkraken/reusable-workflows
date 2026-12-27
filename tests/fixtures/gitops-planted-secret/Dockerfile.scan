@@ -1,0 +1,3 @@
+FROM scratch
+COPY aws-credentials.txt /app/aws-credentials.txt
+USER 65532:65532
