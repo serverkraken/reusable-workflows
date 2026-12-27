@@ -109,12 +109,11 @@ on:
         required: false
         type: string
         default: 'mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2'
-      # renovate: datasource=docker depName=ghcr.io/oras-project/oras
       oras_image:
-        description: 'Image that ships oras (push, resolve, referrers), pinned as name:tag@sha256.'
+        description: 'Empty installs the verified native ORAS CLI. Optional container override must be name:tag@sha256.'
         required: false
         type: string
-        default: 'ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'
+        default: ''
       # renovate: datasource=docker depName=ghcr.io/getsops/sops
       sops_image:
         description: 'Image that ships sops (decrypts the signing key), pinned as name:tag@sha256.'
@@ -592,7 +591,7 @@ jobs:
 
       # RUNNER_TEMP statt /tmp: auf einem self-hosted Runner liegt nur _work auch
       # fuer die Container des dind-Sidecars bereit. Ein eigenes Unterverzeichnis,
-      # weil der oras-Container es beschreibbar bekommt: RUNNER_TEMP selbst enthaelt
+      # weil ein optionaler ORAS-Container hier schreiben kann: RUNNER_TEMP selbst enthaelt
       # die Datei-Kommandos des Runners (GITHUB_OUTPUT).
       - name: Prepare package directory
         run: mkdir -p "$RUNNER_TEMP/package"
@@ -613,6 +612,10 @@ jobs:
           fi
           bash .catalog/scripts/package-manifest.sh fill
 
+      - name: Install verified ORAS
+        if: inputs.oras_image == ''
+        id: oras
+        uses: ./.catalog/actions/install-oras
       - name: Publish package artifact
         id: publish
         env:
@@ -620,6 +623,7 @@ jobs:
           REF: ghcr.io/${{ needs.plan.outputs.prefix }}/package
           TAG: ${{ needs.plan.outputs.tag }}
           ORAS_IMAGE: ${{ inputs.oras_image }}
+          ORAS_BIN: ${{ steps.oras.outputs.binary }}
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -656,9 +660,8 @@ jobs:
             exit 1
           fi
 
-      # Kein Checkout des Aufrufer-Repos: der Job haelt das OIDC-Recht und fuehrt
-      # nur Katalog-Code aus. Einzige Ausnahme ist das Image `oras_image` des
-      # Aufrufers (Bundle-Nachweis): es sieht weder das OIDC-Token noch einen Mount.
+      # Never check out caller sources in the OIDC job. The ORAS process gets
+      # only the registry credentials, never the OIDC or signing material.
       - name: Mint catalog-scoped App token
         id: catalog-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
@@ -694,6 +697,10 @@ jobs:
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
 
+      - name: Install verified ORAS
+        if: inputs.oras_image == ''
+        id: oras
+        uses: ./.catalog/actions/install-oras
       - name: Sign package, game and adapter
         id: sign
         env:
@@ -703,6 +710,7 @@ jobs:
           PRIVATE: ${{ github.event.repository.private }}
           CATALOG_SHA: ${{ needs.guard.outputs.catalog_sha }}
           ORAS_IMAGE: ${{ inputs.oras_image }}
+          ORAS_BIN: ${{ steps.oras.outputs.binary }}
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ github.token }}
           SUBJECTS: |
@@ -792,6 +800,10 @@ jobs:
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
 
+      - name: Install verified ORAS
+        if: inputs.oras_image == ''
+        id: oras
+        uses: ./.catalog/actions/install-oras
       - name: Sign package, game and adapter
         id: sign
         env:
@@ -800,6 +812,7 @@ jobs:
           VISIBILITY: ${{ github.event.repository.visibility }}
           PRIVATE: ${{ github.event.repository.private }}
           ORAS_IMAGE: ${{ inputs.oras_image }}
+          ORAS_BIN: ${{ steps.oras.outputs.binary }}
           SOPS_IMAGE: ${{ inputs.sops_image }}
           SOPS_AGE_KEY: ${{ secrets.sops_age_key }}
           KEY_FILE: ${{ inputs.key_file }}

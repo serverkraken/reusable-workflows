@@ -216,7 +216,8 @@ assert_no_secret_leak() {
 
 @test "the guard runs without secrets and gets the token URL from the runner variable" {
   local d="$TESTDIR/guarddir"
-  mkdir -p "$d"
+  mkdir -p "$d/lib"
+  cp "$(dirname "$SCRIPT")/lib/oras.sh" "$d/lib/"
   cp "$SCRIPT" "$d/package-sign.sh"
   cat > "$d/package-guard.sh" <<'EOF'
 #!/usr/bin/env bash

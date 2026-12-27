@@ -32,11 +32,9 @@
       allowedVersions: '<1.1.0',
     },
     {
-      // Trivy taggt `v0.70.0`, der Pin traegt `0.70.0`. Stand frueher als
-      // extractVersionTemplate im namentlichen Trivy-Manager; der generische
-      // Manager kennt keine Sonderfaelle, also gehoert es hierher.
-      description: 'Trivy tags with a leading v, the pin does not',
-      matchDepNames: ['aquasecurity/trivy'],
+      // Die GitHub-Tags beginnen mit v, die Versionsangaben im Katalog nicht.
+      description: 'Strip the leading v from Trivy and ORAS releases',
+      matchDepNames: ['aquasecurity/trivy', 'oras-project/oras'],
       extractVersion: '^v(?<version>.*)$',
     },
     {

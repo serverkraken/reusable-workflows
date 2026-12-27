@@ -13,7 +13,7 @@
 #   PACKAGE_API     muss 1 sein
 #   MODE            keyless | key
 #   PACKAGE_REF, GAME_IMAGE, ADAPTER_IMAGE   je ref@sha256:<64 hex> (Ausgaben von package.yml)
-#   ORAS_IMAGE      Image mit oras, name:tag@sha256:<64 hex>
+#   ORAS_BIN        Verified local CLI. ORAS_IMAGE selects the pinned container override.
 #   REGISTRY_USER, REGISTRY_TOKEN   Zugang zur Registry (cosign ist vorher angemeldet)
 #   keyless: SIGNER_REF   Ref im SAN, z. B. refs/pull/1/merge (github.ref des Aufrufs)
 #   key:     PUBLIC_KEY   Pfad zum oeffentlichen cosign-Schluessel
@@ -30,13 +30,13 @@ fail() { echo "::error::$*" >&2; exit 1; }
 : "${PACKAGE_REF:?PACKAGE_REF is required}"
 : "${GAME_IMAGE:?GAME_IMAGE is required}"
 : "${ADAPTER_IMAGE:?ADAPTER_IMAGE is required}"
-: "${ORAS_IMAGE:?ORAS_IMAGE is required}"
+# shellcheck source=scripts/lib/oras.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/oras.sh"
+oras_validate
 : "${REGISTRY_USER:?REGISTRY_USER is required}"
 : "${REGISTRY_TOKEN:?REGISTRY_TOKEN is required}"
 
 subject_re='^[a-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$'
-image_re='^[A-Za-z0-9][A-Za-z0-9._/:-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$'
-[[ "$ORAS_IMAGE" =~ $image_re ]] || fail "ORAS_IMAGE must be name:tag@sha256:<64 hex>"
 subjects=("$PACKAGE_REF" "$GAME_IMAGE" "$ADAPTER_IMAGE")
 for s in "${subjects[@]}"; do
   [[ "$s" =~ $subject_re ]] || fail "the package outputs must be ref@sha256:<64 hex>; signing did not succeed"
@@ -73,20 +73,15 @@ else
 fi
 echo "signatures verified (${MODE})"
 
-oras_auth() {
-  printf '%s' "$REGISTRY_TOKEN" | docker run --rm -i --user "$(id -u):$(id -g)" \
-    "$ORAS_IMAGE" "$@" --username "$REGISTRY_USER" --password-stdin
-}
-
 # --- Paket-Manifest ----------------------------------------------------------------
-manifest="$(oras_auth manifest fetch "$PACKAGE_REF")" || fail "could not fetch the package manifest"
+manifest="$(oras_auth "" manifest fetch "$PACKAGE_REF")" || fail "could not fetch the package manifest"
 jq -e --arg m "$MANIFEST_TYPE" '.mediaType == $m' <<<"$manifest" >/dev/null || fail "package manifest has the wrong mediaType"
 jq -e --arg a "$ARTIFACT_TYPE" '.artifactType == $a' <<<"$manifest" >/dev/null || fail "package manifest has the wrong artifactType"
 jq -e --arg l "$LAYER_TYPE" '[.layers[] | select(.mediaType == $l)] | length == 1' <<<"$manifest" >/dev/null \
   || fail "package manifest must have exactly one manifest layer"
 layer="$(jq -er --arg l "$LAYER_TYPE" '[.layers[] | select(.mediaType == $l)][0].digest' <<<"$manifest")" \
   || fail "package manifest layer has no digest"
-content="$(oras_auth blob fetch --output - "${PACKAGE_REF%@*}@${layer}")" || fail "could not fetch the manifest layer"
+content="$(oras_auth "" blob fetch --output - "${PACKAGE_REF%@*}@${layer}")" || fail "could not fetch the manifest layer"
 for img in "$GAME_IMAGE" "$ADAPTER_IMAGE"; do
   grep -qF -- "$img" <<<"$content" || fail "the manifest layer does not name both image digests"
 done
@@ -96,7 +91,7 @@ echo "package manifest ok"
 for ref in "${subjects[@]}"; do
   repo="${ref%@*}"
   subject_digest="${ref#*@}"
-  found="$(oras_auth discover --artifact-type "$BUNDLE_TYPE" --format json "$ref")" || fail "oras discover failed"
+  found="$(oras_auth "" discover --artifact-type "$BUNDLE_TYPE" --format json "$ref")" || fail "oras discover failed"
   referrers=()
   while IFS= read -r d; do
     [[ -z "$d" ]] || referrers+=("$d")
@@ -104,13 +99,13 @@ for ref in "${subjects[@]}"; do
   [[ "${#referrers[@]}" -ge 1 ]] || fail "no sigstore bundle hangs at a subject"
   for d in "${referrers[@]}"; do
     [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "a referrer has no valid digest"
-    bmanifest="$(oras_auth manifest fetch "${repo}@${d}")" || fail "could not fetch a referrer manifest"
+    bmanifest="$(oras_auth "" manifest fetch "${repo}@${d}")" || fail "could not fetch a referrer manifest"
     # Wie der Kern: ein Referrer, der eine Bedingung verletzt, gilt nicht als Bundle.
     jq -e --arg t "$BUNDLE_TYPE" --arg s "$subject_digest" \
       '.artifactType == $t and .subject.digest == $s and (.layers | length) == 1 and .layers[0].mediaType == $t' \
       <<<"$bmanifest" >/dev/null || fail "a referrer manifest is not a bundle of its subject"
     bdigest="$(jq -er '.layers[0].digest' <<<"$bmanifest")" || fail "a referrer layer has no digest"
-    bundle="$(oras_auth blob fetch --output - "${repo}@${bdigest}")" || fail "could not fetch a bundle"
+    bundle="$(oras_auth "" blob fetch --output - "${repo}@${bdigest}")" || fail "could not fetch a bundle"
     jq -e --arg t "$BUNDLE_TYPE" '.mediaType == $t' <<<"$bundle" >/dev/null || fail "a bundle has the wrong mediaType"
     jq -e '.dsseEnvelope.payload | @base64d | fromjson | .predicateType == "https://sigstore.dev/cosign/sign/v1"' \
       <<<"$bundle" >/dev/null || fail "a bundle has the wrong predicateType"
