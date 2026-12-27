@@ -56,6 +56,85 @@ SH
   [ ! -s sbom-map ]
 }
 
+@test "staged builds require platform digests even when SBOM is disabled" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" sbom > check
+  export SBOM=false DEFER=true EXPECTED=linux/arm64 GITHUB_STEP_SUMMARY=summary
+  mkdir -p evidence/arm64
+  receipt="evidence/arm64/$(printf '%064d' 1)"
+  echo 'linux/arm64  ' > "$receipt"
+  run bash check
+  [ "$status" -ne 0 ]
+  rmdir digests
+  printf 'linux/arm64 sha256:%064d \n' 1 > "$receipt"
+  bash check
+  jq -e '.platform=="linux/arm64" and (.digest|startswith("sha256:"))' runtime.jsonl
+  [ ! -s sbom-map ]
+}
+
+@test "index verification matches platform, child and attestation links before staging" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" verify-index > check
+  export IMG=ghcr.io/test/app DIGEST="sha256:$(printf '%064d' 1)"
+  export EXPECTED=linux/amd64,linux/arm64 GITHUB_STEP_SUMMARY=summary GITHUB_OUTPUT=out PATH="$PWD:$PATH"
+  cat > docker <<'SH'
+#!/usr/bin/env bash
+[[ "$*" == "buildx imagetools inspect --raw $IMG@$DIGEST" ]] || exit 96
+cat response
+SH
+  chmod +x docker
+  jq -nc --arg d "$DIGEST" '{platform:"linux/amd64",digest:$d},{platform:"linux/arm64",digest:("sha256:"+("b"*64))}' > runtime.jsonl
+  jq -ns --slurpfile e runtime.jsonl '{schemaVersion:2,manifests:[
+    {platform:{os:"linux",architecture:"arm64",variant:"v8"},digest:$e[1].digest},
+    {platform:{os:"unknown",architecture:"unknown"},annotations:{
+      "vnd.docker.reference.type":"attestation-manifest","vnd.docker.reference.digest":$e[0].digest}},
+    {platform:{os:"linux",architecture:"amd64"},digest:$e[0].digest}]}' > index
+  cp index response
+  bash check
+  for change in 'del(.manifests[2])' '.manifests += [.manifests[0]]' \
+               '.manifests[2].digest=.manifests[0].digest' '.manifests[0].platform.variant="v7"' \
+               'del(.manifests[1].annotations)' '.manifests[1].annotations["vnd.docker.reference.digest"]="unrelated"' \
+               '.manifests[0].platform.os="windows"' '.manifests[0].platform.architecture="s390x"' \
+               'empty' '.,.'; do
+    jq "$change" index > response
+    run bash check
+    [ "$status" -ne 0 ]
+  done
+  echo '{"schemaVersion":2,"config":{"digest":"sha256:ab"}}' > response
+  run bash check
+  [ "$status" -ne 0 ]
+  head -n 1 runtime.jsonl > single
+  mv single runtime.jsonl
+  EXPECTED=linux/amd64 bash check
+  run env EXPECTED=linux/amd64 DIGEST="sha256:$(printf '%064d' 4)" bash check
+  [ "$status" -ne 0 ]
+}
+
+@test "signed provenance identifies the merged digest set without serializing build arguments" {
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" provenance > attest
+  printf '%s\n' '#!/bin/sh' 'echo "$*" >> called' > cosign
+  chmod +x cosign
+  export PATH="$PWD:$PATH" IMG=ghcr.io/test/app DIGEST="sha256:$(printf '%064d' 1)"
+  export REPO=test/app REF='refs/tags/x"y' TAG=v1.0.1 SHA="$(printf '%040d' 2)"
+  export WORKFLOW_SHA="$(printf '%040d' 3)" CATALOG_SHA="$(printf '%040d' 4)"
+  export GITHUB_RUN_ID=1234 MERGE_ATTEMPT=2 GITHUB_RUN_ATTEMPT=3 STARTED=2026-12-27T18:00:00Z
+  export DOCKERFILE='app dir/Dockerfile' CONTEXT='a"b' BUILD_ARGS='key=private-value' GH_TOKEN=private-value
+  export PLATFORMS=linux/arm64 DEFER=true SBOM=false
+  export RUNTIME
+  RUNTIME=$(jq -nc --arg d "$DIGEST" '[{platform:"linux/arm64",digest:$d}]')
+  bash attest
+  jq -e '.invocation.parameters.context == "a\"b" and .invocation.configSource.digest.sha1==env.SHA and
+    .metadata.completeness.parameters==false and .metadata.buildStartedOn==env.STARTED and
+    (.invocation.environment | .mergeAttempt==2 and .signingAttempt==3 and
+      .workflowSha==env.WORKFLOW_SHA and .catalogSha==env.CATALOG_SHA and
+      .runtimeManifests[0].digest==env.DIGEST)' predicate.json
+  ! grep -q 'private-value' predicate.json
+  grep -F "$IMG@$DIGEST" called
+  for invalid in 'RUNTIME=[]' 'RUNTIME=' 'CATALOG_SHA=main' 'MERGE_ATTEMPT=0'; do
+    run env "$invalid" bash attest
+    [ "$status" -ne 0 ]
+  done
+  [ "$(wc -l < called)" -eq 1 ]
+}
+
 @test "SPDX must describe the exact image digest and platform, upload failure withholds the index" {
   for step in spdx evidence; do
     python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/.github/workflows/docker-build.yml" "$step" > "$step"
