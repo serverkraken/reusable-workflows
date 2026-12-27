@@ -1,5 +1,26 @@
 # Changelog
 
+## [5.11.0](https://github.com/serverkraken/reusable-workflows/compare/v5.10.1...v5.11.0) (2026-12-27)
+
+
+### Features
+
+* lokale Docker-Images anhand ihrer unveränderlichen ID prüfen ([#541](https://github.com/serverkraken/reusable-workflows/issues/541)) ([870787e](https://github.com/serverkraken/reusable-workflows/commit/870787e419e70f2817d258f372b7a4e7855d4432))
+* Pflichtchecks mit App-Bindung und Zeit bis zur Entscheidung auswerten ([#538](https://github.com/serverkraken/reusable-workflows/issues/538)) ([b5b77d1](https://github.com/serverkraken/reusable-workflows/commit/b5b77d16a09ff881a9af78b20b5df4fcb61ddf92))
+
+
+### Bug Fixes
+
+* Drift anhand stabiler Versionen prüfen und CrowdSec-Vergleiche absichern ([#546](https://github.com/serverkraken/reusable-workflows/issues/546)) ([ac5f059](https://github.com/serverkraken/reusable-workflows/commit/ac5f0593ffc27adece08950ce214df3841b8c5ee))
+* Scanberichte, Release-Tags und konkurrierende Prüfungen absichern ([#537](https://github.com/serverkraken/reusable-workflows/issues/537)) ([4e213bc](https://github.com/serverkraken/reusable-workflows/commit/4e213bc10c65229c9fb366286941db48aefe63e7))
+* unvollständige Zeitbereiche beim Onboarding ablehnen und Komponentenerkennung absichern ([#545](https://github.com/serverkraken/reusable-workflows/issues/545)) ([4a8fab4](https://github.com/serverkraken/reusable-workflows/commit/4a8fab41fad23d12f05b815c202bc4220967047f))
+
+
+### Performance
+
+* Release-Trockenläufe von wartenden Veröffentlichungen entkoppeln ([#544](https://github.com/serverkraken/reusable-workflows/issues/544)) ([4a63c36](https://github.com/serverkraken/reusable-workflows/commit/4a63c36184805047a4187bd22982b833f1fe3cbf))
+* SPDX je Plattform am gepushten Digest vor dem Manifest prüfen ([#540](https://github.com/serverkraken/reusable-workflows/issues/540)) ([93d5bbc](https://github.com/serverkraken/reusable-workflows/commit/93d5bbca2642b65375d99bb8d31229edbab524a6))
+
 ## [5.10.1](https://github.com/serverkraken/reusable-workflows/compare/v5.10.0...v5.10.1) (2026-12-27)
 
 
