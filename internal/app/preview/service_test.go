@@ -374,3 +374,24 @@ func TestPreviewAcceptsAnOutsideOutputPath(t *testing.T) {
 		t.Fatalf("ein Ausgabepfad ausserhalb beider Baeume muss durchgehen: %v", err)
 	}
 }
+
+func TestPreviewRejectsShortOutputInsideSource(t *testing.T) {
+	src := t.TempDir()
+	out := filepath.Join(src, "ci")
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := outsideOf(out, src, "repo"); err == nil || !strings.Contains(err.Error(), "inside the repo") {
+		t.Fatalf("nested output: %v", err)
+	}
+}
+
+func TestPreviewRecognizesRelativeAndAbsolutePathsToSameDirectory(t *testing.T) {
+	abs, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameCleanPath(".", abs) || !sameCleanPath(abs, ".") {
+		t.Fatal("the current directory must not be used as its own preview output")
+	}
+}

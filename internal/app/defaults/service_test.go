@@ -125,7 +125,7 @@ func TestApplyDryRunPlansWithoutMutations(t *testing.T) {
 	if gh.updatedProtection != "" || len(gh.patchPayloads) != 0 || gh.replacedTopics != nil || store.marker != "" {
 		t.Fatalf("mutations happened: gh=%+v store=%+v", gh, store)
 	}
-	if got := strings.Join(res.Notices, "\n"); !strings.Contains(got, "would PUT branch protection") || !strings.Contains(got, "would mutate lock") {
+	if got := strings.Join(res.Notices, "\n"); !strings.Contains(got, "would PUT branch protection") || !strings.Contains(got, "would mutate lock") || !strings.Contains(got, `would PUT topics=["go","serverkraken-onboarded"]`) {
 		t.Fatalf("notices=%q", got)
 	}
 }
@@ -529,5 +529,39 @@ func TestOwnerManagedChecksSurviveDefaults(t *testing.T) {
 		if err := apply(); err == nil || gh.updatedProtection != "" {
 			t.Fatalf("unsafe response %s", raw)
 		}
+	}
+}
+
+func TestTier2ReportsOnlyChangedCategories(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		meta domain.RepoMetadata
+		want []string
+	}{
+		{"unchanged", domain.RepoMetadata{}, nil},
+		{"merge only", domain.RepoMetadata{AllowMergeCommit: true}, []string{"merge_hygiene"}},
+		{"settings only", domain.RepoMetadata{HasWiki: true}, []string{"repo_settings"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, dry := range []bool{false, true} {
+				gh := &fakeGitHub{}
+				var res domain.RepoDefaultsResult
+				err := (Service{GitHub: gh}).applyTier2(context.Background(), Request{Repo: "o/r", DryRun: dry}, domain.RepoDefaults{}, tt.meta, &res)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var modified, planned []string
+				var patches int
+				if dry {
+					planned = tt.want
+				} else if len(tt.want) > 0 {
+					modified = tt.want
+					patches = 1
+				}
+				if !reflect.DeepEqual(res.Modified, modified) || !reflect.DeepEqual(res.WouldChange, planned) || len(gh.patchPayloads) != patches {
+					t.Fatalf("dry run %v: result %+v, patches %d", dry, res, len(gh.patchPayloads))
+				}
+			}
+		})
 	}
 }

@@ -110,6 +110,10 @@ func (Store) UpdateLockDefaultsMarker(targetPath, marker string) error {
 		return err
 	}
 	next = append(next, '\n')
+	return writeLockAtomically(path, next)
+}
+
+func writeLockAtomically(path string, next []byte) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".onboard.lock.*")
 	if err != nil {

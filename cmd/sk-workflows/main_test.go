@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -71,4 +72,30 @@ func TestRunAcceptsValidTimeoutOverride(t *testing.T) {
 		t.Fatalf("gueltiger Wert wurde beanstandet: %q", errb.String())
 	}
 	_ = code
+}
+
+func TestDefaultDeadlineAllowsMetadataLookup(t *testing.T) {
+	t.Setenv("SK_WORKFLOWS_TIMEOUT", "")
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	fakeGH := `#!/bin/sh
+case "$*" in
+    "api /repos/o/r -q .default_branch") echo trunk ;;
+    "api --paginate /repos/o/r/tags -q .[].name") echo v1.2.3 ;;
+    "api /repos/o/r/topics -q .names") echo '[]' ;;
+    *) exit 99 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGH), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/r\n\ngo 1.25\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostics bytes.Buffer
+	code := run([]string{"detect", "--profile-json", "--target-repo", "o/r", repo}, &out, &diagnostics)
+	if code != 0 || !strings.Contains(out.String(), `"default_branch": "trunk"`) {
+		t.Fatalf("exit=%d, stdout=%s, stderr=%s", code, out.String(), diagnostics.String())
+	}
 }

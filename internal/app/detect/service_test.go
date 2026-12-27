@@ -1329,3 +1329,80 @@ func TestCISpecAtomsNeverNil(t *testing.T) {
 		t.Fatalf("CI.Atoms = %#v, want non-nil empty slice", res.Profile.CI.Atoms)
 	}
 }
+
+func TestRepeatedComponentTagPreservesHighestVersion(t *testing.T) {
+	tags := []string{"api-v1.10.0", "api-v1.10.0", "api-v1.9.9"}
+	if got := latestComponentVersion(tags, "api"); got != "1.10.0" {
+		t.Fatalf("version=%q", got)
+	}
+}
+
+func TestEmptyWorkspaceListIsEmpty(t *testing.T) {
+	if got := parseFlowSeq("[]"); len(got) != 0 {
+		t.Fatalf("unexpected workspace %q", got)
+	}
+}
+
+func TestFileWarningsKeepTheActualUnreadablePath(t *testing.T) {
+	repo := t.TempDir()
+	path := filepath.Join(filepath.Dir(repo), "outside")
+	var fe fsErrors
+	fe.note(repo, path, nil)
+	if len(fe.seen) != 0 {
+		t.Fatalf("warning without error: %+v", fe.seen)
+	}
+	fe.note(repo, path, os.ErrPermission)
+	if len(fe.seen) != 1 || fe.seen[0].Path != filepath.ToSlash(path) || fe.seen[0].Code != "path_unreadable" {
+		t.Fatalf("warnings: %+v", fe.seen)
+	}
+}
+
+func TestNoFileWarningsWithoutAnActiveManifest(t *testing.T) {
+	repo := t.TempDir()
+	m := &manifest.Manifest{Workflows: &manifest.Workflows{Keep: []string{"custom.yml"}}}
+	if w := declaredFileWarnings(repo, m, false); len(w) != 0 {
+		t.Fatalf("inactive manifest: %+v", w)
+	}
+	if w := declaredFileWarnings(repo, m, true); len(w) != 1 || w[0].Path != ".github/workflows/custom.yml" {
+		t.Fatalf("active manifest: %+v", w)
+	}
+}
+
+func TestLegacyWorkflowOrderAndOwnership(t *testing.T) {
+	repo := t.TempDir()
+	dir := filepath.Join(repo, ".github", "workflows")
+	mustMkdir(t, dir)
+	for _, file := range []string{"z.yml", "ci.yml", "a.yaml", "keep.yml"} {
+		mustWrite(t, filepath.Join(dir, file), "name: old\n")
+	}
+	got, err := detectLegacyCI(repo, []string{"keep.yml"})
+	if err != nil || len(got) != 2 || got[0].Path != ".github/workflows/a.yaml" || got[1].Path != ".github/workflows/z.yml" {
+		t.Fatalf("legacy=%+v err=%v", got, err)
+	}
+}
+
+func TestGenericManifestComponentWithoutImageStillWarns(t *testing.T) {
+	c := domain.Component{PrimaryLanguage: "generic"}
+	if got := unsupportedLanguageWarnings([]domain.Component{c}, true); len(got) != 1 || got[0].Code != "no_lint_test_atom" {
+		t.Fatalf("generic warnings=%+v", got)
+	}
+	c.Dockerfiles = []domain.Dockerfile{{Path: "Dockerfile"}}
+	if got := unsupportedLanguageWarnings([]domain.Component{c}, true); len(got) != 0 {
+		t.Fatalf("image-only warnings=%+v", got)
+	}
+}
+
+func TestOrphanImageAdviceOnlyForSingleRootComponent(t *testing.T) {
+	repo := t.TempDir()
+	mustMkdir(t, filepath.Join(repo, "api"))
+	mustWrite(t, filepath.Join(repo, "api", "Dockerfile"), "FROM scratch\n")
+	root, sub := domain.Component{Path: "."}, domain.Component{Path: "api"}
+	for _, components := range [][]domain.Component{{sub}, {root, sub}} {
+		if w := unassignedSubdirDockerfileWarnings(repo, components, nil); len(w) != 0 {
+			t.Errorf("%+v: %+v", components, w)
+		}
+	}
+	if w := unassignedSubdirDockerfileWarnings(repo, []domain.Component{root}, nil); len(w) != 1 {
+		t.Fatalf("missing orphan warning: %+v", w)
+	}
+}

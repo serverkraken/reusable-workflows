@@ -634,3 +634,37 @@ func TestDistinctImageSuffixesPass(t *testing.T) {
 		t.Fatalf("unterschiedliche Endungen muessen durchgehen: %v", err)
 	}
 }
+
+func TestRenderRejectsOutputDirectlyInParent(t *testing.T) {
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureInsideTarget(repo, filepath.Join(parent, "ci.yml")); err == nil || !strings.Contains(err.Error(), "outside the target") {
+		t.Fatalf("parent output accepted: %v", err)
+	}
+}
+
+func TestSubstituteRepoUpdatesAllReleaseWorkflows(t *testing.T) {
+	target := t.TempDir()
+	dir := filepath.Join(target, ".github", "workflows")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"release.yml", "prerelease.yml", "prerelease-on-push.yml"}
+	for _, file := range files {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte("repo: $REPO\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := substituteRepo(target, domain.Profile{TargetRepo: "serverkraken/example"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil || string(data) != "repo: serverkraken/example\n" {
+			t.Errorf("%s: %q, err=%v", file, data, err)
+		}
+	}
+}

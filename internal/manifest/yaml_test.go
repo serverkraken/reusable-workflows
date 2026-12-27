@@ -9,6 +9,9 @@ func TestYAMLRejectsAmbiguousAndIncompleteValues(t *testing.T) {
 	for src, hint := range map[string]string{
 		"schema: 1\n- path: .":        "sequence item inside mapping",
 		"components:\nrelease: false": "has no value",
+		"'path': file":                "expected",
+		"\"path\": file":              "expected",
+		"[path]: file":                "expected",
 		": missing":                   "expected",
 		"path: |":                     "block scalars",
 		"path: >-":                    "block scalars",
