@@ -76,12 +76,7 @@ jobs:
         name: Derive current catalog major
         run: |
           set -euo pipefail
-          # Lock files store the floating major pin (e.g. "v3"), not full semver.
-          # Extract major from the latest tag so behind/clean comparisons match.
-          tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
-          major=$(echo "$tag" | sed -E 's/^v([0-9]+).*$/v\1/')
-          echo "current_version=$major" >> "$GITHUB_OUTPUT"
-          echo "Resolved current major: $major (from tag $tag)"
+          bash scripts/catalog-current-version.sh --require-release | tee -a "$GITHUB_OUTPUT"
 
       - id: enum
         name: Enumerate target adopters

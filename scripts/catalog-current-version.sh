@@ -29,30 +29,19 @@ fi
 # und `current_version` wurde zu `v1.2.3-rc1`. Das ist der Wert, gegen den der
 # Sweep die Pins der Adopter vergleicht.
 #
-# Deshalb wird das Ergebnis nachvalidiert und ein nicht konformer Tag gezielt
-# ausgeschlossen, statt das Muster zu verschaerfen: `describe` waehlt den
-# NAECHSTGELEGENEN erreichbaren Tag, und diese Eigenschaft haengen bestehende
-# Tests fest (ein naeherer Floating-Tag darf den vorherigen Patch-Tag nicht
-# verdraengen). Ein Glob kann SemVer nicht ausdruecken, eine Schleife schon.
-semver_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
-excludes=()
-tag="v0.0.0"
-
-for _ in $(seq 1 32); do
-  candidate=$(git -C "$repo_root" describe \
-    --tags \
-    --match 'v[0-9]*.[0-9]*.[0-9]*' \
-    "${excludes[@]}" \
-    --abbrev=0 2>/dev/null) || break
-
-  [[ -z "$candidate" ]] && break
-  if [[ "$candidate" =~ $semver_re ]]; then
-    tag="$candidate"
-    break
+# Selftest-Tags in einem einzigen Durchlauf ausschliessen. Bereits 32 neuere
+# v0.0.0-selftest.* konnten die alte Ausschluss-Schleife erschoepfen. describe
+# bleibt zustaendig fuer den naechstgelegenen erreichbaren Patch-Tag.
+tag=$(git -C "$repo_root" describe --tags --abbrev=0 \
+  --match 'v[0-9]*.[0-9]*.[0-9]*' \
+  --exclude '*[!v0-9.]*' --exclude 'v*v*' --exclude '*.*.*.*' 2>/dev/null) || tag=""
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  if [[ "${1:-}" == --require-release ]]; then
+    echo "::error::No reachable stable catalog release tag. Refusing to report drift." >&2
+    exit 1
   fi
-  # Nicht konform: diesen Tag ausschliessen und den naechsten ansehen.
-  excludes+=(--exclude "$candidate")
-done
+  tag=v0.0.0
+fi
 
 major=$(printf '%s\n' "$tag" | sed -E 's/^v([0-9]+)\.[0-9]+\.[0-9]+$/v\1/')
 

@@ -90,11 +90,7 @@ jobs:
         name: Derive current catalog major + minor
         run: |
           set -euo pipefail
-          version_output="$(bash scripts/catalog-current-version.sh)"
-          echo "$version_output" >> "$GITHUB_OUTPUT"
-          current_version="$(echo "$version_output" | sed -n 's/^current_version=//p')"
-          current_minor="$(echo "$version_output" | sed -n 's/^current_minor=//p')"
-          echo "Resolved current major: $current_version / minor: $current_minor"
+          bash scripts/catalog-current-version.sh --require-release | tee -a "$GITHUB_OUTPUT"
 
       - name: Mint App token for org-wide enumerate + drift
         id: app-token
