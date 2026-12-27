@@ -181,6 +181,7 @@ Gemeinsame Bausteine unter `actions/`, intern von den Atomen genutzt und für fo
 
 | Action                            | Zweck                                                        |
 |-----------------------------------|--------------------------------------------------------------|
+| `actions/install-oras`            | ORAS für Linux (amd64/arm64) per SHA-256 prüfen und als CLI bereitstellen |
 | `actions/install-trivy`           | Trivy-CLI gepinnt installieren (direktes Binary, bewusst ohne trivy-action) |
 | `actions/install-gitleaks`        | gitleaks-CLI gepinnt installieren                            |
 | `actions/install-kube-linter`     | kube-linter-CLI gepinnt installieren                         |

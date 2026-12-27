@@ -608,7 +608,7 @@ Die Sichtbarkeit des Pakets erbt vom verknüpften Repo (Annotation `org.opencont
 | input | `bbox` | string | **yes** | — | Bounding Box `West,Süd,Ost,Nord` in Dezimalgrad. |
 | input | `artifact_name` | string | **yes** | — | Paketpfad unter `ghcr.io/<owner>/`, klein geschrieben, z. B. `strassenfuchs-map-station-generator/osm-kerpen-sindorf`. |
 | input | `osmium_image` | string | no | `'ghcr.io/serverkraken/openstreetmap-overpass:v0.1.0@sha256:a49865d9fd605e9577da69b2a74dff92349b28493d17fb611017d7d5fed6b128'` | Image, das `osmium` mitbringt, gepinnt als `name:tag@sha256` (Renovate pflegt Tag und Digest). |
-| input | `oras_image` | string | no | `'ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'` | Image, das `oras` mitbringt (Push und Abfrage der Registry), gepinnt als `name:tag@sha256`. |
+| input | `oras_image` | string | no | `''` | Leer installiert die geprüfte ORAS-CLI. Optionales eigenes Image als `name:tag@sha256:<digest>`. |
 | input | `runs_on` | string | no | `'["ubuntu-latest"]'` | JSON-Array der Runner-Labels. Standard ist GitHub-hosted (siehe oben). |
 | input | `timeout_minutes` | number | no | `15` | Job-Timeout in Minuten. |
 | secret | `release_please_app_client_id` | — | yes | — | GitHub App Client ID with contents:read on the catalog repo. |
@@ -628,7 +628,7 @@ Baut aus einem Spiel-Repo das Spiel- und das Adapter-Image (über `docker-build.
 
 Jobs: `guard` → `plan` → `build-game` ∥ `build-adapter` → `publish` → `sign-keyless` oder `sign-key` → `summary`. Kein Rechteblock auf Workflow-Ebene; nur `guard` und `sign-keyless` tragen keinen Jobblock und erben die Rechte des Aufrufers, alle anderen Jobs tragen einen eigenen Block ohne OIDC-Recht (`plan`: `contents: read`, `packages: read`). Aufrufer gewähren daher `contents: read`, `packages: write`, `pull-requests: write`, und nur für `signing: keyless` zusätzlich `id-token: write`. Ein privater Aufrufer gewährt `id-token` nicht; `guard` bricht ab, wenn ein privates Repo `keyless` wählt oder ein öffentliches das Recht nicht gewährt.
 
-**Herkunft von Skripten und Build:** Jeder Job von `package.yml` checkt den Katalog (`scripts/package-*.sh`, `configs/sigstore/signing-config-key.json`) am Commit des aufgerufenen `package.yml` aus, nie an einem beweglichen Tag. Der Schritt `catalog-ref` im Job `guard` liest ihn aus dem Kontextwert `job.workflow_sha` (der Wert nennt im aufgerufenen Workflow dessen Commit; `job.workflow_ref` nennt die Datei samt Ref) und gibt ihn als `catalog_sha` aus. Ein leerer oder fremder Wert bricht mit „Katalog-Ref nicht bestimmbar“ ab, es gibt keinen Rückfall. Alle Jobs prüfen `git rev-parse HEAD` gegen `catalog_sha`; `sign-keyless` gleicht ihn zusätzlich mit dem OIDC-Claim `job_workflow_sha` ab. Auch die geschachtelten Builds laufen am selben Commit: `package.yml` reicht `catalog_sha` als Eingabe `catalog_ref` an `docker-build.yml` weiter, dessen Katalog-Checkouts sonst den beweglichen Major-Tag nutzen. Jedes Skript verlangt `PACKAGE_API=1` (setzt das Atom auf Workflow-Ebene); eine unpassende Skript-Schnittstelle bricht laut statt still. Die Signing-Config für den Schlüssel-Modus stammt aus demselben Katalog-Checkout, nicht aus dem Aufrufer-Repo. Die Eingaben `yq_image`, `oras_image` und `sops_image` wählt der Aufrufer: Die Images laufen in Jobs mit Registry-Token; in `sign-keyless` startet nur `oras` (Bundle-Nachweis), ohne Zugang zum OIDC-Token.
+**Herkunft von Skripten und Build:** Jeder Job von `package.yml` checkt den Katalog (`scripts/package-*.sh`, `configs/sigstore/signing-config-key.json`) am Commit des aufgerufenen `package.yml` aus, nie an einem beweglichen Tag. Der Schritt `catalog-ref` im Job `guard` liest ihn aus dem Kontextwert `job.workflow_sha` (der Wert nennt im aufgerufenen Workflow dessen Commit; `job.workflow_ref` nennt die Datei samt Ref) und gibt ihn als `catalog_sha` aus. Ein leerer oder fremder Wert bricht mit „Katalog-Ref nicht bestimmbar“ ab, es gibt keinen Rückfall. Alle Jobs prüfen `git rev-parse HEAD` gegen `catalog_sha`; `sign-keyless` gleicht ihn zusätzlich mit dem OIDC-Claim `job_workflow_sha` ab. Auch die geschachtelten Builds laufen am selben Commit: `package.yml` reicht `catalog_sha` als Eingabe `catalog_ref` an `docker-build.yml` weiter, dessen Katalog-Checkouts sonst den beweglichen Major-Tag nutzen. Jedes Skript verlangt `PACKAGE_API=1` (setzt das Atom auf Workflow-Ebene); eine unpassende Skript-Schnittstelle bricht laut statt still. Die Signing-Config für den Schlüssel-Modus stammt aus demselben Katalog-Checkout, nicht aus dem Aufrufer-Repo. ORAS erhält das Registry-Token über stdin und startet standardmäßig mit eigener Umgebung ohne die OIDC- und Signierschlüsselvariablen. Für `yq_image`, `sops_image` und einen optionalen `oras_image`-Override verantwortet der Aufrufer die Auswahl vertrauenswürdiger Images.
 
 **Vorprüfung im Schlüssel-Modus:** Bei `signing: key` prüft `plan` vor jedem Build, dass das Secret `sops_age_key` gesetzt ist und die Datei `key_file` im aufrufenden Repo existiert; sonst bliebe ein veröffentlichtes, unsigniertes Paket zurück.
 
@@ -653,7 +653,7 @@ Die Zusammenfassung ist einheitlich englisch wie die übrigen Katalog-Zusammenfa
 | input | `sbom` | boolean | no | `true` | An `docker-build.yml` durchgereicht: SBOM-Artefakt je Image. |
 | input | `key_file` | string | no | `'.cosign/cosign.key.sops'` | SOPS-verschlüsselter cosign-Schlüssel im aufrufenden Repo (`signing: key`). Nur die Zeichen `A-Za-z0-9._/-`; die Datei muss existieren, sonst bricht `plan` vor dem Build ab. |
 | input | `yq_image` | string | no | `'mikefarah/yq:4.54.3@sha256:7834187596ad56fd5a81436114e0b0b9dd54c91bb43946d1f7145b2be5f9c3d2'` | Image, das `yq` mitbringt (liest das Manifest), gepinnt als `name:tag@sha256` (Renovate pflegt Tag und Digest). |
-| input | `oras_image` | string | no | `'ghcr.io/oras-project/oras:v1.4.0@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013'` | Image, das `oras` mitbringt (Push, Digest, Referrer), gepinnt als `name:tag@sha256`. |
+| input | `oras_image` | string | no | `''` | Leer installiert die geprüfte ORAS-CLI. Optionales eigenes Image als `name:tag@sha256:<digest>`. |
 | input | `sops_image` | string | no | `'ghcr.io/getsops/sops:v3.13.3@sha256:857f5a151ac0b2bfc55c1e4e5581d66fb8e268e4d106b38e74191f3bac9d58ea'` | Image, das `sops` mitbringt (entschlüsselt den Schlüssel), gepinnt als `name:tag@sha256`. |
 | input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | JSON-Array der Runner-Labels für die Jobs dieses Workflows. |
 | input | `runs_on_amd64` | string | no | `'["self-hosted","Linux","X64","performance"]'` | An `docker-build.yml` durchgereicht: Runner des amd64-Builds. |
@@ -1349,6 +1349,13 @@ caller. A fork driving its own org has to change that constant.
 ---
 
 ## Composite Actions
+
+### `actions/install-oras`
+
+| Kind   | Name      | Type   | Required | Default | Description |
+|--------|-----------|--------|----------|---------|-------------|
+| output | `binary`  | string | —        | —       | Absoluter Pfad zur geprüften ORAS-CLI im temporären Verzeichnis des Jobs. |
+| output | `version` | string | —        | —       | Paketversion einschliesslich Wolfi-Revision. |
 
 ### `actions/install-trivy`
 

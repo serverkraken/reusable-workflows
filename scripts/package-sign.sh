@@ -13,7 +13,7 @@
 #   VISIBILITY, PRIVATE   Waechter-Variablen, siehe package-guard.sh. ID_TOKEN_URL des
 #                   Waechters leitet das Skript selbst aus ACTIONS_ID_TOKEN_REQUEST_URL ab.
 #   SUBJECTS        genau drei Zeilen ref@sha256:<64 hex>
-#   ORAS_IMAGE      Image mit oras, name:tag@sha256:<64 hex>
+#   ORAS_BIN        Verified local CLI. ORAS_IMAGE selects the pinned container override.
 #   REGISTRY_USER, REGISTRY_TOKEN   Zugang zur Registry
 #   keyless: CATALOG_SHA (needs.guard.outputs.catalog_sha),
 #            ACTIONS_ID_TOKEN_REQUEST_URL, ACTIONS_ID_TOKEN_REQUEST_TOKEN
@@ -48,7 +48,9 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 env -u REGISTRY_TOKEN -u SOPS_AGE_KEY -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
   ID_TOKEN_URL="${ACTIONS_ID_TOKEN_REQUEST_URL-}" bash "$here/package-guard.sh"
 
-: "${ORAS_IMAGE:?ORAS_IMAGE is required}"
+# shellcheck source=scripts/lib/oras.sh
+source "$here/lib/oras.sh"
+oras_validate
 : "${REGISTRY_USER:?REGISTRY_USER is required}"
 : "${REGISTRY_TOKEN:?REGISTRY_TOKEN is required}"
 
@@ -56,7 +58,6 @@ image_re='^[A-Za-z0-9][A-Za-z0-9._/:-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$'
 subject_re='^[a-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$'
 BUNDLE_TYPE="application/vnd.dev.sigstore.bundle.v0.3+json"
 
-[[ "$ORAS_IMAGE" =~ $image_re ]] || fail "ORAS_IMAGE must be name:tag@sha256:<64 hex>"
 retry_step="${BUNDLE_RETRY_STEP:-2}"
 [[ "$retry_step" =~ ^[0-9]+$ ]] || fail "BUNDLE_RETRY_STEP must be a number"
 
@@ -170,17 +171,12 @@ fi
 # fuenf Versuche mit wachsender Pause (Muster docker-build.yml, Manifest-Liste), danach
 # gilt die Ablehnung. Der Nachweis belegt, dass ein Bundle haengt, nicht dass es gueltig
 # ist oder aus diesem Lauf stammt; die Gueltigkeit prueft cosign verify im Test.
-oras_auth() {
-  printf '%s' "$REGISTRY_TOKEN" | env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u COSIGN_PRIVATE_KEY \
-    docker run --rm -i --user "$(id -u):$(id -g)" \
-    "$ORAS_IMAGE" "$@" --username "$REGISTRY_USER" --password-stdin
-}
 
 for s in "${subjects[@]}"; do
   reason=""
   found_bundle=0
   for attempt in 1 2 3 4 5; do
-    if found="$(oras_auth discover --artifact-type "$BUNDLE_TYPE" --format json "$s")"; then
+    if found="$(oras_auth "" discover --artifact-type "$BUNDLE_TYPE" --format json "$s")"; then
       if printf '%s' "$found" | jq -e --arg t "$BUNDLE_TYPE" \
         '[(.referrers // .manifests // [])[] | select(.artifactType == $t)] | length >= 1' >/dev/null 2>&1; then
         found_bundle=1

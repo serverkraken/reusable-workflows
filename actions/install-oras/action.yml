@@ -1,0 +1,37 @@
+name: Install verified ORAS
+description: Extract the catalog-pinned static Linux CLI into an isolated runner directory.
+outputs:
+  binary:
+    description: Absolute path to the ORAS executable.
+    value: ${{ steps.install.outputs.binary }}
+  version:
+    description: Version and build revision of the verified package.
+    value: ${{ steps.install.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - name: Verify and extract ORAS
+      id: install
+      shell: bash
+      env:
+        # renovate: datasource=github-releases depName=oras-project/oras
+        ORAS_VERSION: '1.5.0'
+      run: |
+        set -euo pipefail
+        case "$(uname -m)" in
+          x86_64) arch=x86_64 ;;
+          aarch64|arm64) arch=aarch64 ;;
+          *) echo "::error::Unsupported ORAS architecture" >&2; exit 1 ;;
+        esac
+        [[ "$ORAS_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        version="${ORAS_VERSION}-r0"
+        url="https://packages.wolfi.dev/os/$arch/oras-$version.apk"
+        dest=$(mktemp -d "$RUNNER_TEMP/oras.XXXXXXXX")
+        bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "$url" "$dest/tool.apk"
+        # APK v2 contains concatenated gzip streams. Extract only the static
+        # executable. Do not install the package or run any lifecycle hooks.
+        gzip -dc "$dest/tool.apk" | tar --ignore-zeros -xOf - usr/bin/oras > "$dest/oras"
+        test -s "$dest/oras"
+        chmod 0500 "$dest/oras"
+        echo "binary=$dest/oras" >> "$GITHUB_OUTPUT"
+        echo "version=$version" >> "$GITHUB_OUTPUT"

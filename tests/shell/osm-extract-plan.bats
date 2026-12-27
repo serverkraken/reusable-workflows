@@ -38,6 +38,14 @@ teardown() { cd /; rm -rf "$TESTDIR"; }
 
 out_has() { grep -qxF "$1" "$GITHUB_OUTPUT"; }
 
+@test "native ORAS needs no image override and still requires a pinned osmium" {
+  ORAS_IMAGE='' run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  ORAS_IMAGE='' OSMIUM_IMAGE=unverified run bash "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *osmium_image* ]]
+}
+
 @test "resolves date placeholder" {
   SOURCE_URL='https://h/x-{date}.osm.pbf' DATA_DATE=261101 run bash "$SCRIPT"
   [ "$status" -eq 0 ]

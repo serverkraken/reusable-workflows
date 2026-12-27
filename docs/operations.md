@@ -1518,7 +1518,7 @@ Das Arbeitsverzeichnis liegt unter `$RUNNER_TEMP` und wird am Ende entfernt. Auf
 - Aufrufer: `secrets: inherit` und `permissions: { contents: read, packages: write }`. Das Paket legt das aufrufende Repo mit seinem `GITHUB_TOKEN` beim ersten Push selbst an; dafür ist keine Freigabe nötig.
 - Die Sichtbarkeitsprüfung fragt `/orgs/<owner>/packages/…` ab und unterstützt damit nur Pakete von Organisationen; für ein Repo in einem User-Account bricht das Atom bei einem privaten Repo ab („could not read package visibility").
 - Download: die Quelle wird vorab per HEAD geprüft (404 scheitert sofort), `curl` läuft ohne URL-Globbing, die md5-Datei ist auf 4 KiB und 60 s begrenzt. Ohne `source_sha256` prüft das Atom nur die md5 desselben Servers und sagt das als Hinweis; für einen unabhängigen Pin `source_sha256` setzen. Die osmium-Container laufen ohne Netz, ohne Capabilities und ohne Rechte-Erweiterung.
-- Beide Werkzeug-Images (`ghcr.io/serverkraken/openstreetmap-overpass`, `ghcr.io/oras-project/oras`) sind öffentlich; es gibt keinen Registry-Login für den Pull.
+- Das öffentliche Osmium-Image `ghcr.io/serverkraken/openstreetmap-overpass` lässt sich ohne Anmeldung laden. ORAS kommt standardmäßig aus dem [geprüften Wolfi-Paket](#oras-prüfen-und-aktualisieren).
 - Das neue Paket erbt die Sichtbarkeit des Repos, das über die Annotation `org.opencontainers.image.source` verknüpft wird. Ist das Repo privat, ist das Paket privat; das Atom bricht ab, wenn das nicht stimmt. Ein weiteres Repo, das das Artefakt lesen soll (z. B. ein Aufrufer in einem anderen Repo), braucht Lesezugriff in den Package-Settings des Pakets (Actions-Zugriff **read**); das richtet ein Mensch nach dem ersten Push ein und nur, wenn er fehlt.
 
 ### Datum und Tag
@@ -1718,6 +1718,28 @@ Alle Jobs checken `scripts/package-*.sh` am Commit des aufgerufenen `package.yml
 ### Betriebshinweis: Concurrency
 
 Die Gruppe verwendet den effektiven Image-Präfix (standardmäßig das Repository) und den Tag aus der Eingabe oder aus `github.ref_name`. So landen ein Tag-Push und ein manueller Lauf für denselben Tag und Präfix in derselben Warteschlange. Die Einstellung `queue: max` erhält weitere wartende Aufträge bis zur Kapazitätsgrenze. Laufende Veröffentlichungen bleiben geschützt.
+
+## ORAS prüfen und aktualisieren
+
+`package.yml` und `osm-extract.yml` verwenden bei leerem `oras_image` die
+statische Linux-CLI aus dem [Wolfi-Paket](https://github.com/wolfi-dev/os/blob/main/oras.yaml).
+`actions/install-oras` prüft das Paket vor dem Entpacken anhand der im
+Katalog festgelegten SHA-256 und extrahiert nur `usr/bin/oras`. Dazu muss
+`packages.wolfi.dev` erreichbar sein. Fehlt der Pin oder weichen die Bytes
+ab, scheitert der Job. Ein explizites `oras_image` in der Form
+`name:tag@sha256:<digest>` behält den Containerbetrieb bei. Wer diese
+Option nutzt, prüft das eigene Image einschließlich seiner Systempakete.
+
+1. Bei Renovate-Updates den Upstream-Commit mit dem Wolfi-Rezept vergleichen.
+   Paketrevision und Version in `actions/install-oras/action.yml` prüfen.
+2. Für `x86_64` und `aarch64` die Signatur des Wolfi-Paketindex gegen den
+   vertrauenswürdigen Wolfi-Schlüssel und die jeweilige APK gegen den Index
+   prüfen. Beide SHA-256-Werte in `scripts/tool-downloads.sha256` aktualisieren.
+3. Je Architektur die ausführbare Datei mit `go version -m` kontrollieren
+   und alleine in einem Verzeichnis mit `trivy rootfs --scanners vuln
+   --severity HIGH,CRITICAL --exit-code 1 <Verzeichnis>` prüfen. Im Bericht
+   muss das Go-Binary erkannt sein. Anschließend die Integrationsläufe für
+   Paket-Signaturen und beide OSM-Architekturen prüfen.
 
 ## Trivy verification and reports
 
