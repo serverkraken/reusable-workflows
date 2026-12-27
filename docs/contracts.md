@@ -135,6 +135,7 @@ with:
 | input   | `tag`           | string  | no       | `''`                                           | Image tag; empty → auto-compute when `prerelease=true` |
 | input   | `prerelease`    | boolean | no       | `false`                                        | Reserve latest, version and internal tags. Automatic aliases are `pr-<number>` or `preview-<slug>-<branch hash>`, with the short SHA appended to the build tag |
 | input   | `image_name`    | string  | no       | `''`                                           | Image name (owner/repo). Empty → the workflow falls back to `${{ github.repository }}`. |
+| input | `release_evidence` | boolean | no | `false` | Require signing, provenance and SPDX for a staged release or prerelease. Record resolved BuildKit Docker materials, the SPDX archive checksum and only validated public GIT_SHA and APT_REFRESH arguments per platform. Private build secrets and all other arguments are unsupported. |
 | input   | `defer_publication` | boolean | no | `false` | Stage a non-prerelease image under a run-specific tag. Return its immutable digest reference and withhold the release tag and latest until promotion. |
 | input   | `dockerfile`    | string  | no       | `'./Dockerfile'`                               | Path to Dockerfile inside the checked-out repository, relative to its root |
 | input   | `context`       | string  | no       | `'.'`                                          | Directory inside the source checkout, relative to the repository root |
@@ -154,6 +155,7 @@ with:
 | output | `source_sha` | string | — | — | Commit resolved once for all architectures and provenance. |
 | output | `built_platforms` | string | — | — | Canonical sorted CSV of selected platforms. |
 | output | `digest_ref` | string | — | — | Immutable GHCR reference for scans, smoke tests and reports, including previews. |
+| output | `verified_release` | string | — | — | JSON receipt for the verified signature and provenance in this run. Empty unless release_evidence succeeds. |
 | output | `signed` | string | — | — | `true` when the signature step succeeded, false or empty when unsigned. |
 | input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs, von dem die Jobs ihre Composite Actions auschecken. Leer bedeutet den Commit des aufgerufenen Workflows (`job.workflow_sha`). `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
 | input   | `build_secret_repos` | string | no    | `''`                                           | Bare names of private org repositories (comma/newline-separated) the Dockerfile may read during the build. The build job mints a second App token restricted to `contents:read` on exactly these repos, right before the build, and passes it as BuildKit secret `github_token` (`RUN --mount=type=secret,id=github_token`). Never in a layer or the cache; revoked at job end. **Trust boundary:** any `RUN` that mounts it can print it — opting in trusts the Dockerfile with read access to those repos. Since v4.x. |
@@ -185,6 +187,8 @@ A call with `sign: false` and `attest: false` may omit `id-token: write`; every 
 
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
+| input | `require_evidence` | boolean | no | `false` | Require matching verified_release receipts for every direct build from this run and catalog SHA. Requires expected_sha for single-image recovery or release SHAs per component. Not supported for batches. |
+| input | `expected_sha` | string | no | `''` | Independent single-image release commit. Only direct builds. |
 | input | `expected_tag` | string | no | `''` | Independently resolved image tag for single-image recovery. Component releases use the release metadata. |
 | input | `batch_tag` | string | no | `''` | For staged matrix releases, require this exact version tag and an image array in results. |
 | input | `batch_platforms` | string | no | `''` | Requested platforms for the entire batch. Required with batch_tag. |
@@ -1296,7 +1300,8 @@ the same way.
 
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
-| input | `tag` | string | **yes** | — | Existing stable vX.Y.Z tag. |
+| input | `tag` | string | **yes** | — | Existing stable vX.Y.Z or requested component-vX.Y.Z tag. |
+| input | `component` | string | no | `''` | Fixed component name required before -vX.Y.Z. Empty accepts only unprefixed tags. |
 | output | `sha` | string | — | — | Verified commit on the default branch. |
 
 Requires a unique successful CI push for the exact tag commit. A missing or

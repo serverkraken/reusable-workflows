@@ -107,6 +107,7 @@ jobs:
       ref: ${{ github.event.pull_request.head.sha || github.sha }}
       sign: true
       attest: true
+      release_evidence: true
       sbom: true
       runs_on_amd64: '["ubuntu-latest"]'
       runs_on_arm64: '["ubuntu-24.04-arm"]'
