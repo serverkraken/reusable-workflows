@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.15.0](https://github.com/serverkraken/reusable-workflows/compare/v5.14.0...v5.15.0) (2026-12-28)
+
+
+### Features
+
+* Image-Prüfungen und Katalogtests anhand belegter Änderungen auswählen (ADR-0003) ([#562](https://github.com/serverkraken/reusable-workflows/issues/562)) ([b59eb29](https://github.com/serverkraken/reusable-workflows/commit/b59eb299746c01c3f73cf97681037e8ec55fc529))
+
 ## [5.14.0](https://github.com/serverkraken/reusable-workflows/compare/v5.13.0...v5.14.0) (2026-12-28)
 
 
