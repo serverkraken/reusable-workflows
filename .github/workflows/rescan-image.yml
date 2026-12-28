@@ -14,6 +14,9 @@ on:
         type: string
         default: 'linux/amd64,linux/arm64'
     secrets:
+      rescan_ghcr_read_token:
+        description: Optional read-only GHCR credential for private consumer pins on the default branch.
+        required: false
       release_please_app_client_id:
         required: true
       release_please_app_private_key:
@@ -78,7 +81,10 @@ jobs:
       upload_sarif: false
       # Preserve the count and evidence for the mandatory decision below.
       fail_on_findings: false
-    secrets: inherit
+    secrets:
+      release_please_app_client_id: ${{ secrets.release_please_app_client_id }}
+      release_please_app_private_key: ${{ secrets.release_please_app_private_key }}
+      rescan_ghcr_read_token: ${{ secrets.rescan_ghcr_read_token }}
   report:
     if: "!cancelled() && needs.pin.result != 'skipped'"
     needs: [pin, scan]
