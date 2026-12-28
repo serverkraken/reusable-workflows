@@ -178,6 +178,9 @@ func readProfile(path string) ([]byte, domain.Profile, error) {
 	if len(profile.Components) == 0 {
 		return nil, domain.Profile{}, errors.New("invalid profile JSON: components must not be empty")
 	}
+	if ci := profile.CI; ci != nil && ci.ImageScope != "" && (ci.ImageLab || (ci.ImageScope != "observe" && ci.ImageScope != "enforce")) {
+		return nil, domain.Profile{}, errors.New("invalid ci.image_scope")
+	}
 	return content, profile, nil
 }
 

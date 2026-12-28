@@ -88,6 +88,12 @@ fi
 # leeres `"workflows": {}`; das ist keine Deklaration. Ein Guard auf blosse
 # Anwesenheit hat prompt fuenf bestehende Tests abgewiesen, die voellig zu Recht
 # hier rendern.
+if ! jq -e '.ci.image_scope == null or .ci.image_scope == "" or
+    ((.ci.image_scope == "observe" or .ci.image_scope == "enforce") and .ci.image_lab != true)' "$PROFILE" >/dev/null; then
+  echo "::error::invalid ci.image_scope" >&2
+  exit 1
+fi
+
 if jq -e '(.workflows.e2e // null) != null' "$PROFILE" >/dev/null 2>&1; then
   echo "::error::profile declares .workflows.e2e; the shell renderer cannot render e2e.yml. Re-run with use_go_cli: true." >&2
   exit 1

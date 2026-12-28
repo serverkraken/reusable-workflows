@@ -7,7 +7,7 @@ import sys
 REQUIRED = {f".github/workflows/{name}.yml" for name in ("validate", "self-ci", "integration")}
 
 
-def verified(response, sha, repository, trigger):
+def complete(response, sha, repository):
     if len(response["workflow_runs"]) != response["total_count"]:
         return False
     runs = [r for r in response["workflow_runs"] if r["path"] in REQUIRED]
@@ -17,7 +17,12 @@ def verified(response, sha, repository, trigger):
                and r["head_repository"]["full_name"] == repository
                and r["status"] == "completed" and r["conclusion"] == "success" for r in runs):
         return False
-    return max(runs, key=lambda r: (r["updated_at"], r["id"]))["id"] == trigger
+    return runs
+
+
+def verified(response, sha, repository, trigger):
+    runs = complete(response, sha, repository)
+    return bool(runs) and max(runs, key=lambda r: (r["updated_at"], r["id"]))["id"] == trigger
 
 
 if __name__ == "__main__":

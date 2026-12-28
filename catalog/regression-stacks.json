@@ -1,0 +1,79 @@
+{
+  "flutter": {
+    "paths": [
+      "actions/setup-flutter-toolchain/",
+      "scripts/resolve-flutter-version.sh",
+      "tests/fixtures/flutter-app/",
+      "tests/fixtures/flutter-app-codegen/"
+    ],
+    "self-ci": [
+      "lint-flutter-happy",
+      "lint-flutter-codegen",
+      "test-flutter-happy",
+      "build-flutter-android-happy"
+    ],
+    "integration": [
+      "test-release-flutter-android",
+      "assert-flutter-release-has-apk-and-aab"
+    ]
+  },
+  "helm": {
+    "paths": [
+      "tests/fixtures/helm-only/",
+      "tests/fixtures/helm-unittest/",
+      "tests/fixtures/helm-oci-dep/",
+      "tests/fixtures/helm-required-values/",
+      "tests/fixtures/helm-image-pins/",
+      "tests/fixtures/helm-render/"
+    ],
+    "self-ci": [
+      "lint-helm-happy",
+      "lint-helm-unittest-happy",
+      "lint-helm-oci-dep",
+      "lint-helm-lint-values",
+      "helm-render-ok"
+    ],
+    "integration": [
+      "test-helm-publish",
+      "test-helm-publish-oci-dep",
+      "test-helm-publish-lint-values",
+      "test-helm-publish-image-pins",
+      "test-helm-publish-real",
+      "assert-helm-publish-real"
+    ]
+  },
+  "rust": {
+    "paths": [
+      "tests/fixtures/lint-test/rust-happy/",
+      "tests/fixtures/lint-test/rust-workspace/"
+    ],
+    "self-ci": [
+      "lint-rust-happy",
+      "lint-rust-workspace-happy",
+      "test-rust-happy",
+      "test-rust-mise-happy"
+    ],
+    "integration": []
+  },
+  "python": {
+    "paths": [
+      "actions/setup-python-deps/",
+      "tests/fixtures/lint-test/python-poetry-happy/",
+      "tests/fixtures/lint-test/python-uv-happy/",
+      "tests/fixtures/lint-test/python-pip-happy/",
+      "tests/fixtures/python-wheel/"
+    ],
+    "self-ci": [
+      "lint-python-poetry-happy",
+      "lint-python-uv-happy",
+      "lint-python-pip-happy",
+      "test-python-poetry-happy",
+      "test-python-uv-happy",
+      "test-python-pip-happy"
+    ],
+    "integration": [
+      "test-python-wheel",
+      "assert-python-wheel"
+    ]
+  }
+}

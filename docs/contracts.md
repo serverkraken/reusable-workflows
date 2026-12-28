@@ -453,6 +453,8 @@ are excluded. Missing reports cannot grant approval or change a scan result.
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
 | input | `images` | string | **yes** | — | Non-empty JSON array. Each entry has a unique `name`, optional `dockerfile`, `context`, `platforms`, newline-separated `build_args`, `arguments` (catalog-generated build arguments) and `paths`. |
+| input | `scope_mode` | string | no | `''` | Empty preserves existing selection. `observe` compares while running all images. `enforce` requires matching base evidence for every omission (ADR 0003). |
+| input | `force_full` | boolean | no | `false` | Disable all exclusions on ready PRs. |
 | input | `timeout_minutes` | number | no | `60` | Timeout for the entire job on each native platform. Trivy uses the same limit. Build and scan share the job budget. |
 
 Exact paths and directory prefixes ending in `/` describe
@@ -471,11 +473,16 @@ rendering new image callers against earlier tags fails before any write. No regi
 OIDC or signing secrets are needed. Build and blocking Trivy scan consume
 the same local archive. Grant `contents: read` and `pull-requests: read`.
 
+With a scope profile additionally grant `actions: read` for the base jobs.
+Use explicit read-only caller permissions. The selector inherits these scopes.
+See [profile and fallback](operations.md#prüfumfang-für-images) for both atoms.
+
 ### `image-ci.yml`
 
 Select PR image scope and report the entire set of checked digests once.
 The caller grants contents/actions read and pull-requests/statuses write.
 Trigger on opened, synchronize, reopened, ready_for_review and converted_to_draft.
+Pass the same `scope_mode` and `force_full` to both phases.
 Call `select` as `scope`, then `finish` as `image-summary` with
 `always() && !cancelled()` and every listed job as a direct dependency.
 All selected images must share one checkout SHA. Pushes require the triggering
@@ -488,6 +495,9 @@ status to enforce this gate. Main always requires the complete job set.
 |---|---|---|---|---|---|
 | input | `phase` | string | yes | — | `select`, `finish` or `comment` for a caller with an independent gate. |
 | input | `images` | string | no | `'[]'` | Optional dependency declarations for select. Names must match the build IDs in pairs. |
+| input | `scope_mode` | string | no | `''` | Empty preserves existing selection. `observe` compares while running all images. `enforce` requires matching base evidence for every omission (ADR 0003). |
+| input | `force_full` | boolean | no | `false` | Disable all exclusions on ready PRs. |
+| output | `proof` | string | — | — | JSON evidence of a reduced scope including the base run, catalog, merge, head and targets. Empty for complete verification. |
 | output | `selected` | string | — | — | JSON array of selected build IDs. Empty string for legacy full selection. |
 | input | `pairs` | string | yes | — | Nonempty JSON map of build IDs to unique scan IDs. Pass the same map to both phases. |
 | input | `required` | string | no | `'[]'` | JSON array of always-required job IDs, including scope for finish. |

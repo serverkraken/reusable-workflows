@@ -1962,6 +1962,65 @@ Andere Tags und vollständige Commit-IDs müssen lokal vorhanden sein oder
 ebenfalls mit dieser Einstellung aufgelöst werden.
 
 
+### Prüfumfang für Images
+
+Das optionale Profil `.github/image-scope.json` verwendet exakte relative
+Pfade oder Verzeichnisse mit abschließendem Schrägstrich. Ein Beispiel für
+zwei Images, die beide denselben Quellbaum einlesen, sieht so aus.
+
+```json
+{
+  "schema": 1,
+  "targets": {
+    "web": ["Dockerfile.web", "frontend/", "docker/web/"],
+    "admin": ["Dockerfile.admin", "frontend/", "docker/admin/"]
+  },
+  "shared": ["package-lock.json"],
+  "irrelevant": ["README.md", "docs/"]
+}
+```
+
+Die Schlüssel entsprechen exakt den Namen im Input `images`. Bei generierten
+Callern ist das der Dockerfile-Pfad. Nimm das Dockerfile und alle bestehenden
+`paths` auf. Prüfe vor jedem Ausschluss COPY, ADD, Kontext, Build-Argumente
+und gemeinsame Dateien. Produktive Pfade haben Vorrang. Unbekannte Dateien,
+`.github/` und Dockerignore-Dateien lösen die Vollprüfung aus. Bei einem
+Umzug zählen alter und neuer Name.
+
+1. Führe im Repo `sk-workflows plan --base origin/main` aus. Git und Python
+   ab 3.9 genügen. `--repo-path` wählt die Wurzel, `--format json` liefert
+   Basis, Head, Pfade, Schema und Gründe. Auch Änderungen im Arbeitsbaum und
+   neue, nicht ignorierte Dateien zählen. Ohne Profil gilt Vollumfang.
+2. Beginne mit `ci.image_scope: observe` im Onboarding-Manifest oder
+   `scope_mode: observe` im Caller. Bei `image-ci` gilt derselbe Wert für
+   `select` und `finish`. Die Auswahl protokolliert Vorschlag und Ausführung.
+   Alle Images werden geprüft. Bei `image-check` dem Aufruf nur `contents: read`,
+   `pull-requests: read` und `actions: read` geben. Ohne Profil bleibt der
+   direkte Einzelbau erhalten. `image_lab` hat einen eigenen Prüfpfad.
+3. Vergleiche mit kontrollierten Änderungen und bisherigen PRs. Wenn kein
+   erforderliches Ziel fehlt, wechsle für dieses Repo auf `enforce`.
+   Erst nach erfolgreichem Push auf den Standardbranch kann der nächste
+   bereite PR Arbeit einsparen. Nur der aktuelle Merge mit beiden richtigen
+   Eltern, unverändertem Basisprofil und komplett erfolgreichem `ci.yml`-Push
+   mit denselben Plattformjobs und derselben Katalog-SHA genügt.
+   Fehlt ein Beleg, laufen alle Images. Fehler des Auswahljobs blockieren.
+   Das gilt auch bei leerer Auswahl. Leichte Prüfungen bleiben Pflicht.
+4. Zum Erzwingen aller Prüfungen `force_full: true` setzen oder das Label
+   `ci:full` vor der nächsten Revision setzen. Das Label allein startet
+   keinen Lauf. Zum Aussetzen einer Auswahl auf `observe` zurückstellen.
+   Auf main wird stets vollständig geprüft.
+
+### Abhängigkeiten der Katalogtests
+
+`catalog/regression-stacks.json` ordnet isolierte Änderungen an Actions,
+Skripten und Fixtures den Tests der Flutter-, Helm-, Python- und Rust-Atome
+in Self-CI und Integration zu. Nur die dort ausdrücklich aufgeführten
+unabhängigen Jobs dürfen entfallen. Die Summary nennt die ausgelassenen
+Jobs und ihren Grund. Die drei vollständigen Push-Suites auf der exakten
+Basis müssen grün sein. Änderungen an Workflows, zentralen Vorlagen, der
+Auswahl selbst und unbekannten Pfaden erfordern die Vollsuite. Die enge
+bestehende Ausnahme für Release-Metadaten wird separat geprüft.
+
 ### Getrennte Freigabe für langsame Integrationstests
 
 Mit `ci.integration_task` benennt ein Repo eine zusätzliche mise-Task für

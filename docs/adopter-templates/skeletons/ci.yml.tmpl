@@ -31,6 +31,7 @@
 {{- $sep := "\n" -}}
 {{- $charts := coll.Slice -}}
 {{- $integration := index $ci "integration_task" | default "" -}}
+{{- $scope := index $ci "image_scope" | default "" -}}
 {{- $lab := index $ci "image_lab" | default false -}}
 {{- $required := coll.Slice -}}
 {{- $images := coll.Slice -}}
@@ -77,7 +78,14 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+{{- if $scope }}
+      actions: read
+{{- end }}
     with:
+{{- if $scope }}
+      scope_mode: {{ $scope | strings.Quote }}
+      force_full: {{`${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}`}}
+{{- end }}
       images: >-
         {{ data.ToJSON $images }}
 {{- end }}

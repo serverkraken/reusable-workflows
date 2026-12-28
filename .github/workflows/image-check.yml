@@ -2,6 +2,14 @@ name: image-check
 on:
   workflow_call:
     inputs:
+      scope_mode:
+        type: string
+        default: ''
+        description: Optional schema 1 scope. Observe all or enforce verified exclusions.
+      force_full:
+        type: boolean
+        default: false
+        description: Require every image on ready PRs.
       images:
         required: true
         type: string
@@ -11,16 +19,13 @@ on:
         default: 60
         description: Total platform job timeout in minutes. Also sets the Trivy image scan deadline.
 
-permissions:
-  contents: read
-  pull-requests: read
-
 jobs:
   select:
-    # A single image has no siblings to exclude. Revalidate it before building.
+    # Only trusted catalog code runs here. Inherit the caller's read scopes
+    # so legacy callers do not have to grant actions:read for base evidence.
     if: >-
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-      (fromJSON(inputs.images)[1] || !fromJSON(inputs.images)[0].name ||
+      (inputs.scope_mode != '' || fromJSON(inputs.images)[1] || !fromJSON(inputs.images)[0].name ||
       !contains(fromJSON('["linux/amd64,linux/arm64","linux/amd64","linux/arm64"]'),
         fromJSON(inputs.images)[0].platforms || 'linux/amd64,linux/arm64'))
     runs-on: >-
@@ -33,20 +38,39 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       selected: ${{ steps.plan.outputs.selected }}
       reasons: ${{ steps.plan.outputs.reasons }}
+      proof: ${{ steps.plan.outputs.proof }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: serverkraken/reusable-workflows
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
+      - name: Read both parents of this exact PR merge
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: >-
+          inputs.scope_mode != '' && !inputs.force_full &&
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        with:
+          path: .scope
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/image-scope.json
       - name: Select affected images
         id: plan
         env:
+          SCOPE_MODE: ${{ inputs.scope_mode }}
+          FORCE_FULL: ${{ inputs.force_full }}
+          CATALOG_SHA: ${{ job.workflow_sha }}
           GH_TOKEN: ${{ github.token }}
           IMAGES: ${{ inputs.images }}
         run: python3 scripts/select-images.py
 
   verify:
+    permissions:
+      contents: read
+      pull-requests: read
     needs: select
     if: >-
       !cancelled() && !github.event.pull_request.draft &&
@@ -176,6 +200,9 @@ jobs:
           compression-level: 0
 
   summary:
+    permissions:
+      contents: read
+      pull-requests: read
     name: ${{ github.event.pull_request.draft && 'draft' || !needs.verify.outputs.failure_job && contains(needs.*.result, 'cancelled') && 'cancelled' || 'required' }}
     needs: [select, verify]
     # A queued always() job can hold the PR concurrency group after cancellation.
@@ -196,6 +223,13 @@ jobs:
           IMAGES: ${{ needs.select.outputs.selected }}
           VERIFY: ${{ needs.verify.result }}
           FAILURE_JOB: ${{ needs.verify.outputs.failure_job }}
+          SCOPE_MODE: ${{ inputs.scope_mode }}
+          FORCE_FULL: ${{ inputs.force_full }}
+          CATALOG_SHA: ${{ job.workflow_sha }}
+          PROOF: ${{ needs.select.outputs.proof }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          REQUESTED: ${{ inputs.images }}
           DIRECT: ${{ needs.select.result == 'skipped' && inputs.images || '' }}
         run: |
           set -euo pipefail
@@ -207,7 +241,22 @@ jobs:
             [[ "$SELECT" == skipped && -z "$IMAGES" && "$VERIFY" == skipped ]]
             echo "Draft PR. Image builds and scans start on ready_for_review." >> "$GITHUB_STEP_SUMMARY"
           else
-            if [[ "$SELECT" == skipped ]]; then
+            if [[ -n "${SCOPE_MODE:-}" ]]; then
+              [[ "$SELECT" == success ]]
+              targets=$(jq -ce 'map(.name) | sort | select(length>0 and length==(unique|length))' <<< "$REQUESTED")
+              if ! jq -e --argjson all "$targets" '. == $all' <<< "$IMAGES" >/dev/null; then
+                [[ "$SCOPE_MODE" == enforce && "$FORCE_FULL" == false && "$GITHUB_EVENT_NAME" == pull_request ]]
+                jq -e --arg base "$BASE" --arg head "$HEAD" --arg merge "$GITHUB_SHA" --arg catalog "$CATALOG_SHA" \
+                  --argjson all "$targets" --argjson chosen "$IMAGES" '
+                  .schema==1 and .base==$base and .head==$head and .merge==$merge and .catalog==$catalog and
+                  (.run|type=="number" and .>0) and .targets==$all and .selected==$chosen and
+                  ($chosen|type=="array" and .==unique and (. - $all)==[])' <<< "${PROOF:-null}"
+                if [[ "$IMAGES" == '[]' ]]; then
+                  [[ "$VERIFY" == skipped ]]
+                  exit 0
+                fi
+              fi
+            elif [[ "$SELECT" == skipped ]]; then
               jq -e 'type=="array" and length==1 and (.[0].name|type=="string" and length>0)' <<< "${DIRECT:-}"
             else
               [[ "$SELECT" == success ]]

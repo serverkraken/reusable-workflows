@@ -14,6 +14,14 @@ on:
         type: string
         required: true
         description: 'select, finish or comment (external gate).'
+      scope_mode:
+        type: string
+        default: ''
+        description: Optional schema 1 scope. Observe all or enforce verified exclusions.
+      force_full:
+        type: boolean
+        default: false
+        description: Require every image on ready PRs.
       images:
         type: string
         default: '[]'
@@ -34,6 +42,8 @@ on:
         type: boolean
         default: false
     outputs:
+      proof:
+        value: ${{ jobs.gate.outputs.proof }}
       selected:
         value: ${{ jobs.gate.outputs.selected }}
       base_run:
@@ -55,6 +65,7 @@ jobs:
     timeout-minutes: ${{ inputs.timeout_minutes }}
     outputs:
       selected: ${{ steps.impact.outputs.selected }}
+      proof: ${{ steps.impact.outputs.proof }}
       scope: ${{ steps.select.outputs.scope }}
       base_run: ${{ steps.select.outputs.base_run }}
     steps:
@@ -80,7 +91,8 @@ jobs:
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         if: >-
-          inputs.phase == 'select' && inputs.metadata && github.event_name == 'pull_request' &&
+          inputs.phase == 'select' && inputs.metadata && !inputs.force_full && inputs.scope_mode == '' &&
+          github.event_name == 'pull_request' &&
           !github.event.pull_request.draft && startsWith(github.head_ref, 'release-please--') &&
           github.event.pull_request.head.repo.full_name == github.repository
         id: checkout
@@ -175,10 +187,25 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .catalog
           persist-credentials: false
+      - name: Read both parents of this exact PR merge
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: >-
+          inputs.phase == 'select' && steps.select.outputs.scope == 'full' && inputs.scope_mode != '' && !inputs.force_full &&
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        with:
+          path: .scope
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/image-scope.json
       - name: Select affected build IDs
         id: impact
         if: inputs.phase == 'select' && inputs.images != '[]' && steps.select.outputs.scope == 'full'
         env:
+          SCOPE_MODE: ${{ inputs.scope_mode }}
+          FORCE_FULL: ${{ inputs.force_full }}
+          CATALOG_SHA: ${{ job.workflow_sha }}
           GH_TOKEN: ${{ github.token }}
           IMAGES: ${{ inputs.images }}
           PAIRS: ${{ inputs.pairs }}
@@ -198,12 +225,17 @@ jobs:
           EXTRA: ${{ inputs.extra }}
           PHASE: ${{ inputs.phase }}
           DRAFT: ${{ github.event.pull_request.draft }}
+          SCOPE_MODE: ${{ inputs.scope_mode }}
+          FORCE_FULL: ${{ inputs.force_full }}
+          CATALOG_SHA: ${{ job.workflow_sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
           METADATA: ${{ inputs.metadata }}
         run: |
           set -euo pipefail
           [[ "$PHASE" == finish || "$PHASE" == comment ]]
           jq -er --argjson pairs "$PAIRS" --argjson light "$REQUIRED" --argjson extra "$EXTRA" \
             --arg commit "$GITHUB_SHA" --arg head "${PR_HEAD:-}" \
+            --arg mode "${SCOPE_MODE:-}" --arg force "${FORCE_FULL:-}" --arg base "${BASE:-}" --arg catalog "${CATALOG_SHA:-}" \
             --arg phase "$PHASE" --arg draft "$DRAFT" --arg event "$GITHUB_EVENT_NAME" --arg meta "$METADATA" '
             . as $jobs |
             (if $phase == "finish" then .scope.outputs.scope else "full" end) as $scope |
@@ -223,16 +255,28 @@ jobs:
               if all($heavy[]; $jobs[.].result == "skipped") then $scope else error("unexpected image jobs") end
             else
               ((.scope.outputs.selected // "") | if . == "" then ($pairs|keys) else fromjson end) as $chosen |
-              if ($chosen|type!="array" or length==0 or length!=(unique|length)) or
+              if $mode != "" and $chosen != ($pairs|keys) then
+                (.scope.outputs.proof | fromjson) as $proof |
+                if $mode=="enforce" and $force=="false" and $event=="pull_request" and
+                   $proof.schema==1 and $proof.base==$base and $proof.head==$head and
+                   $proof.merge==$commit and $proof.catalog==$catalog and
+                   ($proof.run|type=="number" and .>0) and $proof.targets==($pairs|keys) and $proof.selected==$chosen
+                then . else error("unverified reduction") end
+              else . end |
+              if ($chosen|type!="array" or length!=(unique|length)) or
+                 ($mode=="" and ($chosen|length)==0) or
                  ($chosen - ($pairs|keys) | length) != 0 or
                  ($event!="pull_request" and ($chosen|sort)!=($pairs|keys)) or
                  any($extra[]; $jobs[.].result != "success")
               then error("invalid selection or failed integration") else . end |
               ([$chosen[] | $jobs[.].outputs.source_sha] | unique) as $sources |
-              if ($sources | length) != 1 or
+              if $chosen==[] then .
+              elif ($sources | length) != 1 or
                  ($sources[0] != $commit and ($event != "pull_request" or $sources[0] != $head))
               then error("image sources differ from the checked revision") else . end |
-              $pairs | to_entries[] |
+              (if $chosen==[] then "Images covered by verified base run " + (.scope.outputs.proof|fromjson|.run|tostring)
+               else empty end),
+              ($pairs | to_entries[] |
               .key as $id |
               if ($chosen | index($id)) == null then
                 if $jobs[.key].result=="skipped" and $jobs[.value].result=="skipped" then empty
@@ -251,7 +295,7 @@ jobs:
                  ($scan.findings_count == "0")
               then "• `" + $build.digest_ref + "` · " +
                    (if $build.signed == "true" then "signed" else "unsigned" end) + " · Trivy passed · built " + $build.source_sha
-              else error("missing digest, scan result or outstanding findings") end
+              else error("missing digest, scan result or outstanding findings") end)
             end' <<< "$RESULTS" > "$RUNNER_TEMP/images.tmp"
           mv "$RUNNER_TEMP/images.tmp" "$RUNNER_TEMP/images.md"
 

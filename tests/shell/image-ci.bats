@@ -148,3 +148,19 @@ GH
   PHASE=select SELECT_STATE=failure bash publish
   grep -q 'selection failed' sent
 }
+
+@test "every omitted build and scanner needs a matching full baseline" {
+  export BASE=b PR_HEAD=h CATALOG_SHA=c FORCE_FULL=false SCOPE_MODE=enforce
+  RESULTS=$(jq --arg merge "$GITHUB_SHA" '
+    .scope.outputs.selected="[]" |
+    .scope.outputs.proof=({base:"b",head:"h",merge:$merge,catalog:"c",run:222,schema:1,targets:["first","second"],selected:[]}|tojson) |
+    (.first,.second,.scan1,.scan2).result="skipped"' <<< "$RESULTS")
+  bash report
+  grep -q 'verified base run 222' images.md
+  for mismatch in BASE=old FORCE_FULL=true SCOPE_MODE=observe PR_HEAD=old CATALOG_SHA=other; do
+    run env "$mismatch" bash report
+    [ "$status" -ne 0 ]
+  done
+  run env RESULTS="$(jq '.first.result="failure"' <<< "$RESULTS")" bash report
+  [ "$status" -ne 0 ]
+}

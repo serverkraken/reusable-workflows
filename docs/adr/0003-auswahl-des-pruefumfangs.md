@@ -1,6 +1,6 @@
 # 0003 · Auswahl des Prüfumfangs
 
-27.12.2026 · Proposed
+28.12.2026 · Accepted (Soenne)
 
 ## Kontext
 
@@ -12,7 +12,7 @@ begrenzte Release-Metadaten einen erfolgreichen Basislauf nachweisen.
 Überspringen von Markdown wäre falsch. Bei buchregal ist beispielsweise
 `api/README.md` eine Build-Eingabe.
 
-## Entscheidungsvorschlag
+## Entscheidung
 
 Ein optionales Profil mit Schema 1 ordnet jedem Ziel Eingaben, gemeinsame
 Abhängigkeiten und ausdrücklich irrelevante Pfade zu. Bestehende `paths`
