@@ -595,6 +595,21 @@ The rendered `ci.yml` (and `prerelease.yml`) in every onboarded adopter pulls a 
 - `working_directory`, `image_name`, `dockerfile`, `tag`, `prerelease` — per-component or build-derived.
 - `paths_ignore` — multi-line strings, awkward in Variables UI.
 
+## Private Image-Digests erneut prüfen
+
+Bei `rescan-image.yml` genügt `packages: read`, wenn das verwendende
+Repository auf das Paket zugreifen darf. Für private Pakete eines anderen
+Repos derselben Organisation lässt sich das dort bereits verwaltete
+Nur-Lese-Secret ausdrücklich zuordnen. In den Block `secrets` des
+Nachscan-Jobs kommt zusätzlich `rescan_ghcr_read_token: ${{ secrets.GHCR_READ_TOKEN }}`.
+Das Secret gehört weder in Build-Argumente noch in Ausgaben.
+
+Die Anmeldung verwendet diesen Zugang nur für einen vollständigen
+GHCR-Digest der eigenen Organisation bei einem Zeitplan oder manuellen
+Start auf dem Standardbranch. Alle anderen Aufrufe verwenden weiterhin
+das Job-Token. Bei `MANIFEST_UNKNOWN` zunächst den Pin und den Lesezugriff
+des Verbrauchers prüfen. Ein gescheiterter Abruf schließt keine Meldung.
+
 ## Image-Veröffentlichung nach einem Fehler fortsetzen
 
 Für einen Release mit `defer_publication: true` und `docker-promote.yml`
