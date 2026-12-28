@@ -155,7 +155,8 @@ PY
     [[ "$name" == *"contains(needs.*.result, 'cancelled')"*" / cancelled"*" / summary"* ]]
   done
   # The release fixture must still be removed on cancellation.
-  [ "$(yq -r '.jobs.cleanup-flutter-release.if' .github/workflows/integration.yml)" = "always() && needs.scope.outputs.mode == 'full'" ]
+  release=$(yq -r '.jobs.test-release-flutter-android.if' .github/workflows/integration.yml)
+  [ "$(yq -r '.jobs.cleanup-flutter-release.if' .github/workflows/integration.yml)" = "always() && $release" ]
 }
 
 @test "independent cleanup targets and implicit package defaults have stable lock keys" {

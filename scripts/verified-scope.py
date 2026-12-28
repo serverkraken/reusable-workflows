@@ -38,7 +38,12 @@ def trusted_diff(root, event):
             and current["merge_commit_sha"] == merge
             and current["head"]["sha"] == head and current["base"]["sha"] == base
             and not any(label["name"] == "ci:full" for label in current["labels"]))
-    return planner["diff"](root, base, merge)
+    paths = planner["diff"](root, base, merge)
+    # Some image-ci callers build the head directly, even on a stale branch.
+    # Include changes on the base side too, including workflow/profile drift.
+    if os.environ.get("PAIRS"):
+        paths.update(planner["diff"](root, base, head))
+    return paths
 
 
 def verified_run(base, branch, catalog, pairs, matrix):

@@ -251,6 +251,8 @@ jobs:
               if $scope != "draft" then error("draft scope mismatch") else . end
             elif $scope != "full" and ($event != "pull_request" or $scope != "metadata" or $meta != "true")
             then error("unexpected CI scope") else . end |
+            if $scope == "metadata" and ($mode != "" or $force=="true") then
+              error("metadata reduction disabled") else . end |
             if $scope != "full" then
               if all($heavy[]; $jobs[.].result == "skipped") then $scope else error("unexpected image jobs") end
             else

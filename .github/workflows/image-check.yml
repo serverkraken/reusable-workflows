@@ -32,7 +32,7 @@ jobs:
       ${{ fromJSON(github.event_name == 'pull_request' &&
       (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]')
       && '["ubuntu-24.04"]' || '["self-hosted","Linux","low-performance"]') }}
-    # timeout-fixed: catalog checkout and paginated metadata only
+    # timeout-fixed: checkout, merge comparison and base run evidence
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}

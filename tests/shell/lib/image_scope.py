@@ -105,5 +105,9 @@ ref["path"] = prefix + "image-ci.yml@v5"
 jobs[:] = ["image-summary / image-ci", *[f"{n} / {s}" for n in "ab" for s in ("build amd64", "merge manifest list")],
            "scan-a / scan", "scan-b / scan"]
 assert proof()["run"] == 45
+original_diff = engine["diff"]
+engine["diff"] = lambda root, old, new: {"a/file"} if new == head else {"README.md"}
+assert decide(images, event, matrix, "enforce", root)[1]["selected"] == ["a"]
+engine["diff"] = original_diff
 jobs.pop()
 assert not proof()
