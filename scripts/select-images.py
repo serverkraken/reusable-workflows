@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 
 
@@ -100,7 +101,9 @@ def main():
     pr = event.get("pull_request")
     draft = bool(pr and pr["draft"])
     paths = None
-    if pr and not draft and all(i.get("paths") for i in images):
+    mode = os.environ.get("SCOPE_MODE")
+    force = os.environ.get("FORCE_FULL") == "true"
+    if not mode and not force and pr and not draft and all(i.get("paths") for i in images):
         try:
             paths = changes(event, repo)
         except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
@@ -108,11 +111,19 @@ def main():
     reasons = select(images, paths, draft)
     fork = bool(pr and (pr["head"]["repo"]["full_name"] != repo or
                         pr["user"]["login"] == "dependabot[bot]"))
+    proof = {}
+    if mode and not draft:
+        scope = runpy.run_path(str(Path(__file__).with_name("verified-scope.py")))
+        reasons, proof = scope["decide"](images, event, matrix(images, reasons, fork), mode)
     jobs = matrix(images, reasons, fork)
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        if proof:
+            print("proof=" + json.dumps(proof, separators=(",", ":")), file=out)
         print("selected=" + json.dumps(sorted({job["name"] for job in jobs})), file=out)
         print("reasons=" + json.dumps(reasons, separators=(",", ":")), file=out)
         print("matrix=" + json.dumps({"include": jobs}, separators=(",", ":")), file=out)
+    if mode and not draft:
+        return
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print("## Image selection", file=summary)
         for name, why in sorted(reasons.items()):

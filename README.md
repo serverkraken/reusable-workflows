@@ -207,6 +207,11 @@ Gemeinsame Bausteine unter `actions/`, intern von den Atomen genutzt und für fo
 
 ## Die `sk-workflows`-CLI
 
+Mit `sk-workflows plan --base origin/main` siehst du lokal, welche Images
+von Änderungen betroffen sind. Für JSON ergänze `--format json`. Die
+[Vorschau mit Prüfprofil](docs/operations.md#prüfumfang-für-images)
+braucht Git und Python ab 3.9. Über eine Freigabe entscheidet allein die CI.
+
 Die Onboarding-Logik (Profil-Erkennung, Rendering, Drift, Repo-Defaults) steckt in einer Go-CLI unter `cmd/sk-workflows` — die Workflows rufen sie auf, lokal lässt sie sich zum Vorschau-Rendern nutzen:
 
 ```bash

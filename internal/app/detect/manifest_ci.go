@@ -32,6 +32,7 @@ func ciSpecFrom(man *manifest.Manifest, hasManifest bool) *domain.CISpec {
 	}
 	spec := &domain.CISpec{
 		Atoms:                    append([]string{}, man.CI.Atoms...),
+		ImageScope:               man.CI.ImageScope,
 		ImageLab:                 man.CI.ImageLab,
 		IntegrationTask:          man.CI.IntegrationTask,
 		MiseTask:                 man.CI.MiseTask,

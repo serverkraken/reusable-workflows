@@ -37,8 +37,11 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
+      omit: ${{ steps.scope.outputs.omit }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
@@ -49,6 +52,9 @@ jobs:
         id: scope
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          FORCE_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          STACK_WORKFLOW: integration
           BASE: ${{ github.event.pull_request.base.sha }}
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
@@ -57,7 +63,7 @@ jobs:
           if [[ "$EVENT" == pull_request ]]; then
             if [[ "$DRAFT" == true ]]; then
               mode=draft
-            else
+            elif [[ "$FORCE_FULL" != true ]]; then
               mode=$(python3 scripts/catalog-scope.py "$BASE")
             fi
           fi
@@ -919,7 +925,7 @@ jobs:
   #       to a test OCI registry path. No actual push (dry_run: true). -----
   test-helm-publish:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-helm-publish')
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     with:
@@ -932,7 +938,7 @@ jobs:
   # Chart mit OCI-Abhaengigkeit: ohne `dependency_build` scheitert das Packen.
   test-helm-publish-oci-dep:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-helm-publish-oci-dep')
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     with:
@@ -945,7 +951,7 @@ jobs:
   # Chart, dessen Schema `image` verlangt: ohne `lint_values` scheitert helm lint.
   test-helm-publish-lint-values:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-helm-publish-lint-values')
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     with:
@@ -961,7 +967,7 @@ jobs:
   # Der Gegenbeweis ohne Pins steht in failure-paths-nightly.yml.
   test-helm-publish-image-pins:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-helm-publish-image-pins')
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     with:
@@ -1033,7 +1039,7 @@ jobs:
   # verweigert das Loeschen der letzten getaggten Version (gemessen bei K-8).
   test-helm-publish-real:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-helm-publish-real')
     uses: ./.github/workflows/helm-publish.yml
     secrets: inherit
     permissions:
@@ -1047,7 +1053,7 @@ jobs:
 
   assert-helm-publish-real:
     needs: [scope, test-helm-publish-real]
-    if: always() && !cancelled() && needs.scope.outputs.mode == 'full'
+    if: always() && !cancelled() && needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'assert-helm-publish-real')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1160,7 +1166,7 @@ jobs:
   #       tests/shell/python-wheel-verify.bats. -----
   test-python-wheel:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-python-wheel')
     uses: ./.github/workflows/python-wheel.yml
     with:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
@@ -1984,7 +1990,7 @@ jobs:
   #       namespace — the auto-derive path is exercised by real adopters. -----
   test-release-flutter-android:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-release-flutter-android')
     uses: ./.github/workflows/release-flutter-android.yml
     secrets: inherit
     with:
@@ -2044,7 +2050,7 @@ jobs:
     # Release loeschen, BEVOR assert-flutter-release-has-apk-and-aab seine
     # Assets liest — und die Zusicherung waere ein Rennen.
     needs: [scope, test-release-flutter-android, assert-flutter-release-has-apk-and-aab]
-    if: always() && needs.scope.outputs.mode == 'full'
+    if: always() && needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-release-flutter-android')
     runs-on: ubuntu-latest
     steps:
       - name: Delete fixture release
@@ -2089,6 +2095,7 @@ jobs:
       - assert-secret-scan-git-mode
       - assert-version-badges-commit
       - assert-chart-image-bump-commit
+      - test-helm-publish-real
       - assert-helm-publish-real
       - test-mise-run
       - assert-mise-run
@@ -2143,13 +2150,17 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           MODE: ${{ needs.scope.outputs.mode }}
+          OMIT: ${{ needs.scope.outputs.omit }}
           FAST: '["assert-secret-scan-git-mode", "test-trivy-fs-happy", "test-trivy-fs-failure", "assert-trivy-fs-finds-secrets", "test-secret-scan-happy", "assert-secret-scan-clean", "test-secret-scan-findings", "assert-secret-scan-finds"]'
         run: |
           set -euo pipefail
           [[ "$MODE" == full || "$MODE" == draft || "$MODE" == metadata ]]
-          jq -er --arg mode "$MODE" --argjson fast "$FAST" '
+          jq -er --arg mode "$MODE" --argjson fast "$FAST" --argjson omit "${OMIT:-[]}" '
+            if ($omit|type!="array" or .!=unique) or ($omit - keys)!=[] or
+               ($mode!="full" and $omit!=[]) or any($omit[]; . as $id | $id=="scope" or ($fast|index($id)))
+            then error("invalid omitted jobs") else . end |
             to_entries | map(.key as $id |
-              (if $mode == "full" or $id == "scope" or ($fast | index($id)) then "success" else "skipped" end) as $want |
+              (if ($mode == "full" and ($omit | index($id) | not)) or $id == "scope" or ($fast | index($id)) then "success" else "skipped" end) as $want |
               select(.value.result != $want) | "\(.key): \(.value.result), expected \($want)") |
             if length == 0 then "All checks matched scope: " + $mode else error(join("\n")) end
           ' <<< "$NEEDS_JSON"

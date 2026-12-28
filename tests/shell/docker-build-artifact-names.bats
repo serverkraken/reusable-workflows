@@ -54,6 +54,8 @@ ids = [s.get("id") for s in steps]
 generator, = [s for s in steps if s.get("uses","").startswith("anchore/sbom-action@")]
 assert generator["with"]["image"].endswith("@${{ steps.child.outputs.digest }}")
 assert ids.index("child") < steps.index(generator) < ids.index("spdx") < ids.index("upload-spdx") < ids.index("evidence")
+assert "arm64" in generator["env"]["SYFT_PARALLELISM"]
+assert "MiB" in generator["env"]["GOMEMLIMIT"]
 assert steps[ids.index("child")]["if"] == "inputs.sbom || inputs.defer_publication"
 assert all(s.get("if") == "inputs.sbom" for s in steps[ids.index("child")+1:ids.index("evidence")])
 assert "matrix.arch" in steps[ids.index("upload-spdx")]["with"]["name"]

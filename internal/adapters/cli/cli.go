@@ -16,6 +16,7 @@ import (
 	"github.com/serverkraken/reusable-workflows/internal/adapters/godetect"
 	"github.com/serverkraken/reusable-workflows/internal/adapters/gomplate"
 	"github.com/serverkraken/reusable-workflows/internal/adapters/gorender"
+	"github.com/serverkraken/reusable-workflows/internal/adapters/imagescope"
 	defaultsapp "github.com/serverkraken/reusable-workflows/internal/app/defaults"
 	"github.com/serverkraken/reusable-workflows/internal/app/detect"
 	"github.com/serverkraken/reusable-workflows/internal/app/drift"
@@ -38,6 +39,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runDrift(ctx, args[1:], stdout, stderr)
 	case "apply-defaults":
 		return runApplyDefaults(ctx, args[1:], stdout, stderr)
+	case "plan":
+		return runPlan(ctx, args[1:], stdout, stderr)
 	case "preview":
 		return runPreview(ctx, args[1:], stdout, stderr)
 	default:
@@ -45,6 +48,23 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return 2
 	}
+}
+
+func runPlan(ctx context.Context, args []string, out, errOut io.Writer) int {
+	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	repo := fs.String("repo-path", ".", "repository root")
+	base := fs.String("base", "origin/main", "base revision")
+	format := fs.String("format", "text", "text or json")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || (*format != "text" && *format != "json") {
+		fs.Usage()
+		return 2
+	}
+	if err := imagescope.Preview(ctx, *repo, *base, *format, out, errOut); err != nil {
+		fmt.Fprintln(errOut, err)
+		return 1
+	}
+	return 0
 }
 
 func runDetect(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -406,6 +426,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  sk-workflows drift <target-path> <catalog-path>")
 	fmt.Fprintln(w, "  sk-workflows drift --target-path <dir> --catalog-path <dir> [--current-version vN]")
 	fmt.Fprintln(w, "  sk-workflows apply-defaults --repo owner/repo --target-path <dir> [--catalog-path <dir>] [--prev-marker <ts>] [--dry-run]")
+	fmt.Fprintln(w, "  sk-workflows plan [--repo-path <dir>] [--base origin/main] [--format text|json]")
 	fmt.Fprintln(w, "  sk-workflows preview --repo-path <dir> --out <dir> [--catalog-path <dir>] [--pin-version vN] [--target-repo owner/repo]")
 }
 

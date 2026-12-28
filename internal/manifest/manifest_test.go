@@ -1374,3 +1374,16 @@ func TestImageLabRequiresExplicitKeptWorkflow(t *testing.T) {
 		t.Fatalf("valid kept lab rejected: %v", err)
 	}
 }
+
+func TestImageScope(t *testing.T) {
+	for _, mode := range []string{"observe", "enforce", "bypass", "true", "observe\n  image_lab: true"} {
+		m, err := Parse([]byte("schema: 1\nci:\n  atoms: []\n  image_scope: " + mode + "\n"))
+		if mode == "observe" || mode == "enforce" {
+			if err != nil || m.CI.ImageScope != mode {
+				t.Fatalf("%s: %v", mode, err)
+			}
+		} else if err == nil {
+			t.Errorf("accepted %q", mode)
+		}
+	}
+}
