@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.14.0](https://github.com/serverkraken/reusable-workflows/compare/v5.13.0...v5.14.0) (2026-12-28)
+
+
+### Features
+
+* Private GHCR-Digests mit explizitem Lesezugang nachprüfen (ADR-0002) ([#560](https://github.com/serverkraken/reusable-workflows/issues/560)) ([f9009d3](https://github.com/serverkraken/reusable-workflows/commit/f9009d3430ed938f535f9bd8953756dc11e2c582))
+
 ## [5.13.0](https://github.com/serverkraken/reusable-workflows/compare/v5.12.0...v5.13.0) (2026-12-27)
 
 
