@@ -425,6 +425,7 @@ the most recent attempt can update the issue. Grant `contents: read`,
 | input | `platforms` | string | no | `'linux/amd64,linux/arm64'` | Canonical CSV or a single supported platform. |
 | secret | `release_please_app_client_id` | string | **yes** | — | App client ID for the catalog. |
 | secret | `release_please_app_private_key` | string | **yes** | — | App private key. |
+| secret | `rescan_ghcr_read_token` | — | no | — | Optional read-only token for private GHCR digests owned by the caller organization. Used only on default-branch schedule or workflow_dispatch. Otherwise the job token is used. |
 
 Run on schedule or manually on the default branch. Each image gets a
 separate ongoing issue in the consumer repository. A successful scan with
@@ -1286,6 +1287,7 @@ An analysis timeout fails the scan and does not trigger a retry.
 | output  | `findings_count`  | string  | —        | —                            | Number of severity-matching findings |
 | secret  | `release_please_app_client_id`  | — | **yes** | — | App Client ID for the catalog-checkout token (since v3.0.0; was `release_please_app_id` in v2.x) |
 | secret  | `release_please_app_private_key`| — | **yes** | — | App private key for the catalog-checkout token (since v2.0.0) |
+| secret | `rescan_ghcr_read_token` | — | no | — | Optional read-only token for private GHCR digests owned by the caller organization. Used only on default-branch schedule or workflow_dispatch. Otherwise the job token is used. |
 
 The SARIF `category` and the SARIF artifact name carry a slug derived from
 `image_ref` (`ghcr.io/org/repo/postfix:v1` → `repo-postfix`), so several scans

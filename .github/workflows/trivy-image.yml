@@ -66,6 +66,9 @@ on:
       findings_count:
         value: ${{ jobs.scan.outputs.findings_count }}
     secrets:
+      rescan_ghcr_read_token:
+        description: Optional read-only GHCR credential for private consumer pins on the default branch.
+        required: false
       release_please_app_client_id:
         required: true
         description: 'GitHub App Client ID with contents:read on the catalog repo.'
@@ -131,6 +134,7 @@ jobs:
         id: slug
         env:
           IMAGE_REF: ${{ inputs.image_ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           # ghcr.io/serverkraken/mailstack/postfix:v1.6.7 -> mailstack-postfix
@@ -141,6 +145,15 @@ jobs:
           [ -n "$slug" ] || slug="image"
           echo "slug=$slug" >> "$GITHUB_OUTPUT"
           echo "Report slug: $slug"
+          # A consumer token may read more packages than the job token.
+          # Never select it for PRs, other branches, other owners or tag lookups.
+          if [[ "${GITHUB_EVENT_NAME:-}" =~ ^(schedule|workflow_dispatch)$ &&
+                -n "${DEFAULT_BRANCH:-}" && "${GITHUB_REF:-}" == "refs/heads/$DEFAULT_BRANCH" &&
+                -n "${GITHUB_REPOSITORY_OWNER:-}" &&
+                "$IMAGE_REF" == "ghcr.io/$GITHUB_REPOSITORY_OWNER/"* &&
+                "$IMAGE_REF" =~ ^ghcr\.io/[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "consumer_pin=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - name: Mint catalog-scoped App token
         id: catalog-token
@@ -175,6 +188,8 @@ jobs:
           version: ${{ inputs.trivy_version }}
       - name: Log in to GHCR
         uses: ./.catalog/actions/ghcr-login
+        with:
+          token: ${{ steps.slug.outputs.consumer_pin == 'true' && secrets.rescan_ghcr_read_token || github.token }}
 
       - name: Run Trivy image scan
         id: scan

@@ -95,3 +95,27 @@ GH
   SOURCE='' run bash resolve
   [ "$status" -ne 0 ]
 }
+
+@test "private reader requires a default-branch dispatch or schedule and an immutable same-owner GHCR pin" {
+  export GITHUB_REPOSITORY_OWNER=org GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=schedule
+  export IMAGE_REF="$REF" GITHUB_OUTPUT=out
+  file="$ROOT/.github/workflows/trivy-image.yml"
+  python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$file" slug > slug.sh
+  for event in schedule workflow_dispatch; do
+    : > out
+    GITHUB_EVENT_NAME="$event" bash slug.sh
+    grep -Fx 'consumer_pin=true' out
+  done
+  for invalid in GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_NAME=pull_request_target GITHUB_EVENT_NAME=push \
+    GITHUB_REF=refs/heads/feature GITHUB_REF=refs/tags/main DEFAULT_BRANCH='' GITHUB_REPOSITORY_OWNER=other \
+    IMAGE_REF=ghcr.io/org/demo:v1 "IMAGE_REF=${REF/ghcr.io/other.io}" "IMAGE_REF=${REF/org/org2}" \
+    "IMAGE_REF=${REF/org/org/..}" "IMAGE_REF=$REF-extra" "IMAGE_REF=${REF%?}"; do
+    : > out
+    env "$invalid" bash slug.sh
+    if grep -q '^consumer_pin=' out; then echo "unexpected reader for $invalid"; return 1; fi
+  done
+  [[ "$(yq '.jobs.scan.steps[] | select(.name == "Log in to GHCR") | .with.token' "$file")" == \
+    "\${{ steps.slug.outputs.consumer_pin == 'true' && secrets.rescan_ghcr_read_token || github.token }}" ]]
+  [ "$(yq '.jobs.scan.secrets.rescan_ghcr_read_token' "$ROOT/.github/workflows/rescan-image.yml")" = \
+    '${{ secrets.rescan_ghcr_read_token }}' ]
+}
