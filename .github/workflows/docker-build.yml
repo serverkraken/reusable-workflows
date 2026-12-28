@@ -700,6 +700,10 @@ jobs:
 
       - name: Generate the platform SBOM by immutable digest
         if: inputs.sbom
+        # Limit concurrent cataloguing and Go heap pressure on small ARM pods.
+        env:
+          SYFT_PARALLELISM: ${{ matrix.arch == 'arm64' && '1' || '' }}
+          GOMEMLIMIT: ${{ matrix.arch == 'arm64' && '768MiB' || 'off' }}
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           image: ghcr.io/${{ needs.version.outputs.image_name }}@${{ steps.child.outputs.digest }}

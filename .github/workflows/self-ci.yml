@@ -38,8 +38,11 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
+      omit: ${{ steps.scope.outputs.omit }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
@@ -50,6 +53,9 @@ jobs:
         id: scope
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          FORCE_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          STACK_WORKFLOW: self-ci
           BASE: ${{ github.event.pull_request.base.sha }}
           DRAFT: ${{ github.event.pull_request.draft }}
         run: |
@@ -58,7 +64,7 @@ jobs:
           if [[ "$EVENT" == pull_request ]]; then
             if [[ "$DRAFT" == true ]]; then
               mode=draft
-            else
+            elif [[ "$FORCE_FULL" != true ]]; then
               mode=$(python3 scripts/catalog-scope.py "$BASE")
             fi
           fi
@@ -104,7 +110,7 @@ jobs:
   # ----- lint-helm: happy -----
   lint-helm-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-helm-happy')
     uses: ./.github/workflows/lint-helm.yml
     secrets: inherit
     with:
@@ -115,7 +121,7 @@ jobs:
 
   lint-helm-unittest-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-helm-unittest-happy')
     uses: ./.github/workflows/lint-helm.yml
     secrets: inherit
     with:
@@ -128,7 +134,7 @@ jobs:
   # Chart mit OCI-Abhaengigkeit: ohne `dependency_build` bricht unittest ab.
   lint-helm-oci-dep:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-helm-oci-dep')
     uses: ./.github/workflows/lint-helm.yml
     secrets: inherit
     with:
@@ -142,7 +148,7 @@ jobs:
   # Chart, dessen Schema `image` verlangt: ohne Werte-Datei scheitert helm lint.
   lint-helm-lint-values:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-helm-lint-values')
     uses: ./.github/workflows/lint-helm.yml
     secrets: inherit
     with:
@@ -155,7 +161,7 @@ jobs:
   # ----- helm-render: happy. Render + kubeconform gegen die CRD-Schemata. -----
   helm-render-ok:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'helm-render-ok')
     uses: ./.github/workflows/helm-render.yml
     secrets: inherit
     with:
@@ -198,7 +204,7 @@ jobs:
   # ----- lint-python: 3 happy paths (poetry/uv/pip) -----
   lint-python-poetry-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-python-poetry-happy')
     uses: ./.github/workflows/lint-python.yml
     secrets: inherit
     with:
@@ -208,7 +214,7 @@ jobs:
 
   lint-python-uv-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-python-uv-happy')
     # GitHub-hosted rather than the self-hosted X64 pool. The pin existed to
     # dodge uv's reflink/CoW EAGAIN on the arm64 pool (Oracle Ampere, PR #143);
     # ubuntu-latest is x64 and sidesteps that just as well, while freeing a slot
@@ -221,7 +227,7 @@ jobs:
 
   lint-python-pip-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-python-pip-happy')
     uses: ./.github/workflows/lint-python.yml
     secrets: inherit
     with:
@@ -232,7 +238,7 @@ jobs:
   # ----- lint-rust: happy -----
   lint-rust-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-rust-happy')
     uses: ./.github/workflows/lint-rust.yml
     secrets: inherit
     with:
@@ -245,7 +251,7 @@ jobs:
   # Der Pruefschritt scheitert also, wenn stable benutzt wuerde.
   lint-rust-workspace-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-rust-workspace-happy')
     uses: ./.github/workflows/lint-rust.yml
     secrets: inherit
     with:
@@ -534,7 +540,7 @@ jobs:
   # ----- test-python: 3 happy paths (poetry/uv/pip) -----
   test-python-poetry-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-python-poetry-happy')
     uses: ./.github/workflows/test-python.yml
     secrets: inherit
     with:
@@ -545,7 +551,7 @@ jobs:
 
   test-python-uv-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-python-uv-happy')
     # GitHub-hosted, same reasoning as lint-python-uv-happy.
     uses: ./.github/workflows/test-python.yml
     secrets: inherit
@@ -557,7 +563,7 @@ jobs:
 
   test-python-pip-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-python-pip-happy')
     uses: ./.github/workflows/test-python.yml
     secrets: inherit
     with:
@@ -569,7 +575,7 @@ jobs:
   # ----- test-rust: happy -----
   test-rust-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-rust-happy')
     uses: ./.github/workflows/test-rust.yml
     secrets: inherit
     with:
@@ -581,7 +587,7 @@ jobs:
   # ----- test-rust: happy mit Cargo-Schaltern und mise-Werkzeugen -----
   test-rust-mise-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-rust-mise-happy')
     uses: ./.github/workflows/test-rust.yml
     secrets: inherit
     with:
@@ -1186,7 +1192,7 @@ jobs:
   # ----- lint-flutter / test-flutter: happy -----
   lint-flutter-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-flutter-happy')
     uses: ./.github/workflows/lint-flutter.yml
     secrets: inherit
     with:
@@ -1217,7 +1223,7 @@ jobs:
   # dieser Test leer bestehen.
   lint-flutter-codegen:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'lint-flutter-codegen')
     uses: ./.github/workflows/lint-flutter.yml
     secrets: inherit
     with:
@@ -1231,7 +1237,7 @@ jobs:
 
   test-flutter-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'test-flutter-happy')
     uses: ./.github/workflows/test-flutter.yml
     secrets: inherit
     with:
@@ -1248,7 +1254,7 @@ jobs:
   # ----- build-flutter-android: happy -----
   build-flutter-android-happy:
     needs: scope
-    if: needs.scope.outputs.mode == 'full'
+    if: needs.scope.outputs.mode == 'full' && !contains(fromJSON(needs.scope.outputs.omit || '[]'), 'build-flutter-android-happy')
     uses: ./.github/workflows/build-flutter-android.yml
     secrets: inherit
     with:
@@ -1319,13 +1325,17 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           MODE: ${{ needs.scope.outputs.mode }}
+          OMIT: ${{ needs.scope.outputs.omit }}
           FAST: '["lint-go-self", "test-go-self", "engine-parity"]'
         run: |
           set -euo pipefail
           [[ "$MODE" == full || "$MODE" == draft || "$MODE" == metadata ]]
-          jq -er --arg mode "$MODE" --argjson fast "$FAST" '
+          jq -er --arg mode "$MODE" --argjson fast "$FAST" --argjson omit "${OMIT:-[]}" '
+            if ($omit|type!="array" or .!=unique) or ($omit - keys)!=[] or
+               ($mode!="full" and $omit!=[]) or any($omit[]; . as $id | $id=="scope" or ($fast|index($id)))
+            then error("invalid omitted jobs") else . end |
             to_entries | map(.key as $id |
-              (if $mode == "full" or $id == "scope" or ($fast | index($id)) then "success" else "skipped" end) as $want |
+              (if ($mode == "full" and ($omit | index($id) | not)) or $id == "scope" or ($fast | index($id)) then "success" else "skipped" end) as $want |
               select(.value.result != $want) | "\(.key): \(.value.result), expected \($want)") |
             if length == 0 then "All checks matched scope: " + $mode else error(join("\n")) end
           ' <<< "$NEEDS_JSON"

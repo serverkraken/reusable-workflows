@@ -19,7 +19,8 @@ type CI struct {
 	// IntegrationTask is separate from the mandatory checks of every revision.
 	IntegrationTask string
 	// ImageLab delegates a single local image to the kept checks workflow.
-	ImageLab bool
+	ImageLab   bool
+	ImageScope string
 	// CoverageThreshold ist nil, solange der Schluessel fehlt. Null ist eine
 	// gueltige Schwelle und darf nicht mit "fehlt" verwechselt werden.
 	CoverageThreshold *int
@@ -64,7 +65,7 @@ var (
 // decodeCI liest und prueft den Block `ci`. Jede Verletzung nennt die Zeile
 // im Manifest und das Feld, damit der Adopter sie dort findet.
 func decodeCI(n *Node) (*CI, error) {
-	if err := allowKeys(n, "atoms", "mise_task", "image_lab", "integration_task", "coverage_threshold", "shell_paths", "tools_from_mise", "cargo_workspace", "cargo_locked", "cargo_all_targets", "cargo_include_dependencies"); err != nil {
+	if err := allowKeys(n, "atoms", "mise_task", "image_lab", "image_scope", "integration_task", "coverage_threshold", "shell_paths", "tools_from_mise", "cargo_workspace", "cargo_locked", "cargo_all_targets", "cargo_include_dependencies"); err != nil {
 		return nil, err
 	}
 	an, ok := n.Map["atoms"]
@@ -144,6 +145,12 @@ func decodeCI(n *Node) (*CI, error) {
 
 	if ci.ImageLab, err = optionalBool(n, "image_lab"); err != nil {
 		return nil, err
+	}
+	if ci.ImageScope, err = optionalString(n, "image_scope"); err != nil {
+		return nil, err
+	}
+	if mode := ci.ImageScope; mode != "" && (ci.ImageLab || (mode != "observe" && mode != "enforce")) {
+		return nil, fmt.Errorf("line %d: ci.image_scope requires observe or enforce and the catalog image-check", n.Line)
 	}
 	if ci.ImageLab && ci.IntegrationTask != "" {
 		return nil, fmt.Errorf("line %d: ci.image_lab already includes integration", n.Line)
