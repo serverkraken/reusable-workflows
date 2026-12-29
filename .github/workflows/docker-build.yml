@@ -398,6 +398,10 @@ jobs:
           set -euo pipefail
           TAG="${INPUT_TAG:-}"
           if [[ "$IS_PRE" == true ]]; then
+            if [[ "${DEFER:-false}" == true ]]; then
+              echo "::error::defer_publication requires a release build"
+              exit 1
+            fi
             if [[ -z "$TAG" ]]; then
               # Keep the public sanitizer compatible. Namespace aliases here,
               # before either the signed or unsigned path can push a tag.
@@ -1221,9 +1225,8 @@ jobs:
   # von `version`). Kein Checkout; der gebaute Commit
   # kommt als `source_sha` aus `merge`.
   #
-  # Kein halber Zustand: `latest` und der Major-Tag entstehen als LETZTER
-  # Schritt dieses Jobs. Scheitert cosign, bleibt es beim Versions-Tag aus
-  # `merge`, und die beweglichen Tags zeigen weiter auf das vorige Image.
+  # Direct releases publish the version and latest only after signing.
+  # Deferred releases leave the staged digest for docker-promote.
   sign:
     # Direct releases and deferred promotion share the moving-alias writer.
     # PR and staging work stays isolated, including the two jobs of one run.

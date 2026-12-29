@@ -354,6 +354,14 @@ signed_release_fixture() {
   [ "$status" -ne 0 ]
 }
 
+@test "prerelease tags cannot be combined with deferred release publication" {
+  python3 tests/shell/lib/extract-run-body.py .github/workflows/docker-build.yml resolve > "$RUNNER_TEMP/resolve"
+  run env DEFAULT_IMAGE=org/app INPUT_IMAGE='' IS_PRE=true INPUT_TAG=fixture PRE_MOVING='' DEFER=true bash "$RUNNER_TEMP/resolve"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"defer_publication requires a release build"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
 @test "direct releases stage first, refuse digest conflicts and verify their final tags" {
   local wf=.github/workflows/docker-build.yml
   python3 tests/shell/lib/extract-run-body.py "$wf" resolve > "$RUNNER_TEMP/resolve"
