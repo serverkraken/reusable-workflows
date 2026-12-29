@@ -35,6 +35,10 @@ on:
         required: false
         type: string
         default: ''
+      create_tag_prefix:
+        description: Optional component prefix ending in a dash for newly created releases.
+        type: string
+        default: ''
       create_release:
         description: 'Atom creates the Release at the resolved tag (honoring prerelease) before upload, instead of needing release-please. Enables manual/ad-hoc builds.'
         required: false
@@ -124,7 +128,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-flutter-android-${{ github.workflow }}-${{ inputs.release_tag || inputs.version }}-${{ inputs.working_directory }}
+  group: release-flutter-android-${{ github.workflow }}-${{ inputs.create_tag_prefix }}${{ inputs.release_tag || inputs.version }}-${{ inputs.working_directory }}
   cancel-in-progress: false
   queue: max
 
@@ -220,6 +224,7 @@ jobs:
         working-directory: ${{ inputs.working_directory }}
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          CREATE_TAG_PREFIX: ${{ inputs.create_tag_prefix }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           CREATE_RELEASE: ${{ inputs.create_release }}
         run: |

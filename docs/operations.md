@@ -777,7 +777,17 @@ jobs:
 
 This replaces the per-adopter hand-rolled `manual-apk-build.yml` pattern. Available since v4.x (additive input — `create_release` defaults `false`, so existing release-please callers are unaffected).
 
+For a manual release, set `create_tag_prefix: mobile-` to create a
+component tag such as `mobile-v1.2.3`. The version in the app stays `1.2.3`.
+Keep `release_tag` for uploads to an existing release.
+
 ### 9.3 Self-CI
+
+The integration test uses `ci-flutter-v0.0.1-fixture-<run>-<attempt>`.
+The nightly GoReleaser draft uses `0.0.0-selftest.<run>.<attempt>`.
+Both are outside the protected `v*.*.*` release namespace. The checks
+report cleanup failures. For a real Go release always pass the intended
+tag, especially when more than one ref points to the same commit.
 
 `self-ci.yml` runs `lint-flutter-happy` + `test-flutter-happy` against `tests/fixtures/flutter-app`. `integration.yml` runs `test-release-flutter-android` (with `create_release: true` + an explicit fixture tag) → `cleanup-flutter-release`: the atom self-creates a throwaway prerelease on the catalog repo, builds+signs the fixture APK, attaches it, then cleanup deletes the release (`--cleanup-tag`). An explicit fixture version is passed so CI never touches the catalog's real `vX` tag namespace; the auto-derive path is exercised by real adopters. The fixture's `android/release.keystore.b64` is a throwaway keystore; the catalog repo holds matching `ANDROID_*` + `GREETING` secrets (alias `catalogtest`, store/key password `catalog-fixture-storepw` — JDK PKCS12 keystores use the store password as the key password).
 

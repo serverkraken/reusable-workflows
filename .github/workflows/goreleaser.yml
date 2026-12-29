@@ -158,6 +158,32 @@ jobs:
             exit 1
           fi
 
+      - name: Bind publishing to one exact tag on this checkout
+        id: target
+        if: ${{ !inputs.snapshot && (inputs.verify_project == '' || steps.verify.outputs.plan == 'build') }}
+        env:
+          REQUESTED: ${{ steps.verify.outputs.tag || inputs.ref || github.ref }}
+        run: |
+          set -euo pipefail
+          tag="${REQUESTED#refs/tags/}"
+          if [[ "$REQUESTED" != refs/tags/* ]] && ! git show-ref --verify --quiet "refs/tags/$tag"; then
+            # A caller may also supply a commit or branch. Never let a
+            # neighbouring tag win a tie through git describe ordering.
+            matches=$(git tag --points-at HEAD)
+            [[ "$matches" != *$'\n'* && -n "$matches" ]] || {
+              echo "::error::Pass the exact release tag when HEAD has zero or multiple tags."
+              exit 1
+            }
+            tag="$matches"
+          fi
+          git check-ref-format "refs/tags/$tag"
+          target=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          [[ "$target" == "$(git rev-parse HEAD)" ]] || {
+            echo "::error::Release tag and checkout disagree."
+            exit 1
+          }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         if: inputs.verify_project == '' || steps.verify.outputs.plan == 'build'
         with:
@@ -177,6 +203,7 @@ jobs:
           workdir: ${{ inputs.working_directory }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ steps.target.outputs.tag }}
 
       - name: Upload missing CLI assets and verify published digests
         if: steps.verify.outputs.plan == 'build'
@@ -194,7 +221,7 @@ jobs:
           WORKDIR: ${{ inputs.working_directory }}
           GR_VERSION: ${{ inputs.goreleaser_version }}
           PLAN: ${{ steps.verify.outputs.plan }}
-          TAG: ${{ steps.verify.outputs.tag || github.ref_name }}
+          TAG: ${{ steps.target.outputs.tag || steps.verify.outputs.tag || github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           if [[ "$PLAN" == "skip" ]]; then
