@@ -80,7 +80,7 @@ on:
         type: string
         default: ''
       prerelease:
-        description: 'Mark the GitHub Release as prerelease after upload.'
+        description: 'Set the status when creating a release. Existing releases retain their status.'
         required: false
         type: boolean
         default: false
@@ -234,6 +234,16 @@ jobs:
           # tests/shell/resolve-flutter-version.bats.
           OUT=$("$GITHUB_WORKSPACE/.catalog/scripts/resolve-flutter-version.sh" \
             "$INPUT_VERSION" "$CREATE_RELEASE" "$GITHUB_RUN_NUMBER")
+          tag=$(sed -n 's/^tag=//p' <<< "$OUT")
+          git check-ref-format "refs/tags/$tag"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            [[ $(git rev-parse "refs/tags/$tag^{commit}") == $(git rev-parse HEAD) ]] || {
+              echo "::error::Existing release tag and build commit differ"
+              exit 1
+            }
+          else
+            [[ "$CREATE_RELEASE" == true ]]
+          fi
           echo "$OUT" >> "$GITHUB_OUTPUT"
           V=$(printf '%s\n' "$OUT" | sed -n 's/^bare=//p')
           sed -i -E "s/^version: .*/version: ${V}+${GITHUB_RUN_NUMBER}/" pubspec.yaml
@@ -351,21 +361,36 @@ jobs:
           FILES: ${{ steps.artefacts.outputs.files }}
           PRE: ${{ inputs.prerelease }}
           CREATE_RELEASE: ${{ inputs.create_release }}
-          SHA: ${{ github.sha }}
+        id: attach
         run: |
           set -euo pipefail
-          # Manual/ad-hoc flow: create the release if it doesn't exist yet.
-          # release-please flow (create_release=false) expects it to exist.
-          if [[ "$CREATE_RELEASE" == "true" ]] && ! gh release view "$TAG" >/dev/null 2>&1; then
-            pre_flag=""; [[ "$PRE" == "true" ]] && pre_flag="--prerelease"
-            # shellcheck disable=SC2086
-            gh release create "$TAG" --title "$TAG" --notes "Automated build for $TAG" --target "$SHA" $pre_flag
+          sha=$(git rev-parse HEAD)
+          if [[ "$CREATE_RELEASE" == true ]] && ! gh release view "$TAG" >/dev/null 2>&1; then
+            flags=()
+            [[ "$PRE" != true ]] || flags+=(--prerelease)
+            gh release create "$TAG" --title "$TAG" --notes "Automated build for $TAG" --target "$sha" "${flags[@]}"
           fi
-          # shellcheck disable=SC2086
-          gh release upload "$TAG" $FILES --clobber
-          if [[ "$PRE" == "true" ]]; then
-            gh release edit "$TAG" --prerelease
+          release=$(gh release view "$TAG" --json isPrerelease,assets)
+          if [[ "$CREATE_RELEASE" == true ]]; then
+            jq -e --argjson pre "$PRE" '.isPrerelease == $pre' <<< "$release" >/dev/null
           fi
+          git fetch --no-tags origin "refs/tags/$TAG"
+          [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$sha" ]] || {
+            echo "::error::Refusing to attach files to a different commit"
+            exit 1
+          }
+          read -ra paths <<< "$FILES"
+          upload=()
+          for file in "${paths[@]}"; do
+            digest=$(sha256sum -- "$file" | cut -d' ' -f1)
+            state=$(jq -er --arg name "$file" --arg digest "sha256:$digest" '
+              [.assets[] | select(.name == $name)] |
+              if length == 0 then "absent"
+              elif length == 1 and .[0].digest == $digest then "same"
+              else error("existing Android asset differs or lacks a digest") end' <<< "$release")
+            [[ "$state" == same ]] || upload+=("$file")
+          done
+          if (( ${#upload[@]} )); then gh release upload "$TAG" "${upload[@]}"; fi
 
       - name: Summary
         if: always()

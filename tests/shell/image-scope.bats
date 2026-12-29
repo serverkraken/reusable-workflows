@@ -6,6 +6,7 @@
 
 @test "required image gate only accepts an empty set with a matching proof" {
   python3 tests/shell/lib/extract-run-body.py .github/workflows/image-check.yml gate > "$BATS_TEST_TMPDIR/gate"
+  export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
   export DRAFT=false SELECT=success VERIFY=skipped IMAGES='[]' SCOPE_MODE=enforce FORCE_FULL=false
   export REQUESTED='[{"name":"a"}]' HEAD=h BASE=b GITHUB_SHA=m CATALOG_SHA=c GITHUB_EVENT_NAME=pull_request
   export PROOF='{"base":"b","head":"h","merge":"m","catalog":"c","schema":1,"run":3,"targets":["a"],"selected":[]}'

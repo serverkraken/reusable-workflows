@@ -46,6 +46,8 @@ on:
         value: ${{ jobs.gate.outputs.proof }}
       selected:
         value: ${{ jobs.gate.outputs.selected }}
+      base_extra:
+        value: ${{ jobs.gate.outputs.base_extra }}
       base_run:
         description: Verified base workflow run ID for metadata-only PRs.
         value: ${{ jobs.gate.outputs.base_run }}
@@ -68,6 +70,7 @@ jobs:
       proof: ${{ steps.impact.outputs.proof }}
       scope: ${{ steps.select.outputs.scope }}
       base_run: ${{ steps.select.outputs.base_run }}
+      base_extra: ${{ steps.select.outputs.base_extra }}
     steps:
       - name: Reject an empty runs_on
         working-directory: ${{ github.workspace }}
@@ -101,6 +104,13 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: inputs.phase == 'select' && (inputs.images != '[]' || steps.checkout.outcome == 'success')
+        with:
+          repository: serverkraken/reusable-workflows
+          ref: ${{ job.workflow_sha }}
+          path: .catalog
+          persist-credentials: false
       - name: Select the smallest verified scope
         id: select
         if: inputs.phase == 'select'
@@ -109,12 +119,14 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           BRANCH: ${{ github.event.repository.default_branch }}
           DRAFT: ${{ github.event.pull_request.draft }}
+          CATALOG_SHA: ${{ job.workflow_sha }}
           ELIGIBLE: ${{ steps.checkout.outcome == 'success' }}
           GH_TOKEN: ${{ github.token }}
           PAIRS: ${{ inputs.pairs }}
+          EXTRA: ${{ inputs.extra }}
         run: |
           import json, os, re, subprocess
-          from urllib.parse import urlencode
+          import runpy
 
           def read(*args):
               return subprocess.check_output(args)
@@ -145,27 +157,17 @@ jobs:
               if not (previous.startswith(header + "## ") and current.startswith(header + expected)
                       and current.endswith(previous[len(header):])):
                   return False
-              query = urlencode(dict(event="push", branch=branch, head_sha=base))
-              runs = json.loads(read("gh", "api", f"repos/{repo}/actions/workflows/ci.yml/runs?{query}"))
-              if runs["total_count"] != 1:
-                  return False
-              run, = runs["workflow_runs"]
-              if not (run["head_sha"] == base and run["head_branch"] == branch and run["event"] == "push"
-                      and run["path"] == ".github/workflows/ci.yml" and run["head_repository"]["full_name"] == repo
-                      and run["status"] == "completed" and run["conclusion"] == "success"):
-                  return False
-              jobs = json.loads(read("gh", "api", f"repos/{repo}/actions/runs/{int(run['id'])}/jobs?per_page=100"))
               pairs = json.loads(os.environ["PAIRS"])
-              names = ["image-summary / image-ci"]
-              for build, scan in pairs.items():
-                  names.extend([build + " / merge manifest list", scan + " / scan"])
-              passed = bool(pairs) and jobs["total_count"] == len(jobs["jobs"]) and all(
-                  [j["conclusion"] for j in jobs["jobs"] if j["name"] == name] == ["success"]
-                  for name in names)
-              if passed:
-                  with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-                      print("base_run=" + str(int(run["id"])), file=out)
-              return passed
+              if not pairs:
+                  return False
+              matrix = [dict(name=name, platform=platform) for name in pairs
+                        for platform in ("linux/amd64", "linux/arm64")]
+              verified = runpy.run_path(".catalog/scripts/verified-scope.py")
+              run = verified["verified_run"](base, branch, os.environ["CATALOG_SHA"], pairs, matrix)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  print("base_run=" + str(run), file=out)
+                  print("base_extra=" + json.dumps(sorted(json.loads(os.environ["EXTRA"]))), file=out)
+              return True
 
           scope = "full"
           if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
@@ -180,13 +182,6 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print("scope=" + scope, file=out)
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
-        if: inputs.phase == 'select' && inputs.images != '[]' && steps.select.outputs.scope == 'full'
-        with:
-          repository: serverkraken/reusable-workflows
-          ref: ${{ job.workflow_sha }}
-          path: .catalog
-          persist-credentials: false
       - name: Read both parents of this exact PR merge
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         if: >-
@@ -209,6 +204,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGES: ${{ inputs.images }}
           PAIRS: ${{ inputs.pairs }}
+          EXTRA: ${{ inputs.extra }}
         run: |
           set -euo pipefail
           jq -e --argjson pairs "$PAIRS" 'map(.name) | sort == ($pairs|keys)' <<< "$IMAGES"
@@ -251,7 +247,9 @@ jobs:
               if $scope != "draft" then error("draft scope mismatch") else . end
             elif $scope != "full" and ($event != "pull_request" or $scope != "metadata" or $meta != "true")
             then error("unexpected CI scope") else . end |
-            if $scope == "metadata" and ($mode != "" or $force=="true") then
+            if $scope == "metadata" and ($mode != "" or $force=="true" or
+                ((.scope.outputs.base_run // "") | test("^[1-9][0-9]*$") | not) or
+                ((.scope.outputs.base_extra // "null") | fromjson) != ($extra | sort)) then
               error("metadata reduction disabled") else . end |
             if $scope != "full" then
               if all($heavy[]; $jobs[.].result == "skipped") then $scope else error("unexpected image jobs") end

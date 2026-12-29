@@ -1720,7 +1720,7 @@ jobs:
 
   # ----- docker-build: sign ohne id-token (V10c, Stufe B) -----
   # Der Aufruf signiert (`sign: true`), gewaehrt aber kein `id-token`. Der
-  # Workflow selbst startet (er traegt keinen Rechteblock mehr), `id-token-check`
+  # Workflow selbst startet (er traegt keinen Rechteblock mehr), `version`
   # bricht ab, und `merge` laeuft nicht — es entsteht kein Versions-Tag und kein
   # beweglicher Tag. Die Markierung nimmt genau diesen Aufruf von R3 aus, siehe
   # docs/conventions/reusable-permissions.md.
@@ -1754,7 +1754,7 @@ jobs:
     permissions:
       actions: read
     steps:
-      - name: Assert id-token-check failed and merge never ran
+      - name: Assert version failed and merge never ran
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.run_id }}
@@ -1768,22 +1768,22 @@ jobs:
           conclusion_of() {
             jq -r --arg n "$CALLER / $1" '[.[] | select(.name == $n)][0].conclusion // "absent"' <<<"$jobs"
           }
-          check=$(conclusion_of "check id-token")
+          check=$(conclusion_of "resolve tag")
           merge=$(conclusion_of "merge manifest list")
-          echo "caller=$RESULT id-token-check=$check merge=$merge"
+          echo "caller=$RESULT version=$check merge=$merge"
           if [[ "$RESULT" != "failure" ]]; then
             echo "::error::expected the call to fail, got result=$RESULT" >&2
             exit 1
           fi
           if [[ "$check" != "failure" ]]; then
-            echo "::error::expected id-token-check to fail, got $check" >&2
+            echo "::error::expected version to fail, got $check" >&2
             exit 1
           fi
           if [[ "$merge" != "skipped" && "$merge" != "absent" ]]; then
-            echo "::error::merge must not run after a failed id-token-check, got $merge" >&2
+            echo "::error::merge must not run after a failed version, got $merge" >&2
             exit 1
           fi
-          echo "docker-build: sign without id-token stopped at id-token-check, nothing published"
+          echo "docker-build: sign without id-token stopped at version, nothing published"
 
   # ----- package.yml: Fehlerpfade (V10c) -----
   # Beide Aufrufe sollen scheitern, und zwar frueh: noch bevor ein Image gebaut

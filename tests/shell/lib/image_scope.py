@@ -67,6 +67,7 @@ run = dict(id=45, head_sha=base, head_branch="main", event="push", path=".github
            head_repository=repo, status="completed", conclusion="success")
 prefix = "serverkraken/reusable-workflows/.github/workflows/"
 ref = dict(path=prefix + "image-check.yml@v5", sha=catalog)
+refs = [ref]
 jobs = ["image-check / required", *[f"image-check / verify ({n}, linux/amd64, Linux)" for n in "ab"]]
 
 
@@ -76,7 +77,7 @@ def api(path):
     if path.startswith("actions/workflows/ci.yml/runs?"):
         return dict(total_count=1, workflow_runs=[run])
     if path == "actions/runs/45":
-        return dict(referenced_workflows=[ref])
+        return dict(referenced_workflows=refs)
     assert path == "actions/runs/45/jobs?per_page=100", path
     return dict(total_count=len(jobs), jobs=[dict(name=j, conclusion="success") for j in jobs])
 
@@ -92,6 +93,19 @@ def proof(mode="enforce"):
 
 assert not proof("observe")
 assert proof()["selected"] == []
+os.environ.pop("PAIRS")
+os.environ["PYTHON_TESTS"] = '{"a":"api-main"}'
+assert not proof()
+refs.append(dict(path=prefix + "test-python.yml@v5", sha=catalog))
+assert not proof()
+jobs.append("api-main / test")
+assert proof()["covered_tests"] == ["api-main"]
+refs[-1]["sha"] = head
+assert not proof()
+jobs.pop()
+refs.pop()
+os.environ.pop("PYTHON_TESTS")
+os.environ["PAIRS"] = "{}"
 for obj, key, wrong in [(pr, "draft", True), (pr, "merge_commit_sha", head), (pr, "labels", [{"name": "ci:full"}]),
                         (ref, "sha", head), (run, "head_sha", head), (run, "conclusion", "failure"),
                         (os.environ, "FORCE_FULL", "true"), (images[0], "paths", ["absent/"])]:
@@ -104,7 +118,14 @@ os.environ["PAIRS"] = '{"a":"scan-a","b":"scan-b"}'
 ref["path"] = prefix + "image-ci.yml@v5"
 jobs[:] = ["image-summary / image-ci", *[f"{n} / {s}" for n in "ab" for s in ("build amd64", "merge manifest list")],
            "scan-a / scan", "scan-b / scan"]
+assert not proof()
+for atom in ("docker-build", "trivy-image"):
+    refs.append(dict(path=prefix + atom + ".yml@v5", sha=catalog))
 assert proof()["run"] == 45
+for r in refs:
+    r["sha"] = head
+    assert not proof()
+    r["sha"] = catalog
 original_diff = engine["diff"]
 engine["diff"] = lambda root, old, new: {"a/file"} if new == head else {"README.md"}
 assert decide(images, event, matrix, "enforce", root)[1]["selected"] == ["a"]

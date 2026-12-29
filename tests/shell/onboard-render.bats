@@ -1735,7 +1735,9 @@ _render_bad_profile() {  # <profil-inhalt>
   }')
   grep -qF "contains(fromJSON(needs.release-please.outputs.paths_released), 'svc')" "$rendered"
   refute_grep -qF "needs.release-please.outputs.release_created == 'true'" "$rendered"
-  grep -qF "fromJSON(needs.release-please.outputs.releases)['svc'].tag_name" "$rendered"
+  grep -qF "fromJSON(needs.release-please.outputs.releases)['svc'].version" "$rendered"
+  grep -qF 'ref: "${{ github.event.workflow_run.head_sha }}"' "$rendered"
+  grep -qF 'expected_sha: ${{ github.event.workflow_run.head_sha }}' "$rendered"
 }
 
 # Gegenprobe: die WURZEL-Komponente eines Nicht-Monorepos behaelt den flachen

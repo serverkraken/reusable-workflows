@@ -56,11 +56,15 @@ def verified_run(base, branch, catalog, pairs, matrix):
             and run["head_repository"]["full_name"] == repo
             and run["status"] == "completed" and run["conclusion"] == "success")
     key = f"actions/runs/{int(run['id'])}"
-    atom = "image-ci" if pairs else "image-check"
-    prefix = f"serverkraken/reusable-workflows/.github/workflows/{atom}.yml@"
     refs = api(key)["referenced_workflows"]
-    require(re.fullmatch("[a-f0-9]{40}", catalog) and
-            [r["sha"] for r in refs if r["path"].startswith(prefix)] == [catalog])
+    require(re.fullmatch("[a-f0-9]{40}", catalog))
+
+    def pinned(atom):
+        prefix = f"serverkraken/reusable-workflows/.github/workflows/{atom}.yml@"
+        require([r["sha"] for r in refs if r["path"].startswith(prefix)] == [catalog])
+
+    for atom in (["image-ci", "docker-build", "trivy-image"] if pairs else ["image-check"]):
+        pinned(atom)
     result = api(key + "/jobs?per_page=100")
     jobs = result["jobs"]
     require(result["total_count"] == len(jobs))
@@ -75,7 +79,23 @@ def verified_run(base, branch, catalog, pairs, matrix):
             require(passed(build + " / merge manifest list") and passed(scan + " / scan"))
         for job in matrix:
             require(passed(job["name"] + " / build " + job["platform"].split("/")[1]))
+        extra = json.loads(os.environ.get("EXTRA", "[]"))
+        require(isinstance(extra, list))
+        for name in extra:
+            children = [j for j in jobs if j["name"] == name or j["name"].startswith(name + " / ")]
+            require(children and all(j["conclusion"] == "success" for j in children))
+            if name == "smoke":
+                for arch in {j["platform"].split("/")[1] for j in matrix}:
+                    require(passed(f"smoke / smoke {arch}"))
     else:
+        tests = json.loads(os.environ.get("PYTHON_TESTS", "{}"))
+        require(isinstance(tests, dict))
+        if tests:
+            require(all(isinstance(job, str) and job for job in tests.values())
+                    and len(set(tests.values())) == len(tests))
+            pinned("test-python")
+            for target, job in tests.items():
+                require(target in {entry["name"] for entry in matrix} and passed(job + " / test"))
         require(passed("image-check / required"))
         for job in matrix:
             require(passed(f"image-check / verify ({job['name']}, {job['platform']},", True))
@@ -117,6 +137,9 @@ def decide(images, event, matrix, mode, root=".scope"):
                                    json.loads(os.environ.get("PAIRS", "{}")), matrix)
                 proof = dict(schema=1, base=base, head=head, merge=os.environ["GITHUB_SHA"],
                              catalog=catalog, run=run, selected=chosen, targets=names)
+                if not os.environ.get("PAIRS"):
+                    tests = json.loads(os.environ.get("PYTHON_TESTS", "{}"))
+                    proof["covered_tests"] = sorted(job for target, job in tests.items() if target not in chosen)
                 actual = proposal
                 reason = f"verified base run {run}"
         except UNKNOWN:

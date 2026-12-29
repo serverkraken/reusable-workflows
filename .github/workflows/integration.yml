@@ -320,10 +320,10 @@ jobs:
           }
           post=$(conclusion_of "post-comment")
           sign=$(conclusion_of "sign and publish moving tags")
-          check=$(conclusion_of "check id-token")
-          echo "post-comment=$post sign=$sign id-token-check=$check"
+          check=$(conclusion_of "resolve tag")
+          echo "post-comment=$post sign=$sign version=$check"
           if [[ "$check" != "success" ]]; then
-            echo "::error::id-token-check did not succeed (got $check)" >&2
+            echo "::error::version did not succeed (got $check)" >&2
             exit 1
           fi
           expected=skipped

@@ -128,7 +128,7 @@ STUB
   cat > "$RUNNER_TEMP/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '{"name":"test / %s","conclusion":"%s"}\n' \
-  post-comment "$POST" "sign and publish moving tags" "$SIGN" "check id-token" "$CHECK"
+  post-comment "$POST" "sign and publish moving tags" "$SIGN" "resolve tag" "$CHECK"
 STUB
   chmod +x "$RUNNER_TEMP/gh"
   export EVENT POST SIGN=skipped CHECK=success REPO=org/project RUN_ID=1 CALLER=test
@@ -341,4 +341,59 @@ signed_release_fixture() {
   RESULTS="$bad" run bash "$RUNNER_TEMP/plan"
   [ "$status" -ne 0 ]
   [ ! -s "$RUNNER_TEMP/promote.tsv" ]
+}
+
+@test "a workflow_run cannot mix source commits even when the caller omits expected_sha" {
+  export VERIFIED_PUSH=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa GITHUB_EVENT_NAME=workflow_run
+  RESULTS=$(jq '(.["docker-build-one"],.["docker-build-two"]).outputs.source_sha=env.VERIFIED_PUSH' <<<"$RESULTS")
+  bash "$RUNNER_TEMP/plan"
+  [ "$(wc -l < "$RUNNER_TEMP/promote.tsv")" -eq 2 ]
+  run env RESULTS="$(jq '.["docker-build-one"].outputs.source_sha=("b"*40)' <<<"$RESULTS")" bash "$RUNNER_TEMP/plan"
+  [ "$status" -ne 0 ]
+  run env EXPECTED_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb bash "$RUNNER_TEMP/plan"
+  [ "$status" -ne 0 ]
+}
+
+@test "prerelease tags cannot be combined with deferred release publication" {
+  python3 tests/shell/lib/extract-run-body.py .github/workflows/docker-build.yml resolve > "$RUNNER_TEMP/resolve"
+  run env DEFAULT_IMAGE=org/app INPUT_IMAGE='' IS_PRE=true INPUT_TAG=fixture PRE_MOVING='' DEFER=true bash "$RUNNER_TEMP/resolve"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"defer_publication requires a release build"* ]]
+  [ ! -s "$GITHUB_OUTPUT" ]
+}
+
+@test "direct releases stage first, refuse digest conflicts and verify their final tags" {
+  local wf=.github/workflows/docker-build.yml
+  python3 tests/shell/lib/extract-run-body.py "$wf" resolve > "$RUNNER_TEMP/resolve"
+  yq -r '.jobs.merge.steps[] | select(.id=="publish") | .run' "$wf" > "$RUNNER_TEMP/direct"
+  export DEFAULT_IMAGE=org/app INPUT_IMAGE='' IS_PRE=false INPUT_TAG=v1.0.0 PRE_MOVING='' GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=2
+  bash "$RUNNER_TEMP/resolve"
+  grep -q '^publish_tag=sk-scan-123-2-' "$GITHUB_OUTPUT"
+  export DIGEST="sha256:$(printf 'a%.0s' {1..64})" MOVING='' OWNER_TYPE=Organization IMG=ghcr.io/test/one TAG=v1.0.0
+  run env EXISTING=v1.0.0 EXISTING_DIGEST=b bash "$RUNNER_TEMP/direct"
+  [ "$status" -ne 0 ]
+  [ ! -s "$RUNNER_TEMP/calls" ]
+  EXISTING=v1.0.0,latest bash "$RUNNER_TEMP/direct"
+  [ ! -s "$RUNNER_TEMP/calls" ]
+  bash "$RUNNER_TEMP/direct"
+  grep -F -- "-t $IMG:$TAG -t $IMG:latest $IMG@$DIGEST" "$RUNNER_TEMP/calls"
+  grep -Fx "$IMG:$TAG" "$RUNNER_TEMP/inspected"
+}
+
+@test "a replay never moves another PR revision's alias or reports a publication" {
+  yq -r '.jobs.merge.steps[] | select(.id=="publish") | .run' .github/workflows/docker-build.yml > "$RUNNER_TEMP/direct"
+  cat > "$RUNNER_TEMP/gh" <<'STUB'
+#!/usr/bin/env bash
+jq -n '{state:env.STATE,head:{sha:env.CURRENT}}'
+STUB
+  export GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=org/demo PR=7 STATE=open
+  export HEAD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa CURRENT=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  export DIGEST="sha256:$(printf 'a%.0s' {1..64})" MOVING=pr-7 IS_PRE=true IMG=ghcr.io/test/one
+  touch "$GITHUB_OUTPUT"
+  bash "$RUNNER_TEMP/direct"
+  STATE=closed CURRENT="$HEAD_SHA" bash "$RUNNER_TEMP/direct"
+  [ ! -s "$RUNNER_TEMP/calls" ]
+  [ ! -s "$GITHUB_OUTPUT" ]
+  CURRENT="$HEAD_SHA" bash "$RUNNER_TEMP/direct"
+  grep -Fx "moving_ref=$IMG:$MOVING" "$GITHUB_OUTPUT"
 }

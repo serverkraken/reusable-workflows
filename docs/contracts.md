@@ -136,7 +136,7 @@ with:
 | input   | `prerelease`    | boolean | no       | `false`                                        | Reserve latest, version and internal tags. Automatic aliases are `pr-<number>` or `preview-<slug>-<branch hash>`, with the short SHA appended to the build tag |
 | input   | `image_name`    | string  | no       | `''`                                           | Image name (owner/repo). Empty → the workflow falls back to `${{ github.repository }}`. |
 | input | `release_evidence` | boolean | no | `false` | Require signing, provenance and SPDX for a staged release or prerelease. Record resolved BuildKit Docker materials, the SPDX archive checksum and only validated public GIT_SHA and APT_REFRESH arguments per platform. Private build secrets and all other arguments are unsupported. |
-| input   | `defer_publication` | boolean | no | `false` | Stage a non-prerelease image under a run-specific tag. Return its immutable digest reference and withhold the release tag and latest until promotion. |
+| input   | `defer_publication` | boolean | no | `false` | Withhold the release tag and latest until promotion and return the staged digest. Direct releases also validate the staged index before assigning an immutable version. |
 | input   | `dockerfile`    | string  | no       | `'./Dockerfile'`                               | Path to Dockerfile inside the checked-out repository, relative to its root |
 | input   | `context`       | string  | no       | `'.'`                                          | Directory inside the source checkout, relative to the repository root |
 | input   | `platforms`     | string  | no       | `'linux/amd64,linux/arm64'`                    | Distinct `linux/amd64` and/or `linux/arm64` entries. Spaces around commas are ignored. `linux/arm64/v8` is normalized to `linux/arm64`. Invalid lists fail before any build. |
@@ -157,7 +157,7 @@ with:
 | output | `digest_ref` | string | — | — | Immutable GHCR reference for scans, smoke tests and reports, including previews. |
 | output | `verified_release` | string | — | — | JSON receipt for the verified signature and provenance in this run. Empty unless release_evidence succeeds. |
 | output | `signed` | string | — | — | `true` when the signature step succeeded, false or empty when unsigned. |
-| input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs, von dem die Jobs ihre Composite Actions auschecken. Leer bedeutet den Commit des aufgerufenen Workflows (`job.workflow_sha`). `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
+| input   | `catalog_ref`   | string  | no       | `''`                                           | Commit (40 Hex-Zeichen) des Katalogs für Build, Merge und Kommentar. Die Vorprüfung verwendet immer `job.workflow_sha`. Leer bedeutet den Commit des aufgerufenen Workflows (`job.workflow_sha`). `package.yml` setzt ihn auf den eigenen Katalog-Commit, damit der geschachtelte Build keinen Code von einem beweglichen Tag ausführt. Alles außer 40 Hex-Zeichen bricht den Job ab. |
 | input   | `build_secret_repos` | string | no    | `''`                                           | Bare names of private org repositories (comma/newline-separated) the Dockerfile may read during the build. The build job mints a second App token restricted to `contents:read` on exactly these repos, right before the build, and passes it as BuildKit secret `github_token` (`RUN --mount=type=secret,id=github_token`). Never in a layer or the cache; revoked at job end. **Trust boundary:** any `RUN` that mounts it can print it — opting in trusts the Dockerfile with read access to those repos. Since v4.x. |
 | output  | `image_ref`     | string  | —        | —                                              | `ghcr.io/<image_name>:<tag>` or `ghcr.io/<image_name>@<digest>` when publication is deferred |
 | output  | `moving_ref`    | string  | —        | —                                              | `ghcr.io/<image_name>:<moving_tag>`, or empty when the run published no moving tag. Pushed only after signing (job `sign`), so it always resolves to the same digest as `image_ref` |
@@ -172,11 +172,10 @@ with:
 
 | Job | Rights | Runs |
 |---|---|---|
-| `version` | `contents: read` | always |
-| `id-token-check` | none declared, inherits the caller | always; fails when `sign` or `attest` is set and the caller grants no `id-token: write` |
+| `version` | inherits the caller | Resolves the source without running adopter code. Fails before build when `sign` or `attest` is set and the caller grants no `id-token: write` |
 | `build` (per arch) | `contents: read`, `packages: write` | after `version`, generates, verifies and uploads the requested SPDX SBOM at the platform digest |
-| `merge` | `contents: read`, `packages: write` | after `version`, `build`, `id-token-check`; checks platform coverage and SBOM upload receipts before pushing the version tag and the moving tags when neither `sign` nor `attest` is set |
-| `sign` | none declared, inherits the caller (needs `id-token: write`) | only with `sign` or `attest`, after `merge`; signs, attests, then pushes the moving tags |
+| `merge` | `contents: read`, `packages: write`, `pull-requests: read` | Checks platform coverage and requested SBOMs. With both signing options off, publishes direct releases after conflict checks. |
+| `sign` | none declared, inherits the caller (needs `id-token: write`) | Signs or attests as requested before publishing direct release tags and current preview aliases. |
 | `post-comment` | `contents: read`, `pull-requests: write` | prerelease on `pull_request` |
 
 A call with `sign: false` and `attest: false` may omit `id-token: write`; every other call must grant it (gate R3, `docs/conventions/reusable-permissions.md`). The moving tags never point at an unsigned image when `sign` or `attest` is on: they are the last step of `sign`.
@@ -457,6 +456,8 @@ are excluded. Missing reports cannot grant approval or change a scan result.
 
 | Kind | Name | Type | Required | Default | Description |
 |---|---|---|---|---|---|
+| input | `python_tests` | string | no | `'{}'` | Map from image target to the corresponding main CI job ID using test-python. Requires the same catalog revision and an independent successful base test for every entry. |
+| output | `covered_tests` | string | — | — | JSON list of base test job IDs proven unaffected. Empty output means run all tests. |
 | input | `images` | string | **yes** | — | Non-empty JSON array. Each entry has a unique `name`, optional `dockerfile`, `context`, `platforms`, newline-separated `build_args`, `arguments` (catalog-generated build arguments) and `paths`. |
 | input | `scope_mode` | string | no | `''` | Empty preserves existing selection. `observe` compares while running all images. `enforce` requires matching base evidence for every omission (ADR 0003). |
 | input | `force_full` | boolean | no | `false` | Disable all exclusions on ready PRs. |
@@ -511,6 +512,7 @@ status to enforce this gate. Main always requires the complete job set.
 | input | `metadata` | boolean | no | `false` | Opt in only when the images do not consume CHANGELOG.md or .release-please-manifest.json. Requires a verified two-file release bump and successful full base CI. |
 | input | `runs_on` | string | no | `'["self-hosted","Linux","low-performance"]'` | Runner labels as JSON. |
 | input | `timeout_minutes` | number | no | `5` | Job timeout. |
+| output | `base_extra` | string | — | — | Sorted JSON list of additional jobs verified on the base push. Pass identical `extra` to select and finish for the metadata shortcut. |
 | output | `base_run` | string | — | — | Verified push run ID for a metadata-only PR. |
 | output | `scope` | string | — | — | `full`, `draft` or `metadata` during selection. Empty for other phases. |
 
@@ -728,6 +730,8 @@ Die Zusammenfassung ist einheitlich englisch wie die übrigen Katalog-Zusammenfa
 ---
 
 ### `release-flutter-android.yml`
+
+An existing tag must resolve to the checked-out commit. Existing assets must have the same digest. The workflow never overwrites an asset or changes the release status on retry.
 
 Builds a signed Android APK and/or AAB and attaches it to a GitHub Release.
 

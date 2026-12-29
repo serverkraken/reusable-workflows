@@ -66,14 +66,14 @@ Fehler. Jeder Aufrufer nennt seine Rechte selbst: `contents: read`,
 denn, er setzt `sign: false` **und** `attest: false` als Literale. Ein Ausdruck
 (`${{ inputs.sign }}`) oder ein fehlender Input zählt als signierend. Seit
 Stufe B trägt `docker-build.yml` keinen Workflow-Block mehr; die Jobs `sign` und
-`id-token-check` erben die Rechte des Aufrufers. Die Vereinigung aus R1 enthält
+`version` erben die Rechte des Aufrufers. Die Vereinigung aus R1 enthält
 damit kein `id-token`: Ein nicht signierender Aufruf ohne `id-token` besteht R1,
 und R3 allein lässt einen signierenden ohne `id-token` durchfallen.
 
 **R4 – Obergrenze.** Der Block eines `docker-build.yml`-Aufrufers darf nur
 `contents: read`, `packages: write`, `id-token: write` und `pull-requests: write`
 enthalten (oder eine schwächere Stufe davon), keinen weiteren Scope. Die Jobs
-`sign` und `id-token-check` tragen keinen eigenen Block und erben ungekappt, was
+`sign` und `version` tragen keinen eigenen Block und erben ungekappt, was
 der Aufrufer gewährt; früher kappte der Workflow-Block jeden Job auf diese vier.
 R4 ist die einzige Kappung, die bleibt.
 

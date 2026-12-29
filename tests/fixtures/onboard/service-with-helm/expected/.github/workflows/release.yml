@@ -45,7 +45,7 @@ jobs:
       image_name: "repo"
       tag: "${{ needs.release-please.outputs.tag_name }}"
       defer_publication: true
-      ref: "${{ needs.release-please.outputs.tag_name }}"
+      ref: "${{ github.event.workflow_run.head_sha }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
@@ -79,6 +79,7 @@ jobs:
     if: ${{ !failure() && !cancelled() && needs.release-please.outputs.release_created == 'true' }}
     uses: serverkraken/reusable-workflows/.github/workflows/docker-promote.yml@v5
     with:
+      expected_sha: ${{ github.event.workflow_run.head_sha }}
       results: ${{ toJSON(needs) }}
       components: >-
         {"docker-build":"."}

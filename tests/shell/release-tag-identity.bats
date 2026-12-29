@@ -80,3 +80,38 @@ MOCK
   run env DELETE_RESULT=1 bash cleanup
   [ "$status" -ne 0 ]
 }
+
+@test "manual Android releases refuse foreign commits, changed assets and prerelease changes" {
+  python3 tests/shell/lib/extract-run-body.py .github/workflows/release-flutter-android.yml attach > "$BATS_TEST_TMPDIR/upload"
+  cd "$BATS_TEST_TMPDIR"
+  git init -q
+  git config user.name test
+  git config user.email test@example.org
+  git remote add origin .
+  git commit --allow-empty -qm first
+  git tag -a v1.2.3 -m release
+  git commit --allow-empty -qm second
+  printf data > file.apk
+  cat > gh <<'GH'
+#!/usr/bin/env bash
+if [[ "$2" == view ]]; then
+  echo "${RELEASE}"
+else
+  echo "$*" >> calls
+fi
+GH
+  chmod +x gh
+  export PATH="$PWD:$PATH" FILES=file.apk TAG=v1.2.3 CREATE_RELEASE=true PRE=true
+  export RELEASE='{"isPrerelease":true,"assets":[]}'
+  run bash upload
+  [ "$status" -ne 0 ]
+  git checkout -q "$TAG"
+  run env PRE=false bash upload
+  [ "$status" -ne 0 ]
+  run env RELEASE='{"isPrerelease":true,"assets":[{"name":"file.apk","digest":"different"}]}' bash upload
+  [ "$status" -ne 0 ]
+  RELEASE="$(jq --arg d "sha256:$(sha256sum file.apk | cut -d' ' -f1)" '.assets=[{name:"file.apk",digest:$d}]' <<<"$RELEASE")" bash upload
+  [ ! -s calls ]
+  bash upload
+  [ "$(cat calls)" = "release upload v1.2.3 file.apk" ]
+}

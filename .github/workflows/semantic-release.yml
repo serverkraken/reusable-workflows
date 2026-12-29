@@ -319,6 +319,17 @@ jobs:
           skip-github-release: ${{ inputs.dry_run || inputs.release_pr_only || steps.candidate.outputs.maintain == 'true' }}
           skip-github-pull-request: ${{ inputs.dry_run || steps.candidate.outputs.maintain == 'false' }}
 
+      - name: Render catalog badges on the release PR before CI
+        if: >-
+          github.repository == 'serverkraken/reusable-workflows' && github.event_name == 'workflow_run' &&
+          inputs.release_pr_only && !inputs.dry_run && steps.release.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&head=serverkraken:release-please--branches--main" |
+            python3 scripts/catalog-scope.py --update-badges
+
       # release-please-action emits one output per released path with a
       # `<path>--` prefix (and, for the root package ".", the bare names).
       # workflow_call outputs must be declared statically, so the dynamic set
