@@ -2001,7 +2001,8 @@ jobs:
       # GitHub-hosted: PR-Pfad, siehe nightly-runner-parity.yml
       runs_on: '["ubuntu-latest"]'
       working_directory: tests/fixtures/flutter-app
-      version: v0.0.1-fixture-${{ github.run_id }}
+      create_tag_prefix: ci-flutter-
+      version: v0.0.1-fixture-${{ github.run_id }}-${{ github.run_attempt }}
       create_release: true
       use_build_runner: false
       # APK UND AAB (Audit K-10). `build_aab` stand ueberall auf false, der
@@ -2027,7 +2028,7 @@ jobs:
       - name: Assert both artefacts are attached
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.0.1-fixture-${{ github.run_id }}
+          TAG: ci-flutter-v0.0.1-fixture-${{ github.run_id }}-${{ github.run_attempt }}
           PREFIX: catalog-test-flutter-app
         run: |
           set -euo pipefail
@@ -2041,10 +2042,6 @@ jobs:
           done
           echo "APK and AAB both attached."
 
-  # summary-exempt: Aufraeumjob, kein Test. Er loescht das Fixture-Release
-  # und schluckt den Fehler per '|| true', kann also gar nicht rot werden;
-  # ihn in needs: zu haengen wuerde dem Required Check eine Zusicherung
-  # andichten, die er nicht gibt.
   cleanup-flutter-release:
     # Auch auf die Assertion warten (Audit K-10): sonst kann der Cleanup das
     # Release loeschen, BEVOR assert-flutter-release-has-apk-and-aab seine
@@ -2056,8 +2053,11 @@ jobs:
       - name: Delete fixture release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.0.1-fixture-${{ github.run_id }}
-        run: gh release delete "$TAG" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          TAG: ci-flutter-v0.0.1-fixture-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^ci-flutter-v0[.]0[.]1-fixture-[0-9]+-[0-9]+$ ]]
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
 
   # ----- e2e-kind moved to nightly-runner-parity.yml -----
   # It creates a kind cluster in the runner pod's dind sidecar, so it only
@@ -2091,6 +2091,7 @@ jobs:
       - assert-package-keyless
       - assert-package-key
       - assert-flutter-release-has-apk-and-aab
+      - cleanup-flutter-release
       - assert-onboard-engines-agree
       - assert-secret-scan-git-mode
       - assert-version-badges-commit

@@ -89,7 +89,15 @@ if [[ ! "$V" =~ $SEMVER_FULL ]]; then
   exit 1
 fi
 
-TAG="${RELEASE_TAG:-v$V}"
+# Keep manual component releases separate from root version tags.
+if [[ -n "${CREATE_TAG_PREFIX:-}" ]]; then
+  [[ "$CREATE_RELEASE" == true && -z "${RELEASE_TAG:-}" &&
+     "$CREATE_TAG_PREFIX" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*-$ ]] || {
+    echo "::error::create_tag_prefix requires create_release and a component prefix ending in a dash" >&2
+    exit 1
+  }
+fi
+TAG="${RELEASE_TAG:-${CREATE_TAG_PREFIX:-}v$V}"
 if [[ -n "${RELEASE_TAG:-}" ]]; then
   [[ "$CREATE_RELEASE" == false ]] && git check-ref-format "refs/tags/$TAG" &&
     [[ "$TAG" == "v$V" || "$TAG" == *"-v$V" ]] || {

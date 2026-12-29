@@ -1304,19 +1304,9 @@ jobs:
   # nie — bei einem Atom, dessen Zweck das Veroeffentlichen ist. Ungetestet
   # blieben das Token-Wiring, das Anlegen des Releases und der Upload.
   #
-  # Warum in der NIGHTLY und nicht in der PR-CI: dieser Pfad legt einen echten
-  # Tag im Katalog an, und zwar in demselben Namensraum, aus dem release-please
-  # seine Version ableitet. In der PR-CI liefe das parallel zu Merges auf
-  # `main`. Die Nightly laeuft zu fester Zeit; das Fenster ist praktisch zu.
-  # (Dieselbe Ueberlegung wie beim destruktiven cleanup-Test unten.)
-  #
-  # Zwei Riegel gegen Kollateralschaden:
-  #   * Der Tag ist eine SEMVER-PRERELEASE weit unterhalb der echten Reihe
-  #     (`v0.0.0-selftest.<run_id>`) — er kann nie "latest" werden.
-  #   * Die Fixture setzt `release.draft: true`. Ein Entwurf steht nicht in der
-  #     Release-Liste und ist fuer release-please unsichtbar. Der Publish-Pfad
-  #     laeuft trotzdem vollstaendig durch.
-  # Beides wird danach geloescht, auch wenn der Test scheitert.
+  # Scope the draft and the SemVer test tag to one attempt. A v-prefixed
+  # dotted tag is protected by release-tags and could never be cleaned up.
+  # The fixture keeps release.draft enabled and verifies the uploaded assets.
   prepare-goreleaser-publish:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1326,7 +1316,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
       - name: Create the throwaway tag
         env:
-          TAG: v0.0.0-selftest.${{ github.run_id }}
+          TAG: 0.0.0-selftest.${{ github.run_id }}.${{ github.run_attempt }}
         run: |
           set -euo pipefail
           # goreleaser braucht im Nicht-Snapshot-Modus einen Tag AM Commit und
@@ -1351,7 +1341,7 @@ jobs:
     with:
       runs_on: '["ubuntu-latest"]'
       working_directory: tests/fixtures/cli-go-with-goreleaser
-      ref: v0.0.0-selftest.${{ github.run_id }}
+      ref: 0.0.0-selftest.${{ github.run_id }}.${{ github.run_attempt }}
       # Der Punkt der Sache.
       snapshot: false
 
@@ -1368,7 +1358,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PREPARE: ${{ needs.prepare-goreleaser-publish.result }}
           ATOM: ${{ needs.test-goreleaser-publish.result }}
-          TAG: v0.0.0-selftest.${{ github.run_id }}
+          TAG: 0.0.0-selftest.${{ github.run_id }}.${{ github.run_attempt }}
         run: |
           set -euo pipefail
           if [[ "$PREPARE" != "success" ]]; then
@@ -1382,8 +1372,9 @@ jobs:
 
           # Der Entwurf traegt keinen Tag-Namen in der Release-Liste, deshalb
           # ueber die API und nicht ueber `gh release view`.
-          rel=$(gh api "/repos/${GITHUB_REPOSITORY}/releases" \
-                  --jq "[.[] | select(.tag_name == \"${TAG}\")] | first")
+          rel=$(gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+                 jq -c --arg tag "$TAG" '[.[][] | select(.tag_name==$tag)] |
+                   if length==1 then .[0] else null end')
           if [[ -z "$rel" || "$rel" == "null" ]]; then
             echo "::error::no release for ${TAG} — goreleaser built but published nothing"
             exit 1
@@ -1411,20 +1402,23 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: v0.0.0-selftest.${{ github.run_id }}
+          TAG: 0.0.0-selftest.${{ github.run_id }}.${{ github.run_attempt }}
         run: |
-          # Aufraeumen auch bei Fehlschlag: sonst sammeln sich Entwuerfe und
-          # Tags je fehlgeschlagenem Lauf im Katalog an.
-          id=$(gh api "/repos/${GITHUB_REPOSITORY}/releases" \
-                 --jq "[.[] | select(.tag_name == \"${TAG}\")] | first | .id // empty" 2>/dev/null || true)
-          if [[ -n "$id" ]]; then
-            gh api -X DELETE "/repos/${GITHUB_REPOSITORY}/releases/${id}" >/dev/null 2>&1 \
-              && echo "draft release removed" || echo "draft release could not be removed"
-          else
-            echo "no draft release to remove"
+          set -euo pipefail
+          [[ "$TAG" =~ ^0[.]0[.]0-selftest[.][0-9]+[.][0-9]+$ ]]
+          # Only delete this attempt's own draft. A protected tag or API
+          # failure must fail the control instead of masquerading as absence.
+          id=$(gh api --paginate --slurp "/repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -er --arg tag "$TAG" '
+              [ .[][] | select(.tag_name==$tag) ] |
+              if length==0 then "absent"
+              elif length==1 and .[0].draft==true then .[0].id
+              else error("unexpected release") end')
+          if [[ "$id" != absent ]]; then
+            [[ "$id" =~ ^[0-9]+$ ]]
+            gh api -X DELETE "/repos/$GITHUB_REPOSITORY/releases/$id"
           fi
-          gh api -X DELETE "/repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 \
-            && echo "tag removed" || echo "tag already gone"
+          gh api -X DELETE "/repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"
 
   # ----- cleanup-images DESTRUKTIV (Audit K-8) -----
   #

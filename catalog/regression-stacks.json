@@ -14,7 +14,8 @@
     ],
     "integration": [
       "test-release-flutter-android",
-      "assert-flutter-release-has-apk-and-aab"
+      "assert-flutter-release-has-apk-and-aab",
+      "cleanup-flutter-release"
     ]
   },
   "helm": {

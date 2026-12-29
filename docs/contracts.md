@@ -281,6 +281,11 @@ runner pods.
 | input   | `runs_on`            | string  | no       | `'["self-hosted","Linux"]'` | JSON-encoded array of runner labels. |
 | input | `timeout_minutes` | number | no | `30` | Job timeout in minutes (since v4.33.0). |
 
+For a non-snapshot build, a supplied tag or the triggering tag is bound to
+the checked-out commit and passed as `GORELEASER_CURRENT_TAG`. A branch or
+SHA without an explicit tag requires exactly one tag at HEAD. An ambiguous
+or mismatched release stops before publication. Snapshots remain unaffected.
+
 **Verified CLI releases** require a root Release Please manifest, a stable
 `vX.Y.Z` tag, Python 3, curl, gh and a clean checkout. Use `working_directory: .`
 and `snapshot: false`. On every push to the default branch after successful
@@ -733,6 +738,7 @@ Builds a signed Android APK and/or AAB and attaches it to a GitHub Release.
 | input   | `version`                  | string  | no       | `''`                                            | Semver (leading v optional). Empty only with `create_release=true` → derives `<latest>-rc.<run_number>` from the newest exact `vX.Y.Z` tag (none → `0.0.0`) |
 | input   | `release_tag`              | string  | no       | `''` | Existing release tag for checkout and upload, e.g. `mobile-v1.2.3`. Requires matching `version` and `create_release=false`. Empty keeps the event checkout and derived tag. |
 | input   | `create_release`           | boolean | no       | `false`                                         | Create the Release at the resolved tag before upload (manual/ad-hoc builds) |
+| input | `create_tag_prefix` | string | no | `''` | Optional prefix for `create_release=true`, e.g. `mobile-` creates `mobile-v1.2.3`. Must start with an alphanumeric character, contain only letters, digits, underscores or dashes, and end with a dash. Cannot be combined with `release_tag`. |
 | input   | `java_version`             | string  | no       | `'17'`                                          | Java major version |
 | input   | `flutter_channel`          | string  | no       | `'stable'`                                      | Flutter release channel |
 | input   | `flutter_version`          | string  | no       | `''`                                            | Specific Flutter version (empty = latest on channel) |
