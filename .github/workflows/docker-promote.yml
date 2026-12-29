@@ -82,10 +82,18 @@ jobs:
           COMPONENTS: ${{ inputs.components }}
           EXPECTED_TAG: ${{ inputs.expected_tag }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          VERIFIED_PUSH: ${{ github.event.workflow_run.head_sha }}
           REQUIRE_EVIDENCE: ${{ inputs.require_evidence }}
           CATALOG_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME:-}" == workflow_run ]]; then
+            [[ "$VERIFIED_PUSH" =~ ^[0-9a-f]{40}$ && "${EXPECTED_SHA:-$VERIFIED_PUSH}" == "$VERIFIED_PUSH" ]] || {
+              echo "::error::Release source differs from the verified push"
+              exit 1
+            }
+            export EXPECTED_SHA="$VERIFIED_PUSH"
+          fi
           jq -er --argjson components "$COMPONENTS" --argjson scans "$SCAN_JOBS" --arg expected "${EXPECTED_TAG:-}" '
             . as $jobs |
             ($components == {}) as $single |

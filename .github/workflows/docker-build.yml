@@ -158,7 +158,7 @@ on:
           (e.g. ghcr.io/owner/app:my-branch), or empty when the run published
           no moving tag. It is pushed only after signing, so it always
           resolves to the same digest as image_ref.
-        value: ${{ jobs.merge.outputs.moving_ref }}
+        value: ${{ jobs.sign.outputs.moving_ref || jobs.merge.outputs.moving_ref }}
       tag:
         description: 'Final tag (auto-computed if input was empty).'
         value: ${{ jobs.version.outputs.tag }}
@@ -180,11 +180,11 @@ on:
           Docker Hub PAT. Optional — see dockerhub_username.
 
 # Kein Workflow-Rechteblock (V10c, Stufe B): Jeder Job nennt seine Rechte selbst.
-# `version`, `build`, `merge` und `post-comment` tragen einen eigenen Block.
-# `id-token-check` und `sign` tragen keinen und erben damit die Rechte des
+# `build`, `merge` und `post-comment` tragen einen eigenen Block.
+# `version` und `sign` tragen keinen und erben damit die Rechte des
 # aufrufenden Jobs. Nur `sign` braucht `id-token: write` (cosign, keyless), und
 # nur wenn `sign` oder `attest` an ist. Ein Aufrufer mit `sign: false` und
-# `attest: false` darf `id-token` deshalb weglassen; sonst bricht `id-token-check`
+# `attest: false` darf `id-token` deshalb weglassen; sonst bricht `version`
 # ab, bevor ein Image veroeffentlicht wird. Gate (R3):
 # tests/conventions/check-reusable-permissions.py
 
@@ -222,8 +222,6 @@ jobs:
     name: resolve tag
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
     timeout-minutes: ${{ inputs.timeout_minutes_merge }}
-    permissions:
-      contents: read
     outputs:
       day: ${{ steps.resolve.outputs.day }}
       started: ${{ steps.resolve.outputs.started }}
@@ -259,6 +257,15 @@ jobs:
             exit 1
           fi
 
+
+      - name: Require id-token for sign/attest
+        if: inputs.sign || inputs.attest
+        run: |
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "::error::sign/attest verlangt id-token: write im aufrufenden Job" >&2
+            echo "Der Aufruf von docker-build.yml muss id-token: write gewaehren, oder sign: false und attest: false setzen." >&2
+            exit 1
+          fi
 
       - name: Require evidence prerequisites before any build
         if: >-
@@ -323,7 +330,12 @@ jobs:
         id: checkout
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
+          path: source
+          sparse-checkout-cone-mode: false
+          sparse-checkout: .gitignore
       - name: Mint catalog-scoped App token
+        if: inputs.prerelease && inputs.tag == ''
         id: catalog-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
         with:
@@ -335,7 +347,8 @@ jobs:
         id: catalog-ref
         env:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
-          INPUT_CATALOG_REF: ${{ inputs.catalog_ref }}
+          # Always use the workflow revision for the preflight with inherited permissions.
+          INPUT_CATALOG_REF: ''
         run: |
           set -euo pipefail
           ref="${INPUT_CATALOG_REF:-$WORKFLOW_SHA}"
@@ -345,12 +358,14 @@ jobs:
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Checkout catalog for composite actions
+        if: inputs.prerelease && inputs.tag == ''
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: serverkraken/reusable-workflows
           ref: ${{ steps.catalog-ref.outputs.ref }}
           token: ${{ steps.catalog-token.outputs.token }}
           path: .catalog
+          persist-credentials: false
 
       - name: Resolve short SHA
         id: shortsha
@@ -413,8 +428,8 @@ jobs:
             exit 1
           fi
           PUBLISH_TAG="$TAG"
-          if [[ "${DEFER:-false}" == true ]]; then
-            [[ "$IS_PRE" == false && "$TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || exit 1
+          if [[ "$IS_PRE" == false ]]; then
+            [[ "$TAG" != sk-scan-* ]] || exit 1
             PUBLISH_TAG="sk-scan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$(printf %s "$TAG" | sha256sum | cut -c1-16)"
           fi
           IMG="${INPUT_IMAGE:-$DEFAULT_IMAGE}"
@@ -434,55 +449,12 @@ jobs:
             echo "digest_artifact=$ART"
           } >> "$GITHUB_OUTPUT"
 
-  # Prueft VOR jeder Veroeffentlichung, ob der aufrufende Job `id-token: write`
-  # gewaehrt, wenn `sign` oder `attest` an ist. Der Job traegt bewusst keinen
-  # Rechteblock und keine Job-`if`: er erbt die Rechte des Aufrufers und laeuft
-  # immer, damit `merge` ohne `always()` von ihm abhaengen kann. Ohne Recht fehlt
-  # `ACTIONS_ID_TOKEN_REQUEST_URL`; cosign scheiterte sonst erst NACH dem
-  # Versions-Tag (siehe `merge`).
-  id-token-check:
-    name: check id-token
-    runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
-    timeout-minutes: ${{ inputs.timeout_minutes_merge }}
-    steps:
-      # Ein leeres runs_on faellt NICHT von selbst auf. GitHub plant den Job
-      # dann auf irgendeinem Runner der Default-Gruppe ein und laesst ihn
-      # arbeiten. `fromJSON` oben faengt nur KAPUTTES JSON ab — `[]` ist
-      # gueltiges JSON und kommt hier an.
-      # Hintergrund und der gemessene Lauf: tests/conventions/check-runs-on-guard.py
-      - name: Reject an empty runs_on
-        # Fest auf den Workspace: der Waechter laeuft VOR dem Checkout, und ein
-        # Job-Ebene `defaults.run.working-directory` (goreleaser.yml) zeigt auf
-        # ein Verzeichnis, das es dann noch nicht gibt. Ohne diese Zeile
-        # scheitert der Schritt mit "No such file or directory", statt den Wert
-        # zu pruefen — gemessen an Lauf 33062297620.
-        working-directory: ${{ github.workspace }}
-        env:
-          RUNS_ON: ${{ inputs.runs_on_merge }}
-        run: |
-          set -euo pipefail
-          trimmed="${RUNS_ON//[[:space:]]/}"
-          if [[ "$trimmed" != "["*"]" || ! "$trimmed" =~ [A-Za-z0-9] ]]; then
-            echo "::error::runs_on must be a non-empty JSON array of runner labels, got: ${RUNS_ON}" >&2
-            echo "::error::an empty array does NOT fail the job — GitHub schedules it on any runner in the default group" >&2
-            exit 1
-          fi
-
-      - name: Require id-token for sign/attest
-        if: inputs.sign || inputs.attest
-        run: |
-          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
-            echo "::error::sign/attest verlangt id-token: write im aufrufenden Job" >&2
-            echo "Der Aufruf von docker-build.yml muss id-token: write gewaehren, oder sign: false und attest: false setzen." >&2
-            exit 1
-          fi
-
   build:
     # Die Matrix-Werte gehoeren in den Namen: sonst heissen beide Laeufe
     # `build (linux/amd64)` bzw. `(linux/arm64)` nur ueber die
     # Standard-Klammerform, und der Bezug zum Image fehlt ganz.
     name: build ${{ matrix.arch }}
-    needs: [version, id-token-check]
+    needs: [version]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.version.outputs.matrix) }}
@@ -682,7 +654,7 @@ jobs:
           cache-to: type=gha,mode=max,ignore-error=true,scope=build-${{ steps.suffix.outputs.value }}-${{ matrix.arch }}
 
       - name: Resolve the platform manifest below any BuildKit attestation index
-        if: inputs.sbom || inputs.defer_publication
+        if: inputs.sbom || inputs.defer_publication || !inputs.prerelease
         id: child
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
@@ -749,7 +721,7 @@ jobs:
           CHILD: ${{ steps.child.outputs.digest }}
           PLATFORM: ${{ matrix.platform }}
           SBOM: ${{ inputs.sbom }}
-          DEFER: ${{ inputs.defer_publication }}
+          DEFER: ${{ inputs.defer_publication || !inputs.prerelease }}
           RECEIPT: ${{ steps.upload-spdx.outputs.artifact-id }}
           STRICT: ${{ inputs.release_evidence }}
           BUILD_METADATA: ${{ inputs.release_evidence && steps.build.outputs.metadata || '' }}
@@ -796,16 +768,17 @@ jobs:
         ((inputs.prerelease || inputs.defer_publication) && format('-{0}-{1}', needs.version.outputs.image_name, needs.version.outputs.tag)) || '' }}
       queue: max
     name: merge manifest list
-    needs: [version, build, id-token-check]
+    needs: [version, build]
     runs-on: ${{ fromJSON(inputs.runs_on_merge) }}
     timeout-minutes: ${{ inputs.timeout_minutes_merge }}
     permissions:
       contents: read
       packages: write
+      pull-requests: read
     outputs:
       image_ref: ${{ steps.compose.outputs.image_ref }}
       digest_ref: ${{ steps.compose.outputs.digest_ref }}
-      moving_ref: ${{ steps.compose.outputs.moving_ref }}
+      moving_ref: ${{ steps.publish.outputs.moving_ref }}
       digest: ${{ steps.merge_step.outputs.digest }}
       runtime: ${{ steps.verify-index.outputs.runtime }}
       merge_attempt: ${{ steps.merge_step.outputs.attempt }}
@@ -948,7 +921,7 @@ jobs:
           ARTIFACT: ${{ needs.version.outputs.digest_artifact }}
           STRICT: ${{ inputs.release_evidence }}
           SBOM: ${{ inputs.sbom }}
-          DEFER: ${{ inputs.defer_publication }}
+          DEFER: ${{ inputs.defer_publication || !inputs.prerelease }}
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/digests"
@@ -995,8 +968,8 @@ jobs:
           done
           echo "### Platform coverage · $EXPECTED" >> "$GITHUB_STEP_SUMMARY"
 
-      # Deferred releases use an isolated staging tag. GHCR retains that
-      # alias on the signed manifest. Promotion uses only its captured digest.
+      # Stable releases first create a run-specific candidate. Both publication
+      # paths use only its verified digest.
       - name: Create manifest list under the version tag and capture digest
         id: merge_step
         working-directory: ${{ runner.temp }}/digests
@@ -1051,7 +1024,7 @@ jobs:
 
       - name: Match the published index to the platform build receipts
         id: verify-index
-        if: inputs.defer_publication || inputs.sbom
+        if: inputs.defer_publication || inputs.sbom || !inputs.prerelease
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
           DIGEST: ${{ steps.merge_step.outputs.digest }}
@@ -1119,8 +1092,7 @@ jobs:
           DEFER: ${{ inputs.defer_publication }}
           DIGEST: ${{ steps.merge_step.outputs.digest }}
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
-          TAG: ${{ needs.version.outputs.publish_tag }}
-          MOVING: ${{ needs.version.outputs.moving_tag }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           echo "digest_ref=$IMG@$DIGEST" >> "$GITHUB_OUTPUT"
           if [[ "$DEFER" == true ]]; then
@@ -1128,16 +1100,12 @@ jobs:
           else
             echo "image_ref=$IMG:$TAG" >> "$GITHUB_OUTPUT"
           fi
-          if [[ -n "$MOVING" ]]; then
-            echo "moving_ref=$IMG:$MOVING" >> "$GITHUB_OUTPUT"
-          else
-            echo "moving_ref=" >> "$GITHUB_OUTPUT"
-          fi
 
       # Ohne sign und attest gibt es nichts abzuwarten: die beweglichen Tags
       # folgen sofort. Sonst uebernimmt sie der Job `sign`, erst nach Signatur
       # und Attestation.
       - name: Publish moving tags (no signing requested)
+        id: publish
         if: ${{ !(inputs.sign || inputs.attest) }}
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
@@ -1146,26 +1114,54 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
           IS_PRE: ${{ inputs.prerelease || inputs.defer_publication }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DIGEST: ${{ steps.merge_step.outputs.digest }}
         run: &publish-moving |
           set -euo pipefail
           args=()
-          if [[ "$IS_PRE" != "true" && "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          verify=()
+          if [[ "$IS_PRE" != true ]]; then
             path=${IMG#ghcr.io/}
             package=${path#*/}
             owner=${path%%/*}
             kind=orgs
             if [[ "$OWNER_TYPE" == User ]]; then kind=users; fi
-            newest=$(gh api --paginate "/$kind/$owner/packages/container/${package//\//%2F}/versions?per_page=100" |
-              jq -r '.[].metadata.container.tags[] | select(test("^v?[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' |
-              sort -V | tail -1)
-            if [[ "$(printf '%s\n' "$newest" "${TAG#v}" | sort -V | tail -1)" == "${TAG#v}" ]]; then
-              args+=(-t "$IMG:latest")
+            versions="$RUNNER_TEMP/versions.json"
+            gh api --paginate --slurp "/$kind/$owner/packages/container/${package//\//%2F}/versions?per_page=100" > "$versions"
+            jq -e --arg tag "$TAG" --arg digest "$DIGEST" '
+              flatten(1) | length > 0 and
+              any(.[]; .name == $digest) and
+              all(.[]; (.metadata.container.tags | type) == "array") and
+              all(.[] | select(.metadata.container.tags | index($tag)); .name == $digest)
+            ' "$versions" >/dev/null || {
+              echo "::error::Cannot verify immutable $IMG:$TAG or digest already differs"
+              exit 1
+            }
+            if ! jq -e --arg tag "$TAG" 'any(.[][]; .metadata.container.tags | index($tag) != null)' "$versions" >/dev/null; then
+              args+=(-t "$IMG:$TAG")
+            fi
+            verify+=("$TAG")
+            if [[ "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              newest=$(jq -r '.[][].metadata.container.tags[] | select(test("^v?[0-9]+[.][0-9]+[.][0-9]+$")) | ltrimstr("v")' "$versions" | sort -V | tail -1)
+              if [[ $(printf '%s\n' "$newest" "${TAG#v}" | sort -V | tail -1) == "${TAG#v}" ]]; then
+                verify+=(latest)
+                if ! jq -e --arg d "$DIGEST" 'any(.[][]; .name==$d and (.metadata.container.tags | index("latest") != null))' "$versions" >/dev/null; then
+                  args+=(-t "$IMG:latest")
+                fi
+              fi
             fi
           fi
           if [[ -n "$MOVING" ]]; then
             [[ "$IS_PRE" == true && "$MOVING" =~ ^(pr-[0-9]+|preview-[a-z0-9-]+)(-[0-9]+)?$ ]]
-            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/* ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              [[ "$PR" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+              current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+              if ! jq -e --arg sha "$HEAD_SHA" '.state == "open" and .head.sha == $sha' <<< "$current" >/dev/null; then
+                echo "Skipped superseded PR alias $MOVING" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/* ]]; then
               head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}" --jq .object.sha)
               [[ "$head" =~ ^[a-f0-9]{40}$ ]]
               if [[ "$head" != "$GITHUB_SHA" ]]; then
@@ -1174,15 +1170,25 @@ jobs:
               fi
             fi
             args+=(-t "$IMG:$MOVING")
+            verify+=("$MOVING")
           fi
           if [[ "${#args[@]}" -gt 0 ]]; then
-            docker buildx imagetools create "${args[@]}" "$IMG@$DIGEST"
+            docker buildx imagetools create --prefer-index=false "${args[@]}" "$IMG@$DIGEST"
           fi
+          for tag in "${verify[@]}"; do
+            for delay in 0 2 4 6 8; do
+              sleep "$delay"
+              actual=$(docker buildx imagetools inspect "$IMG:$tag" --format '{{.Manifest.Digest}}' || true)
+              [[ "$actual" != "$DIGEST" ]] || break
+            done
+            [[ "$actual" == "$DIGEST" ]] || { echo "::error::Digest mismatch for $IMG:$tag"; exit 1; }
+          done
+          if [[ -n "$MOVING" ]]; then echo "moving_ref=$IMG:$MOVING" >> "$GITHUB_OUTPUT"; fi
 
       - name: Summary
         env:
           IMAGE_NAME: ${{ needs.version.outputs.image_name }}
-          TAG: ${{ needs.version.outputs.publish_tag }}
+          TAG: ${{ inputs.defer_publication && needs.version.outputs.publish_tag || needs.version.outputs.tag }}
           DIGEST: ${{ steps.merge_step.outputs.digest }}
           PLATFORMS: ${{ inputs.platforms }}
           SOURCE: ${{ needs.version.outputs.source_sha }}
@@ -1212,7 +1218,7 @@ jobs:
   # Signatur, Attestation und bewegliche Tags (Phase 2 der Veroeffentlichung).
   # Laeuft nur, wenn signiert oder attestiert wird, und erst nach `merge`. Kein
   # Rechteblock: der Job erbt `id-token: write` vom aufrufenden Job (geprueft
-  # von `id-token-check`). Kein Checkout; der gebaute Commit
+  # von `version`). Kein Checkout; der gebaute Commit
   # kommt als `source_sha` aus `merge`.
   #
   # Kein halber Zustand: `latest` und der Major-Tag entstehen als LETZTER
@@ -1229,6 +1235,7 @@ jobs:
       queue: max
     name: sign and publish moving tags
     outputs:
+      moving_ref: ${{ steps.publish.outputs.moving_ref }}
       signed: ${{ steps.signature.outcome == 'success' }}
       verified_release: ${{ steps.confirm.outputs.verified_release }}
     if: inputs.sign || inputs.attest
@@ -1401,6 +1408,7 @@ jobs:
         run: |
           echo "## $REF · Cosign $SIGN · Provenance $ATTEST" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish moving tags onto the signed digest
+        id: publish
         env:
           IMG: ghcr.io/${{ needs.version.outputs.image_name }}
           MOVING: ${{ needs.version.outputs.moving_tag }}
@@ -1408,6 +1416,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
           IS_PRE: ${{ inputs.prerelease || inputs.defer_publication }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DIGEST: ${{ needs.merge.outputs.digest }}
         run: *publish-moving
 

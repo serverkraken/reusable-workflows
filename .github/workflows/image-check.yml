@@ -1,7 +1,15 @@
 name: image-check
 on:
   workflow_call:
+    outputs:
+      covered_tests:
+        description: JSON list of Python jobs covered by the verified base push.
+        value: ${{ jobs.summary.outputs.covered_tests }}
     inputs:
+      python_tests:
+        type: string
+        default: '{}'
+        description: Map of image targets to dependent Python job IDs in main CI.
       scope_mode:
         type: string
         default: ''
@@ -65,6 +73,7 @@ jobs:
           CATALOG_SHA: ${{ job.workflow_sha }}
           GH_TOKEN: ${{ github.token }}
           IMAGES: ${{ inputs.images }}
+          PYTHON_TESTS: ${{ inputs.python_tests }}
         run: python3 scripts/select-images.py
 
   verify:
@@ -200,6 +209,8 @@ jobs:
           compression-level: 0
 
   summary:
+    outputs:
+      covered_tests: ${{ steps.gate.outputs.covered_tests }}
     permissions:
       contents: read
       pull-requests: read
@@ -251,6 +262,7 @@ jobs:
                   .schema==1 and .base==$base and .head==$head and .merge==$merge and .catalog==$catalog and
                   (.run|type=="number" and .>0) and .targets==$all and .selected==$chosen and
                   ($chosen|type=="array" and .==unique and (. - $all)==[])' <<< "${PROOF:-null}"
+                jq -cr '"covered_tests=" + ((.covered_tests // []) | tojson)' <<< "$PROOF" >> "$GITHUB_OUTPUT"
                 if [[ "$IMAGES" == '[]' ]]; then
                   [[ "$VERIFY" == skipped ]]
                   exit 0

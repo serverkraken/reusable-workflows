@@ -46,7 +46,7 @@ jobs:
       image_name: "repo-api"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['services/api'].version }}"
       defer_publication: true
-      ref: "${{ fromJSON(needs.release-please.outputs.releases)['services/api'].tag_name }}"
+      ref: "${{ github.event.workflow_run.head_sha }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
@@ -77,7 +77,7 @@ jobs:
       image_name: "repo-worker"
       tag: "v${{ fromJSON(needs.release-please.outputs.releases)['services/worker'].version }}"
       defer_publication: true
-      ref: "${{ fromJSON(needs.release-please.outputs.releases)['services/worker'].tag_name }}"
+      ref: "${{ github.event.workflow_run.head_sha }}"
       sign: ${{ fromJSON(vars.SK_SIGN || 'true') }}
       attest: ${{ fromJSON(vars.SK_ATTEST || 'true') }}
       sbom: ${{ fromJSON(vars.SK_SBOM || 'true') }}
@@ -98,6 +98,7 @@ jobs:
     if: ${{ !failure() && !cancelled() && needs.release-please.outputs.paths_released != '[]' }}
     uses: serverkraken/reusable-workflows/.github/workflows/docker-promote.yml@v5
     with:
+      expected_sha: ${{ github.event.workflow_run.head_sha }}
       results: ${{ toJSON(needs) }}
       components: >-
         {"docker-build-services-api":"services/api","docker-build-services-worker":"services/worker"}

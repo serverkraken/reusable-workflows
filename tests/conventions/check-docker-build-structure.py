@@ -16,10 +16,10 @@ werden. Genau das ist beim ersten Entwurf durchgerutscht.
 WAS GEPRUEFT WIRD
 -----------------
 S1  Kein Workflow-Block `permissions:`.
-S2  `merge.needs` enthaelt `version`, `build` und `id-token-check`; `merge` traegt
+S2  `merge.needs` enthaelt `version` und `build`; `merge` traegt
     gar kein Job-`if` (sonst liefe es trotz rotem Check); `sign.needs` enthaelt
     `version` und `merge`.
-S3  `id-token-check` traegt keinen Rechteblock und kein Job-`if`; `sign` traegt
+S3  `version` traegt keinen Rechteblock und kein Job-`if`; `sign` traegt
     keinen Rechteblock (beide erben die Rechte des Aufrufers).
 S4  `sign` laeuft nur bei `inputs.sign || inputs.attest`; der Schritt mit den
     beweglichen Tags in `merge` nur bei `!(inputs.sign || inputs.attest)`: die
@@ -107,32 +107,35 @@ def check(path):
     if "permissions:" in lines:
         fails.append("S1 docker-build.yml traegt einen Workflow-Block `permissions:`")
     jobs = split_jobs(lines)
-    for need in ("version", "build", "merge", "id-token-check", "sign"):
+    for need in ("version", "build", "merge", "sign"):
         if need not in jobs:
             fails.append(f"Job `{need}` fehlt")
     if fails:
         return fails
 
-    merge, check_job, sign = jobs["merge"], jobs["id-token-check"], jobs["sign"]
+    merge, check_job, sign = jobs["merge"], jobs["version"], jobs["sign"]
 
-    missing = {"version", "build", "id-token-check"} - needs_of(merge)
+    missing = {"version", "build"} - needs_of(merge)
     if missing:
         fails.append(f"S2 merge.needs fehlt: {', '.join(sorted(missing))} — ohne die "
-                     f"Kante entsteht der Versions-Tag trotz rotem id-token-check")
+                     f"Kante entsteht der Versions-Tag trotz rotem version")
     if any(l.startswith("    if:") for l in job_keys(merge)):
         fails.append("S2 merge traegt ein Job-`if` (auch always() oder !cancelled()) — "
-                     "es liefe trotz rotem id-token-check")
+                     "es liefe trotz rotem version")
     missing = {"version", "merge"} - needs_of(sign)
     if missing:
         fails.append(f"S2 sign.needs fehlt: {', '.join(sorted(missing))}")
 
-    for label, job in (("id-token-check", check_job), ("sign", sign)):
+    for label, job in (("version", check_job), ("sign", sign)):
         if any(l == "    permissions:" for l in job_keys(job)):
             fails.append(f"S3 {label} traegt einen Rechteblock — er muss die "
                          f"Rechte des Aufrufers erben")
     if any(l.startswith("    if:") for l in job_keys(check_job)):
-        fails.append("S3 id-token-check traegt ein Job-`if` — er muss immer laufen")
+        fails.append("S3 version traegt ein Job-`if` — er muss immer laufen")
 
+    preflight = dict(steps_of(check_job)).get("Require id-token for sign/attest", [])
+    if step_if(preflight) != COND or "ACTIONS_ID_TOKEN_REQUEST_URL" not in "\n".join(preflight):
+        fails.append("S3 version: missing id-token guard")
     sign_if = next((l for l in job_keys(sign) if l.startswith("    if:")), "")
     if sign_if.strip() != f"if: {COND}":
         fails.append(f"S4 sign: Job-if ist `{sign_if.strip()}`, erwartet `if: {COND}`")

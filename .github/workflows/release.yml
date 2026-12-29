@@ -215,7 +215,7 @@ jobs:
           exit 1
 
   docker-build:
-    needs: semantic-release
+    needs: [semantic-release, assert-single-package]
     if: needs.semantic-release.outputs.release_created == 'true' && inputs.build_image
     uses: ./.github/workflows/docker-build.yml
     permissions:
@@ -240,10 +240,7 @@ jobs:
       runs_on_merge: ${{ inputs.runs_on_merge }}
       timeout_minutes_build: ${{ inputs.timeout_minutes_build }}
       timeout_minutes_merge: ${{ inputs.timeout_minutes_merge }}
-      # Build from the released tag, not the triggering event's SHA: with
-      # back-to-back merges the event SHA predates release-please's bump
-      # commit (semantic-release resolves the merged release PR via the API).
-      ref: ${{ needs.semantic-release.outputs.tag_name }}
+      ref: ${{ github.event.workflow_run.head_sha || format('refs/tags/{0}', needs.semantic-release.outputs.tag_name) }}
 
   trivy-image:
     needs: [semantic-release, docker-build]
@@ -270,6 +267,7 @@ jobs:
     needs: [assert-single-package, semantic-release, docker-build, trivy-image]
     uses: ./.github/workflows/docker-promote.yml
     with:
+      expected_sha: ${{ github.event.workflow_run.head_sha }}
       expected_tag: ${{ needs.semantic-release.outputs.tag_name }}
       results: ${{ toJSON(needs) }}
       runs_on: ${{ inputs.runs_on_merge }}

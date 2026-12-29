@@ -33,22 +33,22 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "merge without needs id-token-check is refused" {
-  mutate "    needs: [version, build, id-token-check]" "    needs: [version, build]"
+@test "merge without needs version is refused" {
+  mutate "    needs: [version, build]" "    needs: [build]"
   run python3 "$SCRIPT" "$COPY"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"merge.needs fehlt: id-token-check"* ]]
+  [[ "$output" == *"merge.needs fehlt: version"* ]]
 }
 
 @test "merge without needs build is refused" {
-  mutate "    needs: [version, build, id-token-check]" "    needs: [version, id-token-check]"
+  mutate "    needs: [version, build]" "    needs: [version]"
   run python3 "$SCRIPT" "$COPY"
   [ "$status" -ne 0 ]
   [[ "$output" == *"merge.needs fehlt: build"* ]]
 }
 
 @test "merge with always() is refused" {
-  mutate "    needs: [version, build, id-token-check]" "    needs: [version, build, id-token-check]
+  mutate "    needs: [version, build]" "    needs: [version, build]
     if: always()"
   run python3 "$SCRIPT" "$COPY"
   [ "$status" -ne 0 ]
@@ -62,15 +62,15 @@ PY
   [[ "$output" == *"Workflow-Block"* ]]
 }
 
-@test "a permissions block on id-token-check is refused" {
-  mutate "    name: check id-token" $'    name: check id-token\n    permissions:\n      contents: read'
+@test "a permissions block on version is refused" {
+  mutate "    name: resolve tag" $'    name: resolve tag\n    permissions:\n      contents: read'
   run python3 "$SCRIPT" "$COPY"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"id-token-check traegt einen Rechteblock"* ]]
+  [[ "$output" == *"version traegt einen Rechteblock"* ]]
 }
 
-@test "a job-level if on id-token-check is refused" {
-  mutate "    name: check id-token" $'    name: check id-token\n    if: inputs.sign'
+@test "a job-level if on version is refused" {
+  mutate "    name: resolve tag" $'    name: resolve tag\n    if: inputs.sign'
   run python3 "$SCRIPT" "$COPY"
   [ "$status" -ne 0 ]
   [[ "$output" == *"Job-"* ]]
@@ -121,7 +121,7 @@ PY
 # ---- Runde 2: gleichwertige Mutationen (N2) und Docker-Hub-Login (N1) -----------
 
 @test "merge with any job-level if is refused" {
-  mutate "    needs: [version, build, id-token-check]" $'    needs: [version, build, id-token-check]\n    if: ${{ !cancelled() }}'
+  mutate "    needs: [version, build]" $'    needs: [version, build]\n    if: ${{ !cancelled() }}'
   run python3 "$SCRIPT" "$COPY"
   [ "$status" -ne 0 ]
   [[ "$output" == *"Job-"* ]]

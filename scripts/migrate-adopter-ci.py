@@ -236,10 +236,12 @@ def migrate(path, source, release, branch):
             if final:
                 body = upgrade(body, j)
                 body = addwith(body, "defer_publication", "true")
-                if "ref" not in j["with"]:
-                    body = addwith(
-                        body, "ref", '"${{ needs.release-please.outputs.tag_name }}"'
-                    )
+                if "ref" in j["with"]:
+                    require("tag_name" in j["with"]["ref"] or "workflow_run.head_sha" in j["with"]["ref"],
+                            "review custom image source")
+                    body = re.sub(r"(?m)^      ref: .+$", '      ref: "${{ github.event.workflow_run.head_sha }}"', body)
+                else:
+                    body = addwith(body, "ref", '"${{ github.event.workflow_run.head_sha }}"')
                 if "permissions" not in j:
                     body = body.replace(
                         "  " + b + ":\n",
@@ -329,6 +331,7 @@ def migrate(path, source, release, branch):
             + """
     permissions: {contents: read, packages: write}
     with:
+      expected_sha: ${{ github.event.workflow_run.head_sha }}
       results: ${{ toJSON(needs) }}
       components: '"""
             + json.dumps(components, separators=(",", ":"))

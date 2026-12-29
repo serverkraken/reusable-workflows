@@ -56,7 +56,7 @@ assert generator["with"]["image"].endswith("@${{ steps.child.outputs.digest }}")
 assert ids.index("child") < steps.index(generator) < ids.index("spdx") < ids.index("upload-spdx") < ids.index("evidence")
 assert "arm64" in generator["env"]["SYFT_PARALLELISM"]
 assert "MiB" in generator["env"]["GOMEMLIMIT"]
-assert steps[ids.index("child")]["if"] == "inputs.sbom || inputs.defer_publication"
+assert steps[ids.index("child")]["if"] == "inputs.sbom || inputs.defer_publication || !inputs.prerelease"
 assert all(s.get("if") == "inputs.sbom" for s in steps[ids.index("child")+1:ids.index("evidence")])
 assert "matrix.arch" in steps[ids.index("upload-spdx")]["with"]["name"]
 merge = jobs["merge"]
@@ -65,7 +65,7 @@ assert not any("sbom-action" in s.get("uses","") for s in merge["steps"])
 steps = merge["steps"]
 ids = [s.get("id") for s in steps]
 assert ids.index("sbom") < ids.index("merge_step") < ids.index("verify-index")
-assert steps[ids.index("verify-index")]["if"] == "inputs.defer_publication || inputs.sbom"
+assert steps[ids.index("verify-index")]["if"] == "inputs.defer_publication || inputs.sbom || !inputs.prerelease"
 assert ids.index("verify-index") < next(i for i,s in enumerate(steps) if "staged.json" in s.get("run",""))
 PY
 }

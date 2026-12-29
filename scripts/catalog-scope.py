@@ -7,6 +7,7 @@ import runpy
 import re
 import subprocess
 import sys
+import tempfile
 
 MANIFEST = ".release-please-manifest.json"
 CHANGELOG = "CHANGELOG.md"
@@ -28,12 +29,70 @@ def version(raw):
     return tuple(map(int, value.split(".")))
 
 
+README = "README.md"
+BADGE = "docs/badges/reusable-workflows.svg"
+REPO = "serverkraken/reusable-workflows"
+RELEASE_BRANCH = "release-please--branches--main"
+
+
+def render_badges(base, head):
+    # Run only trusted catalog code. Never check out a PR tree in a writer.
+    with tempfile.TemporaryDirectory() as work:
+        for ref, file in [(base, README), (base, "release-please-config.json"), (head, MANIFEST)]:
+            Path(work, file).write_bytes(git("show", f"{ref}:{file}"))
+        subprocess.run(["bash", str(ROOT / "scripts/version-badges.sh"), "--manifest", MANIFEST,
+                        "--config", "release-please-config.json", "--readme", README,
+                        "--badges-dir", "docs/badges", "--repo", REPO], check=True,
+                       stdout=subprocess.DEVNULL, cwd=work)
+        return {file: Path(work, file).read_bytes() for file in (README, BADGE)}
+
+
+def update_badges(pulls):
+    if not pulls:
+        return
+    pr, = pulls
+    head = pr["head"]["sha"]
+    base = git("rev-parse", "HEAD").decode().strip()
+    if (pr["user"]["login"] != "serverkraken-release-bot[bot]" or pr["head"]["ref"] != RELEASE_BRANCH
+            or pr["head"]["repo"]["full_name"] != REPO or pr["base"]["ref"] != "main"
+            or pr["base"]["sha"] != base or not re.fullmatch("[0-9a-f]{40}", head)):
+        raise ValueError("unverified catalog release PR")
+    git("fetch", "--no-tags", "origin", "refs/heads/" + RELEASE_BRANCH)
+    if git("rev-parse", "FETCH_HEAD").decode().strip() != head:
+        raise ValueError("release PR moved")
+    files = set(git("diff", "--no-renames", "--name-only", base, head).decode().splitlines())
+    if not {MANIFEST, CHANGELOG} <= files <= {MANIFEST, CHANGELOG, README, BADGE}:
+        raise ValueError("unexpected files on release PR")
+    version(git("show", f"{head}:{MANIFEST}"))
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp, "index")))
+        def index(*args, data=None):
+            return subprocess.check_output(["git", *args], input=data, env=env).decode().strip()
+        index("read-tree", head)
+        for file, body in render_badges(base, head).items():
+            blob = index("hash-object", "-w", "--stdin", data=body)
+            index("update-index", "--add", "--cacheinfo", f"100644,{blob},{file}")
+        tree = index("write-tree")
+        if tree == index("rev-parse", head + "^{tree}"):
+            return
+        commit = index("-c", "user.name=serverkraken-release-bot[bot]",
+                       "-c", "user.email=serverkraken-release-bot[bot]@users.noreply.github.com",
+                       "commit-tree", tree, "-p", head, "-m", "chore(release): Versionsanzeige aktualisieren")
+        git("push", "origin", commit + ":refs/heads/" + RELEASE_BRANCH)
+
+
 def metadata_only(base, head):
     if git("rev-parse", head + "^1") != git("rev-parse", base):
         return False
     changes = git("diff", "--no-renames", "--name-status", "-z", base, head, "--")
-    if changes != b"M\0.release-please-manifest.json\0M\0CHANGELOG.md\0":
-        return False
+    release = b"M\0.release-please-manifest.json\0M\0CHANGELOG.md\0"
+    if changes != release:
+        if changes != release + b"M\0README.md\0M\0docs/badges/reusable-workflows.svg\0":
+            return False
+        for file, expected in render_badges(base, head).items():
+            if (not all(git("ls-tree", ref, "--", file).startswith(b"100644 blob ") for ref in (base, head))
+                    or git("show", f"{head}:{file}") != expected):
+                return False
     for ref in (base, head):
         modes = git("ls-tree", ref, "--", MANIFEST, CHANGELOG).splitlines()
         if len(modes) != 2 or not all(row.startswith(b"100644 blob ") for row in modes):
@@ -87,6 +146,9 @@ def exclusions(base, workflow):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--update-badges"]:
+        update_badges(json.load(sys.stdin))
+        sys.exit(0)
     try:
         short = metadata_only(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "HEAD")
     except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.CalledProcessError):

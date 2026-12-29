@@ -5,6 +5,10 @@ setup() {
   for step in select report; do
     python3 tests/shell/lib/extract-run-body.py .github/workflows/image-ci.yml "$step" > "$RUNNER_TEMP/$step"
   done
+  mkdir -p "$RUNNER_TEMP/.catalog/scripts" "$RUNNER_TEMP/.catalog/internal/adapters/imagescope"
+  cp scripts/verified-scope.py "$RUNNER_TEMP/.catalog/scripts/"
+  cp internal/adapters/imagescope/plan.py "$RUNNER_TEMP/.catalog/internal/adapters/imagescope/"
+  export CATALOG_SHA=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
   cd "$RUNNER_TEMP"
   export PAIRS='{"first":"scan1","second":"scan2"}' EXTRA='["smoke"]' REQUIRED='["scope","lint"]'
   export GITHUB_SHA=cccccccccccccccccccccccccccccccccccccccc
@@ -34,7 +38,7 @@ setup() {
   for scope in draft metadata; do
     DRAFT=false
     if [[ "$scope" == draft ]]; then DRAFT=true; fi
-    short=$(jq --arg scope "$scope" '.scope.outputs.scope=$scope |
+    short=$(jq --arg scope "$scope" '.scope.outputs.scope=$scope | .scope.outputs.base_run="1" | .scope.outputs.base_extra="[\"smoke\"]" |
         (.first,.second,.scan1,.scan2,.smoke).result="skipped"' <<< "$RESULTS")
     RESULTS="$short" bash report
     run env GITHUB_EVENT_NAME=push RESULTS="$short" bash report
@@ -64,9 +68,15 @@ commit_fixture() {
   cat > gh <<'GH'
 #!/usr/bin/env bash
 if [[ "$*" == *'/jobs?'* ]]; then
-  jq -n --arg status "${STATUS:-success}" '{total_count:5,jobs:(
-    ["image-summary / image-ci","first / merge manifest list","second / merge manifest list",
+  jq -n --arg status "${STATUS:-success}" '{total_count:11,jobs:(
+    ["smoke / smoke amd64","smoke / smoke arm64",
+    "first / build amd64","first / build arm64","second / build amd64","second / build arm64",
+    "image-summary / image-ci","first / merge manifest list","second / merge manifest list",
     "scan1 / scan","scan2 / scan"] | map({name:.,conclusion:"success"}) | .[4].conclusion=$status)}'
+elif [[ "$*" == */actions/runs/1 ]]; then
+  jq -n --arg sha "$CATALOG_SHA" --arg scan "${SCAN_SHA:-$CATALOG_SHA}" '
+    {referenced_workflows:(["image-ci","docker-build","trivy-image"] |
+      map({path:("serverkraken/reusable-workflows/.github/workflows/"+. + ".yml@v5"),sha:(if .=="trivy-image" then $scan else $sha end)}))}'
 else
   jq -n --arg sha "$BASE" '{total_count:1,workflow_runs:[{id:1,head_sha:$sha,head_branch:"main",event:"push",
     path:".github/workflows/ci.yml",head_repository:{full_name:"org/repo"},status:"completed",conclusion:"success"}]}'
@@ -77,7 +87,7 @@ GH
   python3 -I select
   grep -qx base_run=1 out
   grep -qx scope=metadata out
-  for var in STATUS=skipped STATUS=failure ELIGIBLE=false GITHUB_EVENT_NAME=push; do
+  for var in SCAN_SHA=other EXTRA='["other"]'  STATUS=skipped STATUS=failure ELIGIBLE=false GITHUB_EVENT_NAME=push; do
     : > out
     env "$var" python3 -I select
     [ "$(cat out)" = scope=full ]

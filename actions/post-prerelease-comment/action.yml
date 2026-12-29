@@ -98,7 +98,23 @@ runs:
           echo "$DELIM"
         } >> "$GITHUB_OUTPUT"
 
+    - name: Only report the current revision
+      id: current
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        PR: ${{ inputs.pr_number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set -euo pipefail
+        [[ "$PR" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+        current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+        if jq -e --arg sha "$HEAD_SHA" '.state=="open" and .head.sha==$sha' <<< "$current" >/dev/null; then
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Create or update comment
+      if: steps.current.outputs.publish == 'true'
       uses: peter-evans/create-or-update-comment@e8674b075228eee787fea43ef493e45ece1004c9 # v5
       with:
         comment-id: ${{ steps.find.outputs.comment-id }}

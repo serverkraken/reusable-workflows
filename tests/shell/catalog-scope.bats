@@ -84,3 +84,37 @@ PY
     done
   done
 }
+
+@test "catalog badges land only on the bot PR, and edited README text disables the shortcut" {
+  script="$PWD/scripts/catalog-scope.py"
+  cp README.md release-please-config.json "$BATS_TEST_TMPDIR"
+  mkdir -p "$BATS_TEST_TMPDIR/docs/badges"
+  cp docs/badges/reusable-workflows.svg "$BATS_TEST_TMPDIR/docs/badges"
+  cd "$BATS_TEST_TMPDIR"
+  git init -q -b main
+  git config user.name test
+  git config user.email test@example.org
+  git remote add origin .
+  echo '{".":"1.0.0"}' > .release-please-manifest.json
+  printf '# Changelog\n\n## Previous\n' > CHANGELOG.md
+  git add .
+  git commit -qm base
+  base=$(git rev-parse HEAD)
+  branch=release-please--branches--main
+  git switch -qc "$branch"
+  echo '{".":"1.0.1"}' > .release-please-manifest.json
+  printf '# Changelog\n\n## [1.0.1](https://github.com/serverkraken/reusable-workflows/compare/v1.0.0...v1.0.1) (2026-01-01)\n\n## Previous\n' > CHANGELOG.md
+  git commit -qam version
+  head=$(git rev-parse HEAD)
+  git switch -q main
+  pr=$(jq -nc --arg h "$head" --arg b "$base" --arg r "$branch" '[{user:{login:"serverkraken-release-bot[bot]"},base:{ref:"main",sha:$b},head:{sha:$h,ref:$r,repo:{full_name:"serverkraken/reusable-workflows"}}}]')
+  python3 "$script" --update-badges <<< "$pr"
+  [ "$(git rev-parse main)" = "$base" ]
+  git show "$branch:README.md" | grep -q 'reusable-workflows: v1.0.1'
+  git merge --squash "$branch"
+  git commit -qm release
+  [ "$(python3 "$script" "$base")" = metadata ]
+  echo 'unrelated' >> README.md
+  git commit --amend -qam mixed
+  [ "$(python3 "$script" "$base")" = full ]
+}
