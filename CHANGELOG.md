@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.16.0](https://github.com/serverkraken/reusable-workflows/compare/v5.15.0...v5.16.0) (2026-12-29)
+
+
+### Features
+
+* Release-Tags eindeutig binden und Flutter-Testreleases trennen ([#565](https://github.com/serverkraken/reusable-workflows/issues/565)) ([b61a70c](https://github.com/serverkraken/reusable-workflows/commit/b61a70cd20f8d9eeaf954abf971ba1fb112c7206))
+
 ## [5.15.0](https://github.com/serverkraken/reusable-workflows/compare/v5.14.0...v5.15.0) (2026-12-28)
 
 
