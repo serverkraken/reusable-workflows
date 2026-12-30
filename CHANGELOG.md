@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.17.0](https://github.com/serverkraken/reusable-workflows/compare/v5.16.0...v5.17.0) (2026-12-29)
+
+
+### Features
+
+* Freigaben an geprüfte Commits binden und unnötige Jobs vermeiden (ADR-0001 bis ADR-0004) ([#567](https://github.com/serverkraken/reusable-workflows/issues/567)) ([91b58c0](https://github.com/serverkraken/reusable-workflows/commit/91b58c0cf8156154076673f037aacd9dbc5f483a))
+
 ## [5.16.0](https://github.com/serverkraken/reusable-workflows/compare/v5.15.0...v5.16.0) (2026-12-29)
 
 
