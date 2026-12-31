@@ -44,7 +44,8 @@ runs:
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
         bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/opentofu/opentofu/releases/download/v${VERSION}/tofu_${VERSION}_linux_${A}.zip" tofu.zip
         unzip -q tofu.zip tofu
-        sudo install -m 0755 tofu /usr/local/bin/tofu
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" tofu tofu)
+        export PATH="$bin:$PATH"
         tofu version
 
     - name: Install tflint
@@ -66,5 +67,6 @@ runs:
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
         bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/terraform-linters/tflint/releases/download/v${VERSION}/tflint_linux_${A}.zip" tflint.zip
         unzip -q tflint.zip tflint
-        sudo install -m 0755 tflint /usr/local/bin/tflint
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" tflint tflint)
+        export PATH="$bin:$PATH"
         tflint --version

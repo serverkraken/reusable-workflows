@@ -53,9 +53,8 @@ runs:
         # onboard-render.sh, which requires gomplate. Install it here so any
         # consumer of this action (drift-check.yml, onboard-sweep.yml, the
         # Phase 4 caller-onboard-drift-happy.yml) gets the dependency
-        # automatically. install-gomplate.sh is idempotent: if the pinned
-        # version is already on PATH, it's a no-op.
-        sudo "$GITHUB_ACTION_PATH/../../scripts/install-gomplate.sh"
+        # automatically. Use a fresh job-scoped directory.
+        "$GITHUB_ACTION_PATH/../../scripts/install-gomplate.sh"
 
     - id: drift
       shell: bash

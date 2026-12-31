@@ -1412,6 +1412,14 @@ caller. A fork driving its own org has to change that constant.
 
 ## Composite Actions
 
+The binary installers for Trivy, ShellCheck/shfmt, Gitleaks, kube-linter,
+Kustomize/kubeconform/SOPS/ksops and OpenTofu/TFLint install under
+`RUNNER_TEMP` and prepend a private directory via `GITHUB_PATH`. Each
+installation verifies the selected archive before extraction. A repeated
+download within a job may reuse the verified bytes by SHA-256. No root
+permissions or writable system paths are required. The runner needs the
+archive utilities for the selected formats, including `xz` for ShellCheck.
+
 ### `actions/install-oras`
 
 | Kind   | Name      | Type   | Required | Default | Description |

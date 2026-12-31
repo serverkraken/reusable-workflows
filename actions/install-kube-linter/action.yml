@@ -31,5 +31,6 @@ runs:
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
         bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/stackrox/kube-linter/releases/download/${VERSION}/${ASSET}" kl.tar.gz
         tar -xzf kl.tar.gz kube-linter
-        sudo install -m 0755 kube-linter /usr/local/bin/kube-linter
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" kube-linter kube-linter)
+        export PATH="$bin:$PATH"
         kube-linter version

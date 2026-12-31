@@ -881,7 +881,7 @@ jobs:
           cache: true
       # Der Vergleich rendert, und beide Renderer rufen gomplate.
       - name: Install gomplate
-        run: sudo ./scripts/install-gomplate.sh
+        run: ./scripts/install-gomplate.sh
       - name: Compare both detector engines on every fixture
         run: bash tests/conventions/check-engine-parity.sh
 
@@ -983,7 +983,7 @@ jobs:
         with:
           build_from_source: 'true'
       - name: Install gomplate
-        run: sudo ./scripts/install-gomplate.sh
+        run: ./scripts/install-gomplate.sh
       - id: profile
         run: |
           set -euo pipefail
@@ -1088,7 +1088,7 @@ jobs:
         with:
           build_from_source: 'true'
       - name: Install gomplate
-        run: sudo ./scripts/install-gomplate.sh
+        run: ./scripts/install-gomplate.sh
       - name: Install actionlint
         # Same installer and pin as validate.yml; the -ignore flags there are
         # for the catalog's own workflows and do not apply to rendered output.

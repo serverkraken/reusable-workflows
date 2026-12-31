@@ -353,7 +353,8 @@ jobs:
           cut -f2 "$RUNNER_TEMP/legacy-before.tsv" | sed 's/^/  /'
 
       - name: Install gomplate (needed by onboard-render)
-        run: sudo ${{ github.workspace }}/.catalog/scripts/install-gomplate.sh
+        run: |
+          "$GITHUB_WORKSPACE/.catalog/scripts/install-gomplate.sh"
 
       - name: Snapshot previous defaults marker
         id: snap_defaults
