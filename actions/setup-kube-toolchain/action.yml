@@ -42,7 +42,8 @@ runs:
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
         bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${VERSION}/kustomize_v${VERSION}_linux_${A}.tar.gz" k.tar.gz
         tar -xzf k.tar.gz kustomize
-        sudo install -m 0755 kustomize /usr/local/bin/kustomize
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" kustomize kustomize)
+        export PATH="$bin:$PATH"
         kustomize version
 
     - name: Install kubeconform
@@ -63,7 +64,8 @@ runs:
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
         bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/yannh/kubeconform/releases/download/v${VERSION}/kubeconform-linux-${A}.tar.gz" kc.tar.gz
         tar -xzf kc.tar.gz kubeconform
-        sudo install -m 0755 kubeconform /usr/local/bin/kubeconform
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" kubeconform kubeconform)
+        export PATH="$bin:$PATH"
         kubeconform -v
 
     - name: Install sops + ksops
@@ -82,15 +84,17 @@ runs:
           aarch64|arm64) A=arm64; KA=arm64 ;;
           *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
         esac
+        TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
         # sops — single static binary
         bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.linux.${A}" sops
-        sudo install -m 0755 sops /usr/local/bin/sops
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" sops sops)
+        export PATH="$bin:$PATH"
         sops --version
         # ksops — kustomize exec-plugin; MUST be on PATH for --enable-exec
-        TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
         bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/viaduct-ai/kustomize-sops/releases/download/v${KSOPS_VERSION}/ksops_${KSOPS_VERSION}_Linux_${KA}.tar.gz" "$TMP/ksops.tar.gz"
         tar -xzf "$TMP/ksops.tar.gz" -C "$TMP" ksops
-        sudo install -m 0755 "$TMP/ksops" /usr/local/bin/ksops
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" "$TMP/ksops" ksops)
+        export PATH="$bin:$PATH"
         # `ksops --version || true` warf das Ergebnis weg (Audit F-9). Die
         # Asymmetrie steht im selben Block: `sops --version` zwei Zeilen
         # darueber hat kein `|| true` und wird damit tatsaechlich geprueft.

@@ -49,8 +49,8 @@ runs:
             ;;
         esac
         [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || exit 1
-        curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/$asset" -o trivy.tar.gz
-        printf '%s  trivy.tar.gz\n' "$digest" | sha256sum --check --strict
+        bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/$asset" trivy.tar.gz "$digest"
         tar -xzf trivy.tar.gz trivy
-        sudo install -m 0755 trivy /usr/local/bin/trivy
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" trivy trivy)
+        export PATH="$bin:$PATH"
         trivy --version

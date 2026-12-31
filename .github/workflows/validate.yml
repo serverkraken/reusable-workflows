@@ -132,7 +132,8 @@ jobs:
           set -euo pipefail
           pipx install "yamllint==$YAMLLINT_VERSION"
           bash scripts/install-actionlint.sh
-          sudo install -m 0755 actionlint /usr/local/bin/actionlint
+          bin=$(bash scripts/install-job-tool.sh actionlint actionlint)
+          export PATH="$bin:$PATH"
           yamllint --version
           actionlint -version
           kube-linter version
@@ -141,7 +142,7 @@ jobs:
           jq --version
           yq --version
       - name: Install gomplate
-        run: sudo ./scripts/install-gomplate.sh
+        run: ./scripts/install-gomplate.sh
       - name: Run bats
         env:
           GROUP: ${{ matrix.group }}

@@ -82,6 +82,7 @@ PY
 @test "Trivy installer verifies the matching release and architecture before extraction" {
   python3 "$ROOT/tests/shell/lib/extract-run-body.py" "$ROOT/actions/install-trivy/action.yml" install > install.sh
   export REQUESTED_TRIVY_VERSION=1.2.3
+  export GITHUB_ACTION_PATH="$ROOT/actions/install-trivy" GITHUB_PATH="$WORK/github-path"
   export HASH
   HASH=$(printf 'archive' | sha256sum | cut -d' ' -f1)
   cat > curl <<'STUB'
@@ -89,13 +90,17 @@ PY
 if [[ "$2" == *api.github.com* ]]; then
   printf '{"tag_name":"v%s","assets":[{"name":"trivy_1.2.3_Linux-%s.tar.gz","digest":"sha256:%s"}]}' "$TAG" "$SUFFIX" "$HASH"
 else
-  printf 'archive' > "$4"
+  printf 'archive' > "${!#}"
 fi
 STUB
   printf '#!/usr/bin/env bash\necho "$ARCH_STUB"\n' > uname
-  printf '#!/usr/bin/env bash\necho extract >> "$WORK/trace"\n' > tar
-  printf '#!/usr/bin/env bash\necho install >> "$WORK/trace"\n' > sudo
-  printf '#!/usr/bin/env bash\necho execute >> "$WORK/trace"\n' > trivy
+  cat > tar <<'STUB'
+#!/usr/bin/env bash
+echo extract >> "$WORK/trace"
+printf '#!/usr/bin/env bash\necho execute >> "$WORK/trace"\n' > trivy
+STUB
+  printf '#!/usr/bin/env bash\nexit 91\n' > sudo
+  printf '#!/usr/bin/env bash\nexit 92\n' > trivy
   chmod +x curl uname tar sudo trivy
   export TAG=1.2.3 ARCH_STUB=x86_64 SUFFIX=64bit
   for arch in x86_64 aarch64; do
@@ -103,7 +108,8 @@ STUB
     : > trace
     run env ARCH_STUB="$arch" bash install.sh
     [ "$status" -eq 0 ]
-    [ "$(<trace)" = $'extract\ninstall\nexecute' ]
+    [ "$(<trace)" = $'extract\nexecute' ]
+    [ -x "$(tail -1 "$GITHUB_PATH")/trivy" ]
   done
   export SUFFIX=64bit
   for wrong in TAG=1.2.4 SUFFIX=ARM64 HASH= HASH="$(printf '%064d' 1)"; do

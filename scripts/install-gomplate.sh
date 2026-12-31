@@ -14,6 +14,12 @@ set -euo pipefail
 
 # renovate: datasource=github-releases depName=hairyhenderson/gomplate
 VERSION="${GOMPLATE_VERSION:-v3.11.7}"
+job_bin=''
+if [[ -z "${DEST:-}" && "${GITHUB_ACTIONS:-}" == true ]]; then
+  : "${GITHUB_PATH:?}" "${RUNNER_TEMP:?}"
+  job_bin=$(mktemp -d "$RUNNER_TEMP/gomplate.XXXXXXXX")
+  DEST="$job_bin/gomplate"
+fi
 DEST="${DEST:-/usr/local/bin/gomplate}"
 
 # SHA-256 der offiziellen Release-Assets, festgenagelt IM SKRIPT (Audit I-1).
@@ -112,3 +118,6 @@ chmod +x "$TMP"
 mv "$TMP" "$DEST"
 trap - EXIT
 "$DEST" --version
+if [[ -n "$job_bin" ]]; then
+  printf '%s\n' "$job_bin" >> "$GITHUB_PATH"
+fi

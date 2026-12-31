@@ -5,8 +5,12 @@ set -euo pipefail
 url=$1
 destination=$2
 root=$(cd "$(dirname "$0")" && pwd)
-digest=$(awk -v url="$url" '$2 == url { print $1 }' "$root/tool-downloads.sha256")
-if [[ -z "$digest" ]]; then
+# Trivy maintains its platform pins in the action and passes the verified digest.
+digest=${3-}
+if [[ $# -lt 3 ]]; then
+  digest=$(awk -v url="$url" '$2 == url { print $1 }' "$root/tool-downloads.sha256")
+fi
+if [[ $# -lt 3 && -z "$digest" ]]; then
   if [[ "$url" =~ ^https://github\.com/([a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+)/releases/download/((kustomize%2F)?v[0-9]+\.[0-9]+\.[0-9]+)/([a-zA-Z0-9._-]+)$ ]]; then
     repo=${BASH_REMATCH[1]} tag=${BASH_REMATCH[2]} asset=${BASH_REMATCH[4]}
     digest=$(curl -fsSL --retry 3 "https://api.github.com/repos/$repo/releases/tags/$tag" |

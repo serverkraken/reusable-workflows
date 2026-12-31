@@ -45,7 +45,8 @@ runs:
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; cd "$TMP"
         bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/koalaman/shellcheck/releases/download/v${VERSION}/shellcheck-v${VERSION}.linux.${A}.tar.xz" sc.tar.xz
         tar -xJf sc.tar.xz "shellcheck-v${VERSION}/shellcheck"
-        sudo install -m 0755 "shellcheck-v${VERSION}/shellcheck" /usr/local/bin/shellcheck
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" "shellcheck-v${VERSION}/shellcheck" shellcheck)
+        export PATH="$bin:$PATH"
         shellcheck --version
 
     - name: Install shfmt
@@ -66,5 +67,6 @@ runs:
         esac
         TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
         bash "$GITHUB_ACTION_PATH/../../scripts/verified-download.sh" "https://github.com/mvdan/sh/releases/download/v${VERSION}/shfmt_v${VERSION}_linux_${A}" "$TMP/shfmt"
-        sudo install -m 0755 "$TMP/shfmt" /usr/local/bin/shfmt
+        bin=$(bash "$GITHUB_ACTION_PATH/../../scripts/install-job-tool.sh" "$TMP/shfmt" shfmt)
+        export PATH="$bin:$PATH"
         shfmt --version
