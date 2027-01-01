@@ -1,6 +1,12 @@
 name: report-main
 on:
   workflow_call:
+    inputs:
+      runs_on:
+        description: JSON-encoded array of Linux AMD64 runner labels for all jobs.
+        type: string
+        required: false
+        default: '["ubuntu-latest"]'
 
 permissions:
   contents: read
@@ -19,10 +25,20 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.head_branch == github.event.repository.default_branch
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     # timeout-fixed: only read the current job and update its issue
     timeout-minutes: 5
     steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on }}
+        run: |
+          set -euo pipefail
+          jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("\\S"))' <<< "$RUNS_ON" >/dev/null || {
+            echo "::error::runs_on must be a non-empty JSON array of runner labels" >&2
+            exit 1
+          }
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           repository: serverkraken/reusable-workflows

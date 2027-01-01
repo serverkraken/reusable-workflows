@@ -32,6 +32,17 @@ $1
 YAML
 }
 
+@test "accepts a positive fallback after the timeout input only" {
+  atom '    timeout-minutes: ${{ inputs.timeout_minutes || 180 }}' > .github/workflows/atom.yml
+  run python3 "$SCRIPT"
+  [ "$status" -eq 0 ]
+  for bad in '180 || inputs.timeout_minutes' 'inputs.timeout_minutes || 0' 'inputs.timeout_minutes || inputs.other'; do
+    atom "    timeout-minutes: \${{ $bad }}" > .github/workflows/atom.yml
+    run python3 "$SCRIPT"
+    [ "$status" -ne 0 ]
+  done
+}
+
 @test "accepts a timeout read from timeout_minutes" {
   atom '    timeout-minutes: ${{ inputs.timeout_minutes }}' > .github/workflows/atom.yml
   run python3 "$SCRIPT"

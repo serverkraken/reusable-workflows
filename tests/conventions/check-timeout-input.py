@@ -19,7 +19,8 @@ Scope is the same as check-runs-on-guard.py: a job (not a `uses:` call) in a
 For each such job:
 
   1. it must set `timeout-minutes` — without it GitHub applies 360 minutes;
-  2. the value must be `${{ inputs.timeout_minutes... }}`;
+  2. the value must be `${{ inputs.timeout_minutes... }}`, optionally
+     with a positive integer fallback for events without call inputs;
   3. unless the line directly above is `# timeout-fixed: <reason>`, for
      housekeeping jobs that run seconds and would only add input noise.
      The reason must not be empty.
@@ -46,7 +47,7 @@ from pathlib import Path
 JOB_RE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 RUNSON_RE = re.compile(r"^    runs-on:.*\binputs\.runs_on")
 TIMEOUT_RE = re.compile(r"^    timeout-minutes:\s*(.+?)\s*$")
-INPUT_RE = re.compile(r"^\$\{\{\s*inputs\.timeout_minutes[a-z0-9_]*\s*\}\}$")
+INPUT_RE = re.compile(r"^\$\{\{\s*inputs\.timeout_minutes[a-z0-9_]*(?:\s*\|\|\s*[1-9][0-9]*)?\s*\}\}$")
 FIXED_RE = re.compile(r"^    # timeout-fixed:\s*(.*?)\s*$")
 
 

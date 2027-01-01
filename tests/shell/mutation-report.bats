@@ -1,5 +1,19 @@
 #!/usr/bin/env bats
 
+@test "all reporting jobs accept private runner labels and reject empty selections before checkout" {
+  for target in weekly-mutation:mutation weekly-mutation:report report-main:report; do
+    file=".github/workflows/${target%:*}.yml"
+    job=${target#*:}
+    [ "$(yq '.on.workflow_call.inputs.runs_on.default' "$file")" = '["ubuntu-latest"]' ]
+    yq -r ".jobs.$job.steps[0].run" "$file" > "$BATS_TEST_TMPDIR/guard"
+    RUNS_ON='["self-hosted","Linux","X64","low-performance"]' bash "$BATS_TEST_TMPDIR/guard"
+    for bad in '[]' '[""]' '["self-hosted"," "]' 'null' '123' '["self-hosted",false]'; do
+      RUNS_ON="$bad" run bash "$BATS_TEST_TMPDIR/guard"
+      [ "$status" -ne 0 ]
+    done
+  done
+}
+
 @test "weekly mutations are advisory, survivors are tasks and malformed results fail" {
   export RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary"
   file=.github/workflows/weekly-mutation.yml
