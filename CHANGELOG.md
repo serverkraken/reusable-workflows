@@ -1,5 +1,18 @@
 # Changelog
 
+## [5.18.0](https://github.com/serverkraken/reusable-workflows/compare/v5.17.0...v5.18.0) (2027-01-01)
+
+
+### Features
+
+* Arbeitsartefakte optional in Study übertragen (ADR 0005) ([#572](https://github.com/serverkraken/reusable-workflows/issues/572)) ([e693eb2](https://github.com/serverkraken/reusable-workflows/commit/e693eb20c2b4dff613d150885fe8903abf2f3d88))
+
+
+### Bug Fixes
+
+* **actions:** install verified tools in private job directories without sudo ([#569](https://github.com/serverkraken/reusable-workflows/issues/569)) ([8a8f6ea](https://github.com/serverkraken/reusable-workflows/commit/8a8f6ea1d300eb280530f355b031fc95e12dbf9e))
+* **actions:** pin both Linux checksums for ShellCheck 0.12.0 ([#570](https://github.com/serverkraken/reusable-workflows/issues/570)) ([98178bf](https://github.com/serverkraken/reusable-workflows/commit/98178bf9a45446f97749882dd4e0669c2cc0125e))
+
 ## [5.17.0](https://github.com/serverkraken/reusable-workflows/compare/v5.16.0...v5.17.0) (2026-12-29)
 
 
