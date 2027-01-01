@@ -1,6 +1,17 @@
 name: weekly-mutation
 on:
   workflow_call:
+    inputs:
+      runs_on:
+        description: JSON-encoded array of Linux AMD64 runner labels for all jobs.
+        type: string
+        required: false
+        default: '["ubuntu-latest"]'
+      timeout_minutes:
+        description: Timeout in minutes for the mutation job.
+        type: number
+        required: false
+        default: 180
   schedule:
     - cron: '37 1 * * 0'
   workflow_dispatch:
@@ -18,9 +29,19 @@ jobs:
     if: >-
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
+    runs-on: ${{ fromJSON(inputs.runs_on || (github.repository == 'serverkraken/reusable-workflows' && '["ubuntu-latest"]' || '[]')) }}
+    timeout-minutes: ${{ inputs.timeout_minutes || 180 }}
     steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on || (github.repository == 'serverkraken/reusable-workflows' && '["ubuntu-latest"]' || '[]') }}
+        run: |
+          set -euo pipefail
+          jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("\\S"))' <<< "$RUNS_ON" >/dev/null || {
+            echo "::error::runs_on must be a non-empty JSON array of runner labels" >&2
+            exit 1
+          }
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
           persist-credentials: false
@@ -66,12 +87,23 @@ jobs:
     if: >-
       !cancelled() && (needs.mutation.result == 'success' || needs.mutation.result == 'failure') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runs_on || (github.repository == 'serverkraken/reusable-workflows' && '["ubuntu-latest"]' || '[]')) }}
+    # timeout-fixed: only download the report and update its issue
     timeout-minutes: 5
     permissions:
       actions: read
       issues: write
     steps:
+      - name: Reject an empty runs_on
+        working-directory: ${{ github.workspace }}
+        env:
+          RUNS_ON: ${{ inputs.runs_on || (github.repository == 'serverkraken/reusable-workflows' && '["ubuntu-latest"]' || '[]') }}
+        run: |
+          set -euo pipefail
+          jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and test("\\S"))' <<< "$RUNS_ON" >/dev/null || {
+            echo "::error::runs_on must be a non-empty JSON array of runner labels" >&2
+            exit 1
+          }
       - name: Publish one advisory issue per week
         env:
           GH_TOKEN: ${{ github.token }}

@@ -415,7 +415,11 @@ Runs `dart format --set-exit-if-changed` + `flutter analyze`.
 
 ### `report-main.yml`
 
-No inputs, outputs or secrets. Call on completion of a trusted push
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `runs_on` | string | no | `'["ubuntu-latest"]'` | JSON array of runner labels for all jobs. Use Linux AMD64 with Bash, jq and GitHub CLI. |
+
+Call on completion of a trusted push
 workflow via `workflow_run`. Only the current default branch head and
 the most recent attempt can update the issue. Grant `contents: read`,
 `actions: read` and `issues: write`. Cancellation never closes an issue.
@@ -440,7 +444,12 @@ The scan needs `packages: read`, `contents: read`, `actions: read` and
 
 ### `weekly-mutation.yml`
 
-No inputs, outputs or secrets. Call on the weekly schedule or by manual
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `runs_on` | string | no | `'["ubuntu-latest"]'` | JSON array of runner labels for all jobs. Use Linux AMD64 with Bash, jq and GitHub CLI. |
+| input | `timeout_minutes` | number | no | `180` | Timeout of the mutation job in minutes. The reporting job has a fixed five-minute limit. |
+
+Call on the weekly schedule or by manual
 dispatch on the default branch. The repository needs a root Go module.
 Grant `contents: read`, `actions: read` and `issues: write`. Surviving
 mutations are work items, a malformed report or failed test tool fails the run.
