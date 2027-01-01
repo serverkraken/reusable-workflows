@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.19.0](https://github.com/serverkraken/reusable-workflows/compare/v5.18.0...v5.19.0) (2027-01-01)
+
+
+### Features
+
+* allow self-hosted mutation and main reporting for private services ([#573](https://github.com/serverkraken/reusable-workflows/issues/573)) ([a021274](https://github.com/serverkraken/reusable-workflows/commit/a021274930581c78336f42993031c2ad9f8ef8e5))
+
 ## [5.18.0](https://github.com/serverkraken/reusable-workflows/compare/v5.17.0...v5.18.0) (2027-01-01)
 
 
