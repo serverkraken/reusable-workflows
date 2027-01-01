@@ -16,8 +16,8 @@ setup() {
 
 @test "GitHub uses the current attempt and immutable bytes without OIDC" {
   bash "$TOOL" upload
-  rg -q '^name=ci-12345-2-amd64-layers$' "$GITHUB_OUTPUT"
-  rg -q "^sha256=$EXPECTED$" "$GITHUB_OUTPUT"
+  [ "$(sed -n 's/^name=//p' "$GITHUB_OUTPUT")" = ci-12345-2-amd64-layers ]
+  [ "$(sed -n 's/^sha256=//p' "$GITHUB_OUTPUT")" = "$EXPECTED" ]
   export STAGE
   STAGE=$(sed -n 's/^stage=//p' "$GITHUB_OUTPUT")
   export FILE_PATH="$RUNNER_TEMP/download"
