@@ -6,3 +6,4 @@
 | [0002](0002-pruefungen-und-freigabe.md) | Pflichtprüfungen und Veröffentlichung | Accepted | Bestehende Checks erhalten und Releases an das geprüfte Ergebnis binden |
 | [0003](0003-auswahl-des-pruefumfangs.md) | Auswahl des Prüfumfangs | Accepted | Schwere PR-Prüfungen anhand belegter Eingaben auswählen |
 | [0004](0004-wiederaufnahme-von-image-releases.md) | Wiederaufnahme von Image-Releases | Accepted | Geprüfte Kandidaten nach einem Scanfehler am selben Digest weiterprüfen |
+| [0005](0005-optionaler-artefakttransport.md) | Optionaler Transport großer Arbeitsartefakte in Study | Accepted | Zwei Katalog-Aktionen mit GitHub als Standard und expliziter Wahl des internen Study-Speichers. |

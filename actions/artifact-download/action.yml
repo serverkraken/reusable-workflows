@@ -1,0 +1,57 @@
+name: artifact-download
+description: Receive one file and verify its independent SHA-256 before use.
+inputs:
+  backend:
+    description: github or study. Study requires explicit id-token write permission.
+    required: false
+    default: github
+  name:
+    description: Logical artifact name within this workflow attempt.
+    required: true
+  platform:
+    description: amd64 or arm64.
+    required: true
+  path:
+    description: Regular file under the workspace or runner temp.
+    required: true
+  sha256:
+    description: Expected digest from the producing job output.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Validate and stage the download
+      id: stage
+      shell: bash
+      env:
+        BACKEND: ${{ inputs.backend }}
+        OBJECT: ${{ inputs.name }}
+        PLATFORM: ${{ inputs.platform }}
+        FILE_PATH: ${{ inputs.path }}
+        EXPECTED: ${{ inputs.sha256 }}
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/artifact-transfer.sh" download
+    - name: Receive the file from GitHub
+      if: inputs.backend == 'github'
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+      with:
+        name: ${{ steps.stage.outputs.name }}
+        path: ${{ steps.stage.outputs.stage }}
+        digest-mismatch: error
+    - name: Check hash and install without overwrite
+      shell: bash
+      env:
+        BACKEND: ${{ inputs.backend }}
+        OBJECT: ${{ inputs.name }}
+        PLATFORM: ${{ inputs.platform }}
+        FILE_PATH: ${{ inputs.path }}
+        EXPECTED: ${{ inputs.sha256 }}
+        STAGE: ${{ steps.stage.outputs.stage }}
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/artifact-transfer.sh" finish
+    - name: Remove private staging directory
+      if: always() && steps.stage.outputs.stage != ''
+      shell: bash
+      env:
+        STAGE: ${{ steps.stage.outputs.stage }}
+      run: |
+        set -eu
+        [[ "$STAGE" == "$RUNNER_TEMP"/ci-file.???????? ]] && rm -rf -- "$STAGE"

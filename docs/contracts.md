@@ -1420,6 +1420,38 @@ download within a job may reuse the verified bytes by SHA-256. No root
 permissions or writable system paths are required. The runner needs the
 archive utilities for the selected formats, including `xz` for ShellCheck.
 
+### `actions/artifact-upload`
+
+Upload exactly one nonempty regular file. Names are scoped to the current run,
+attempt and architecture. GitHub retains the opaque payload for one day.
+Study requires an explicitly authorized self-hosted job on protected main,
+`id-token: write`, the internal TLS endpoint and a file no larger than 1 GiB.
+Study retains temporary objects for up to six hours. No automatic fallback.
+Use GitHub for release evidence, diagnostics and SPDX reports.
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `backend` | string | no | `github` | `github` or `study`, chosen once for both actions. |
+| input | `name` | string | yes | — | Lowercase logical name, up to 81 ASCII characters. |
+| input | `platform` | string | yes | — | `amd64` or `arm64`. |
+| input | `path` | string | yes | — | Source file under the workspace or runner temp. |
+| output | `sha256` | string | — | — | Lowercase SHA-256, to be passed through a job output. |
+
+### `actions/artifact-download`
+
+Use the same backend, name and platform as the producer. The destination
+is created only after verification, without extraction or overwriting.
+Study requires the same authorization as the upload. A partially re-run
+workflow cannot read an earlier attempt's payload.
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| input | `backend` | string | no | `github` | `github` or `study`. |
+| input | `name` | string | yes | — | Logical name of the uploaded file. |
+| input | `platform` | string | yes | — | `amd64` or `arm64`. |
+| input | `path` | string | yes | — | New file in an existing workspace or runner temp directory. |
+| input | `sha256` | string | yes | — | Independent producer digest, never read from the payload. |
+
 ### `actions/install-oras`
 
 | Kind   | Name      | Type   | Required | Default | Description |

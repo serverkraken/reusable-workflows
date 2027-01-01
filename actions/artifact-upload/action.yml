@@ -1,0 +1,49 @@
+name: artifact-upload
+description: Upload one hash-bound file to GitHub or the authorized Study service.
+inputs:
+  backend:
+    description: github or study. Study requires explicit id-token write permission.
+    required: false
+    default: github
+  name:
+    description: Logical artifact name within this workflow attempt.
+    required: true
+  platform:
+    description: amd64 or arm64.
+    required: true
+  path:
+    description: Regular file under the workspace or runner temp.
+    required: true
+outputs:
+  sha256:
+    description: Lowercase SHA-256 of the uploaded file.
+    value: ${{ steps.stage.outputs.sha256 }}
+runs:
+  using: composite
+  steps:
+    - name: Validate, hash and stage or send
+      id: stage
+      shell: bash
+      env:
+        BACKEND: ${{ inputs.backend }}
+        OBJECT: ${{ inputs.name }}
+        PLATFORM: ${{ inputs.platform }}
+        FILE_PATH: ${{ inputs.path }}
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/artifact-transfer.sh" upload
+    - name: Store the same file on GitHub
+      if: inputs.backend == 'github'
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: ${{ steps.stage.outputs.name }}
+        path: ${{ steps.stage.outputs.stage }}/payload
+        compression-level: 0
+        if-no-files-found: error
+        retention-days: 1
+    - name: Remove private staging directory
+      if: always() && steps.stage.outputs.stage != ''
+      shell: bash
+      env:
+        STAGE: ${{ steps.stage.outputs.stage }}
+      run: |
+        set -eu
+        [[ "$STAGE" == "$RUNNER_TEMP"/ci-file.???????? ]] && rm -rf -- "$STAGE"
