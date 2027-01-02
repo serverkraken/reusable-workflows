@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.21.0](https://github.com/serverkraken/reusable-workflows/compare/v5.20.0...v5.21.0) (2027-01-02)
+
+
+### Features
+
+* scan protected ci-artifacts pushes with Gitleaks on ARC (Study ADR-0024) ([#577](https://github.com/serverkraken/reusable-workflows/issues/577)) ([ad0d9cd](https://github.com/serverkraken/reusable-workflows/commit/ad0d9cd35f1205179936c5f85fc63ba02d5b82f1))
+
 ## [5.20.0](https://github.com/serverkraken/reusable-workflows/compare/v5.19.0...v5.20.0) (2027-01-02)
 
 
