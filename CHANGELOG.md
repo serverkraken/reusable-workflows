@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.20.0](https://github.com/serverkraken/reusable-workflows/compare/v5.19.0...v5.20.0) (2027-01-02)
+
+
+### Features
+
+* ARC-Prüfwerkzeuge über den Study-Cache beziehen (ADR-0006) ([#575](https://github.com/serverkraken/reusable-workflows/issues/575)) ([ae15734](https://github.com/serverkraken/reusable-workflows/commit/ae157340e19399fff364662c7223a454dffb903d))
+
 ## [5.19.0](https://github.com/serverkraken/reusable-workflows/compare/v5.18.0...v5.19.0) (2027-01-01)
 
 
