@@ -64,6 +64,14 @@
   ],
   customManagers: [
     {
+      // Publisher updates require refreshing URL and digest together.
+      customType: 'regex',
+      fileMatch: ['^actions/arc-tools/tools\\.lock$'],
+      matchStrings: [
+        '(?<datasource>github-releases|pypi) (?<depName>[^ ]+) [a-z]+ (?<currentValue>[^ ]+) [a-f0-9]{64} https://',
+      ],
+    },
+    {
       // NOTE: customManagers still uses `fileMatch` — Renovate's migration
       // tool generates `managerFilePatterns` here, but the validator (and
       // some Renovate runtimes) reject it inside customManagers. Keep
