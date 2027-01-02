@@ -1,0 +1,20 @@
+name: Private ARC secret scan
+description: Scan the protected ci-artifacts branch with an isolated and verified Gitleaks binary.
+outputs:
+  findings_count:
+    description: Number of findings in the scanned history.
+    value: ${{ steps.scan.outputs.findings_count }}
+runs:
+  using: composite
+  steps:
+    - name: Verify the caller and restore Gitleaks
+      id: tools
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"
+    - name: Scan the complete push range
+      id: scan
+      shell: bash
+      env:
+        BEFORE: ${{ github.event.before }}
+        SCANNER: ${{ steps.tools.outputs.scanner }}
+      run: bash "$GITHUB_ACTION_PATH/scan.sh"

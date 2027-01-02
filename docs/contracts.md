@@ -1429,6 +1429,20 @@ download within a job may reuse the verified bytes by SHA-256. No root
 permissions or writable system paths are required. The runner needs the
 archive utilities for the selected formats, including `xz` for ShellCheck.
 
+### `actions/arc-secret-scan`
+
+Private Study ARC scan for the direct `ci-artifacts` CI on protected main.
+Requires `contents: read`, `id-token: write` and a full checkout of the exact
+event commit. The action restores the pinned Gitleaks archive through the
+repository-specific tool cache, checks the digest and scans the complete push
+range. Missing bases and manual runs scan all history reachable from HEAD.
+Findings, invalid reports and scanner errors fail the check. Reports are
+redacted and local. No inputs or long-lived credentials. See Study ADR 0024.
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| output | `findings_count` | string | — | — | Count from the validated report. Empty if the scan did not complete. |
+
 ### `actions/arc-tools`
 
 Install the validation tools from the private Study cache for the direct

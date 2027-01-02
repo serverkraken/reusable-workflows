@@ -4,6 +4,14 @@ Operational setup and maintenance procedures for the `serverkraken/reusable-work
 
 ## ARC-Werkzeugcache in Study
 
+`actions/arc-secret-scan` nutzt einen eigenen Schlüsselraum für den
+Gitleaks-Scan von ci-artifacts (Study-ADR 0024). Der manuelle Abnahmelauf
+verlangt zuerst die Ablehnung eines anonymen Leseversuchs. Der reguläre
+Push prüft den vollständigen Commit-Bereich. Aktualisierung über
+`bash scripts/refresh-arc-tools.sh actions/arc-secret-scan/tools.lock`.
+Bei einer Störung `ARC_SECRETS_ENABLED` im Dienst-Repo deaktivieren
+und die CI vollständig mit dem bisherigen Scan neu starten.
+
 `actions/arc-tools` nutzt den Cache auf stor-2 ausschließlich im freigegebenen
 Validate-Job von actions-runner-image. Der Jobstart prüft die Isolation.
 Der Client fordert für jede Operation eine eigene kurzlebige Identität an.
