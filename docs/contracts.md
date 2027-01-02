@@ -1429,6 +1429,19 @@ download within a job may reuse the verified bytes by SHA-256. No root
 permissions or writable system paths are required. The runner needs the
 archive utilities for the selected formats, including `xz` for ShellCheck.
 
+### `actions/arc-tools`
+
+Install the validation tools from the private Study cache for the direct
+`actions-runner-image` validate job on protected main, on `sk-ci-low-w4` only.
+Requires `contents: read` and `id-token: write`. No inputs or secrets.
+A cache miss downloads the exact pinned release or wheel over HTTPS. Every
+file is checked locally. A rejected request, storage failure or digest
+mismatch fails the job. See Study ADR 0023 and catalog ADR 0006.
+
+| Kind | Name | Type | Required | Default | Description |
+|---|---|---|---|---|---|
+| output | `bin` | string | — | — | Absolute job-local directory containing actionlint, hadolint and yamllint. |
+
 ### `actions/artifact-upload`
 
 Upload exactly one nonempty regular file. Names are scoped to the current run,

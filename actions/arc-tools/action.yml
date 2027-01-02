@@ -1,0 +1,22 @@
+name: ARC validation tools
+description: Restore pinned validation tools from the private Study cache on isolated ARC AMD64.
+outputs:
+  bin:
+    description: Private directory with verified actionlint, hadolint and yamllint executables.
+    value: ${{ steps.tools.outputs.bin }}
+runs:
+  using: composite
+  steps:
+    - name: Fetch and verify the ARC validation tools
+      id: tools
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"
+
+    - name: Check the published catalog with its own cached tools
+      shell: bash
+      env:
+        TOOLS: ${{ steps.tools.outputs.bin }}
+      run: |
+        cd "$GITHUB_ACTION_PATH/../.."
+        "$TOOLS/actionlint" .github/workflows/validate.yml
+        "$TOOLS/yamllint" actions/arc-tools/action.yml

@@ -2,6 +2,26 @@
 
 Operational setup and maintenance procedures for the `serverkraken/reusable-workflows` catalog.
 
+## ARC-Werkzeugcache in Study
+
+`actions/arc-tools` nutzt den Cache auf stor-2 ausschließlich im freigegebenen
+Validate-Job von actions-runner-image. Der Jobstart prüft die Isolation.
+Der Client fordert für jede Operation eine eigene kurzlebige Identität an.
+Höchstens drei parallele Anfragen dieses Jobs, alle Quellen aus
+`actions/arc-tools/tools.lock`. Nur ein bestätigter Miss erlaubt den Bezug
+von der hinterlegten öffentlichen Quelle. Der Client prüft SHA-256 vor der
+Verwendung und installiert die Python-Pakete offline. Bei einer Kollision
+liest und verifiziert er den Gewinner erneut. Die Arbeitsartefakte anderer
+Jobs bleiben davon unabhängig.
+
+Renovate meldet Versionsänderungen im Lockfile. Im Update-Zweig
+`bash scripts/refresh-arc-tools.sh` ausführen und URLs sowie Prüfsummen
+gemeinsam prüfen. Das Skript bezieht die veröffentlichten Digests direkt
+von GitHub und PyPI. Nach einem Python-Wechsel die ABI der Wheels prüfen.
+Eine abweichende Versionsangabe blockiert die Tests. Die Freigabe auf
+main und der Rückweg stehen beim Caller. Treffer und Fehler sind in
+der Job-Zusammenfassung und in der Study-Verwaltung sichtbar.
+
 ---
 
 ## 1. One-time GitHub App Setup
